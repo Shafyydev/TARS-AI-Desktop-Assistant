@@ -58,15 +58,45 @@ def take_screenshot(filename: Optional[str] = None) -> Dict[str, Any]:
         return {"success": False, "error": f"Failed to capture screenshot: {str(e)}"}
 
 
+def _verify_cursor_reached(expected_x: int, expected_y: int, tolerance: int = 6) -> Optional[Dict[str, Any]]:
+    """Reads back the OS cursor position and returns a failure dict if movement did not take effect."""
+    actual_x, actual_y = pyautogui.position()
+    if max(abs(int(actual_x) - int(expected_x)), abs(int(actual_y) - int(expected_y))) > tolerance:
+        return {
+            "success": False,
+            "x": int(actual_x),
+            "y": int(actual_y),
+            "expected": {"x": int(expected_x), "y": int(expected_y)},
+            "error": (
+                f"Cursor remained at ({actual_x}, {actual_y}) instead of expected "
+                f"({expected_x}, {expected_y}); desktop input may be blocked."
+            ),
+        }
+    return None
+
+
+def _clamp_screen_coords(x: int, y: int) -> tuple[int, int]:
+    """Clamps pixel coordinates cleanly within current screen boundaries."""
+    dims = get_screen_dimensions()
+    max_x = max(0, int(dims.get("width", 1920)) - 1)
+    max_y = max(0, int(dims.get("height", 1080)) - 1)
+    return max(0, min(max_x, int(x))), max(0, min(max_y, int(y)))
+
+
 def click_coordinate(x: Optional[int] = None, y: Optional[int] = None, button: str = "left", clicks: int = 1) -> Dict[str, Any]:
     """
     Moves mouse to (x, y) and clicks, or clicks at current cursor position if no coordinates given.
+    Verifies cursor arrival before clicking when explicit coordinates are provided.
     """
     try:
         if x is not None and y is not None:
+            exp_x, exp_y = _clamp_screen_coords(x, y)
             pyautogui.moveTo(x, y, duration=0.15)
+            mismatch = _verify_cursor_reached(exp_x, exp_y)
+            if mismatch:
+                return mismatch
             pyautogui.click(x=x, y=y, clicks=clicks, button=button)
-            return {"success": True, "message": f"Clicked at ({x}, {y}) with {button} button ({clicks}x)."}
+            return {"success": True, "x": exp_x, "y": exp_y, "message": f"Clicked at ({x}, {y}) with {button} button ({clicks}x)."}
         else:
             pyautogui.click(clicks=clicks, button=button)
             cur_x, cur_y = pyautogui.position()
@@ -91,20 +121,30 @@ def middle_click(x: Optional[int] = None, y: Optional[int] = None) -> Dict[str, 
 
 
 def move_mouse(x: int, y: int, duration: float = 0.15) -> Dict[str, Any]:
-    """Moves mouse cursor to absolute (x, y) coordinates."""
+    """Moves mouse cursor to absolute (x, y) coordinates and verifies readback."""
     try:
+        exp_x, exp_y = _clamp_screen_coords(x, y)
         pyautogui.moveTo(x, y, duration=duration)
-        return {"success": True, "message": f"Moved mouse to ({x}, {y})."}
+        mismatch = _verify_cursor_reached(exp_x, exp_y)
+        if mismatch:
+            return mismatch
+        cur_x, cur_y = pyautogui.position()
+        return {"success": True, "x": int(cur_x), "y": int(cur_y), "message": f"Moved mouse to ({cur_x}, {cur_y})."}
     except Exception as e:
         return {"success": False, "error": f"Move mouse failed: {str(e)}"}
 
 
 def move_mouse_relative(dx: int, dy: int, duration: float = 0.15) -> Dict[str, Any]:
-    """Moves mouse cursor relative to current position by (dx, dy)."""
+    """Moves mouse cursor relative to current position by (dx, dy) and verifies readback."""
     try:
+        start_x, start_y = pyautogui.position()
+        exp_x, exp_y = _clamp_screen_coords(int(start_x) + int(dx), int(start_y) + int(dy))
         pyautogui.moveRel(dx, dy, duration=duration)
+        mismatch = _verify_cursor_reached(exp_x, exp_y)
+        if mismatch:
+            return mismatch
         cur_x, cur_y = pyautogui.position()
-        return {"success": True, "message": f"Moved mouse by ({dx}, {dy}) to ({cur_x}, {cur_y})."}
+        return {"success": True, "x": int(cur_x), "y": int(cur_y), "message": f"Moved mouse by ({dx}, {dy}) to ({cur_x}, {cur_y})."}
     except Exception as e:
         return {"success": False, "error": f"Relative mouse move failed: {str(e)}"}
 

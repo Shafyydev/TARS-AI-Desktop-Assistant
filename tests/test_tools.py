@@ -737,6 +737,38 @@ class TestDesktopAutomationFixes(unittest.TestCase):
         self.assertFalse(res["success"])
         self.assertIn("no matching process or window", res.get("error", "").lower())
 
+    def test_move_mouse_and_click_verify_cursor_readback(self):
+        from unittest.mock import patch
+        import tools.gui_tools as gui
+
+        with patch("tools.gui_tools.get_screen_dimensions", return_value={"width": 1920, "height": 1200}), \
+             patch("tools.gui_tools.pyautogui.moveTo"), \
+             patch("tools.gui_tools.pyautogui.moveRel"), \
+             patch("tools.gui_tools.pyautogui.click") as mock_click:
+            # Cursor stuck at (0,0) -> fail closed, do NOT click
+            with patch("tools.gui_tools.pyautogui.position", return_value=(0, 0)):
+                mv_fail = gui.move_mouse(420, 360)
+                self.assertFalse(mv_fail["success"])
+                self.assertIn("remain", mv_fail["error"].lower())
+
+                rel_fail = gui.move_mouse_relative(50, 30)
+                self.assertFalse(rel_fail["success"])
+
+                clk_fail = gui.click_coordinate(420, 360)
+                self.assertFalse(clk_fail["success"])
+                mock_click.assert_not_called()
+
+            # Cursor arrives cleanly -> succeed
+            with patch("tools.gui_tools.pyautogui.position", side_effect=[(420, 360), (420, 360)]):
+                mv_ok = gui.move_mouse(420, 360)
+                self.assertTrue(mv_ok["success"])
+                self.assertEqual((mv_ok["x"], mv_ok["y"]), (420, 360))
+
+            with patch("tools.gui_tools.pyautogui.position", side_effect=[(100, 100), (150, 70), (150, 70)]):
+                rel_ok = gui.move_mouse_relative(50, -30)
+                self.assertTrue(rel_ok["success"])
+                self.assertEqual((rel_ok["x"], rel_ok["y"]), (150, 70))
+
 
 if __name__ == "__main__":
     unittest.main()
