@@ -39,11 +39,12 @@ def take_screenshot(filename: Optional[str] = None) -> Dict[str, Any]:
         filepath = screenshots_dir / filename
         try:
             screenshot = pyautogui.screenshot()
-        except Exception:
-            # Graceful fallback for non-interactive / locked sessions
-            from PIL import Image
-            dims = get_screen_dimensions()
-            screenshot = Image.new("RGB", (dims.get("width", 1920), dims.get("height", 1080)), color=(35, 39, 42))
+        except Exception as cap_err:
+            return {
+                "success": False,
+                "filepath": None,
+                "error": f"Failed to capture screenshot: {cap_err}",
+            }
 
         screenshot.save(filepath)
 
@@ -352,14 +353,17 @@ def inspect_screen(question: Optional[str] = None) -> Dict[str, Any]:
         if vision_errors and "Visible controls" not in description:
             description = f"{description} (Vision analysis unavailable: {vision_errors[0]})"
 
-    return {
-        "success": shot.get("success", True),
+    res_payload: Dict[str, Any] = {
+        "success": bool(shot.get("success", False)),
         "screenshot_path": shot_path,
         "dimensions": dims,
         "mouse_position": mpos,
         "active_window": active_win,
-        "description": description
+        "description": description,
     }
+    if not shot.get("success") and shot.get("error"):
+        res_payload["error"] = shot["error"]
+    return res_payload
 
 
 def describe_screen(question: Optional[str] = None) -> Dict[str, Any]:

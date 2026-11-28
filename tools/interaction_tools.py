@@ -584,7 +584,9 @@ def smart_type(text: str, target: Optional[str] = None, press_enter: bool = Fals
 
     # 1. Focus target if specified
     if target:
-        smart_click(target)
+        click_res = smart_click(target)
+        if isinstance(click_res, dict) and click_res.get("success") is False:
+            return click_res
         time.sleep(0.15)
 
     # 2. Type text via system clipboard (100% reliable Unicode and speed)

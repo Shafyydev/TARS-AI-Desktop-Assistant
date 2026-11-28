@@ -701,16 +701,15 @@ class TARSAgent:
                     press_enter = True
                     break
             step1 = self.execute_tool("launch_application", {"app_name": app_target})
+            steps = [{"tool": "launch_application", "args": {"app_name": app_target}, "result": step1}]
+            if not (isinstance(step1, dict) and step1.get("success")):
+                err_msg, _ = self._reply(step1, f"Could not open {app_target}.")
+                return {"response": err_msg, "steps": steps, "success": False}
             time.sleep(0.25)
             step2 = self.execute_tool("smart_type", {"text": text_to_type, "press_enter": press_enter})
-            return {
-                "response": f"Opened {app_target} and typed '{text_to_type}'.",
-                "steps": [
-                    {"tool": "launch_application", "args": {"app_name": app_target}, "result": step1},
-                    {"tool": "smart_type", "args": {"text": text_to_type, "press_enter": press_enter}, "result": step2}
-                ],
-                "success": True
-            }
+            steps.append({"tool": "smart_type", "args": {"text": text_to_type, "press_enter": press_enter}, "result": step2})
+            msg, ok = self._reply(step2, f"Opened {app_target} and typed '{text_to_type}'.")
+            return {"response": msg, "steps": steps, "success": ok}
 
         # Compound: "open brave search youtube and search for <query>"
         # Also matches "open youtube and search for <query>", "search youtube and
@@ -735,16 +734,15 @@ class TARSAgent:
             app_target = open_and_search.group(1).strip()
             query = open_and_search.group(2).strip()
             step1 = self.execute_tool("launch_application", {"app_name": app_target})
+            steps = [{"tool": "launch_application", "args": {"app_name": app_target}, "result": step1}]
+            if not (isinstance(step1, dict) and step1.get("success")):
+                err_msg, _ = self._reply(step1, f"Could not open {app_target}.")
+                return {"response": err_msg, "steps": steps, "success": False}
             time.sleep(0.3)
             step2 = self.execute_tool("smart_search", {"query": query})
-            return {
-                "response": f"Opened {app_target} and searched for '{query}'.",
-                "steps": [
-                    {"tool": "launch_application", "args": {"app_name": app_target}, "result": step1},
-                    {"tool": "smart_search", "args": {"query": query}, "result": step2}
-                ],
-                "success": True
-            }
+            steps.append({"tool": "smart_search", "args": {"query": query}, "result": step2})
+            msg, ok = self._reply(step2, f"Opened {app_target} and searched for '{query}'.")
+            return {"response": msg, "steps": steps, "success": ok}
 
         # Compound: "click <target> and (?:type|write|input|enter) <text>"
         click_and_type = re.match(r"^(?:click|focus|select)\s+(?:on\s+|the\s+)?(.+?)\s+and\s+(?:type|write|input|enter)\s+(.+)$", p_clean)
@@ -767,16 +765,15 @@ class TARSAgent:
             f_name = create_and_open.group(1).strip()
             f_loc = create_and_open.group(2).strip() if create_and_open.group(2) else "desktop"
             step1 = self.execute_tool("create_file_or_folder", {"item_type": "folder", "name": f_name, "location": f_loc})
+            steps = [{"tool": "create_file_or_folder", "args": {"item_type": "folder", "name": f_name, "location": f_loc}, "result": step1}]
+            if not (isinstance(step1, dict) and step1.get("success")):
+                err_msg, _ = self._reply(step1, f"Could not create folder '{f_name}'.")
+                return {"response": err_msg, "steps": steps, "success": False}
             real_dir = tools.os_tools.get_real_folder(f_loc) / f_name
             step2 = self.execute_tool("open_folder", {"folder_path": str(real_dir)})
-            return {
-                "response": f"Created folder '{f_name}' on {f_loc} and opened it.",
-                "steps": [
-                    {"tool": "create_file_or_folder", "args": {"item_type": "folder", "name": f_name, "location": f_loc}, "result": step1},
-                    {"tool": "open_folder", "args": {"folder_path": str(real_dir)}, "result": step2}
-                ],
-                "success": True
-            }
+            steps.append({"tool": "open_folder", "args": {"folder_path": str(real_dir)}, "result": step2})
+            msg, ok = self._reply(step2, f"Created folder '{f_name}' on {f_loc} and opened it.")
+            return {"response": msg, "steps": steps, "success": ok}
 
         # Multi-command chaining with 'and then' or 'then'
         chain_parts = [part.strip() for part in re.split(r"\s+(?:and\s+then|then|and\s+also)\s+", p_clean) if part.strip()]
@@ -1402,10 +1399,11 @@ class TARSAgent:
         # 17. GitHub Profile Direct Shortcut (Anchored)
         if re.search(r"^(?:(?:go\s+to|open)\s+)?(?:my\s+)?github(?:\s+(?:profile|account|page|user))?$|^my\s+github$|^go\s+to\s+my\s+profile\s+github$", p_clean):
             res = self.execute_tool("launch_application", {"app_name": "https://github.com/Shafyydev"})
+            msg, ok = self._reply(res, "Opening your GitHub profile.")
             return {
-                "response": "Opening your GitHub profile.",
+                "response": msg,
                 "steps": [{"tool": "launch_application", "args": {"app_name": "https://github.com/Shafyydev"}, "result": res}],
-                "success": True
+                "success": ok
             }
 
         # Windows system keys - data-driven

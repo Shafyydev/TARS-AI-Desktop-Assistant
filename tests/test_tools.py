@@ -649,6 +649,36 @@ class TestDesktopAutomationFixes(unittest.TestCase):
             self.assertFalse(no_fg["success"])
             self.assertNotIn("active_window", no_fg["error"])
 
+    def test_verification_honesty_and_compound_failure_propagation(self):
+        from unittest.mock import patch
+        from tools.verification import verify_action
+        import tools.gui_tools as gui
+
+        with patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Untitled - Notepad"}):
+            self.assertTrue(verify_action("active_window:Notepad")["verified"])
+            self.assertFalse(verify_action("active_window:Calculator")["verified"])
+
+        with patch("tools.ui_automation.get_active_window", return_value={"success": False, "error": "none"}):
+            self.assertFalse(verify_action("active_window:Notepad")["verified"])
+
+        bad_prefix = verify_action("unknown_prefix_xyz:foo")
+        self.assertFalse(bad_prefix["success"])
+        self.assertFalse(bad_prefix["verified"])
+
+        with patch("tools.gui_tools.pyautogui.screenshot", side_effect=OSError("screen grab failed")):
+            shot = gui.take_screenshot("unit_fail_probe.png")
+            self.assertFalse(shot["success"])
+            self.assertIsNone(shot["filepath"])
+
+        from core.brain import TARSAgent
+        agent = TARSAgent()
+        agent.set_confirmation_callback(lambda tool, args: True)
+        with patch.object(agent, "execute_tool", return_value={"success": False, "error": "App missing"}) as mock_exec:
+            comp = agent.run_agent_loop("open notepadxyz and type hello")
+            self.assertFalse(comp["success"])
+            # Must NOT blindly type into wrong window after launch fails
+            mock_exec.assert_called_once_with("launch_application", {"app_name": "notepadxyz"})
+
 
 if __name__ == "__main__":
     unittest.main()

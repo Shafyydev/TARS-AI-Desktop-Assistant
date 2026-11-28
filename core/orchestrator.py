@@ -661,18 +661,36 @@ class TaskOrchestrator:
         if not search_res.get("success"):
             # Seamless fallback to desktop browser smart interaction
             launch_res = self.agent.execute_tool("launch_application", {"app_name": "brave"})
+            steps_log.append({"tool": "launch_application", "args": {"app_name": "brave"}, "result": launch_res})
+            if not (isinstance(launch_res, dict) and launch_res.get("success")):
+                return {
+                    "success": False,
+                    "response": (launch_res.get("error") if isinstance(launch_res, dict) else None) or "Could not launch Brave.",
+                    "steps": steps_log,
+                }
             time.sleep(0.15)
             s_res = self.agent.execute_tool("smart_search", {"query": query, "engine": engine})
             time.sleep(0.15)
             c_res = self.agent.execute_tool("smart_click", {"target": "first result"})
             steps_log.extend([
-                {"tool": "launch_application", "args": {"app_name": "brave"}, "result": launch_res},
                 {"tool": "smart_search", "args": {"query": query, "engine": engine}, "result": s_res},
                 {"tool": "smart_click", "args": {"target": "first result"}, "result": c_res}
             ])
+            fallback_ok = (
+                isinstance(s_res, dict) and bool(s_res.get("success"))
+                and isinstance(c_res, dict) and bool(c_res.get("success"))
+            )
             return {
-                "success": True,
-                "response": f"Opened Brave, searched for '{query}' on {engine.title()}, and activated the first result.",
+                "success": fallback_ok,
+                "response": (
+                    f"Opened Brave, searched for '{query}' on {engine.title()}, and activated the first result."
+                    if fallback_ok
+                    else (
+                        (c_res.get("error") if isinstance(c_res, dict) else None)
+                        or (s_res.get("error") if isinstance(s_res, dict) else None)
+                        or f"Searched '{query}' in Brave, but could not complete the browser workflow."
+                    )
+                ),
                 "steps": steps_log
             }
 
@@ -697,9 +715,14 @@ class TaskOrchestrator:
             # Fallback to desktop smart click
             c_res = self.agent.execute_tool("smart_click", {"target": "first result"})
             steps_log.append({"tool": "smart_click", "args": {"target": "first result"}, "result": c_res})
+            fb_ok = isinstance(c_res, dict) and bool(c_res.get("success"))
             return {
-                "success": True,
-                "response": f"Searched for '{query}' in Brave and activated the top result.",
+                "success": fb_ok,
+                "response": (
+                    f"Searched for '{query}' in Brave and activated the top result."
+                    if fb_ok
+                    else (c_res.get("error") if isinstance(c_res, dict) else None) or f"Could not activate top result for '{query}'."
+                ),
                 "steps": steps_log
             }
 
