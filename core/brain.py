@@ -1828,17 +1828,24 @@ class TARSAgent:
                 steps = []
                 res = self.execute_tool("launch_application", {"app_name": "spotify"})
                 steps.append({"tool": "launch_application", "args": {"app_name": "spotify"}, "result": res})
+                if not (isinstance(res, dict) and res.get("success")):
+                    msg, _ = self._reply(res, "Could not open Spotify.")
+                    return {"response": msg, "steps": steps, "success": False}
                 import time as _t
                 _t.sleep(2.5)
-                res = self.execute_tool("focus_window", {"window_name": "spotify"})
-                steps.append({"tool": "focus_window", "args": {"window_name": "spotify"}, "result": res})
+                res = self.execute_tool("focus_window", {"title_or_process": "spotify"})
+                steps.append({"tool": "focus_window", "args": {"title_or_process": "spotify"}, "result": res})
+                if not (isinstance(res, dict) and res.get("success")):
+                    msg, _ = self._reply(res, "Opened Spotify, but could not focus its window.")
+                    return {"response": msg, "steps": steps, "success": False}
                 _t.sleep(0.5)
                 res = self.execute_tool("press_keys", {"keys": ["ctrl", "k"]})
                 steps.append({"tool": "press_keys", "args": {"keys": ["ctrl", "k"]}, "result": res})
                 _t.sleep(0.5)
                 res = self.execute_tool("smart_type", {"text": song, "press_enter": True})
                 steps.append({"tool": "smart_type", "args": {"text": song, "press_enter": True}, "result": res})
-                return {"response": f"Searching Spotify for {song}.", "steps": steps, "success": True}
+                msg, ok = self._reply(res, f"Searching Spotify for {song}.")
+                return {"response": msg, "steps": steps, "success": ok}
 
         # Click an image in the active chat/window (e.g. WhatsApp media).
         if re.search(r"^(?:click|tap|open|view)\s+(?:that|the|this)\s+(?:image|photo|picture|media)$", p_clean):

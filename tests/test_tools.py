@@ -679,6 +679,34 @@ class TestDesktopAutomationFixes(unittest.TestCase):
             # Must NOT blindly type into wrong window after launch fails
             mock_exec.assert_called_once_with("launch_application", {"app_name": "notepadxyz"})
 
+    def test_spotify_fast_path_uses_title_or_process_and_aborts_on_failure(self):
+        from unittest.mock import patch, call
+        from core.brain import TARSAgent
+
+        agent = TARSAgent()
+        with patch("time.sleep"):
+            with patch.object(agent, "execute_tool", return_value={"success": True}) as mock_exec:
+                ok_res = agent._autonomous_local_execute("play starboy on spotify")
+                self.assertTrue(ok_res["success"])
+                mock_exec.assert_has_calls([
+                    call("launch_application", {"app_name": "spotify"}),
+                    call("focus_window", {"title_or_process": "spotify"}),
+                    call("press_keys", {"keys": ["ctrl", "k"]}),
+                    call("smart_type", {"text": "starboy", "press_enter": True}),
+                ])
+
+            # Ensure failing focus_window aborts before blind Ctrl+K typing
+            def _fail_focus(tool_name, args):
+                if tool_name == "focus_window":
+                    return {"success": False, "error": "Window not found"}
+                return {"success": True}
+
+            with patch.object(agent, "execute_tool", side_effect=_fail_focus) as mock_abort:
+                fail_res = agent._autonomous_local_execute("play starboy on spotify")
+                self.assertFalse(fail_res["success"])
+                called_tools = [c.args[0] for c in mock_abort.call_args_list]
+                self.assertEqual(called_tools, ["launch_application", "focus_window"])
+
 
 if __name__ == "__main__":
     unittest.main()
