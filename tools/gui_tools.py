@@ -159,10 +159,42 @@ def drag_mouse(start_x: int, start_y: int, end_x: int, end_y: int, duration: flo
         return {"success": False, "error": f"Drag failed: {str(e)}"}
 
 
+def validate_foreground_typing_target() -> Optional[Dict[str, Any]]:
+    """
+    Verifies an interactive non-shell foreground window exists before sending keystrokes.
+    Returns a failure dict when unfocused or targeting the desktop shell, otherwise None.
+    """
+    from tools.ui_automation import get_active_window
+
+    act = get_active_window()
+    if not isinstance(act, dict) or not act.get("success"):
+        return {
+            "success": False,
+            "error": (
+                (act.get("error") if isinstance(act, dict) else None)
+                or "No active foreground window detected; refusing blind keystrokes."
+            ),
+        }
+    cls = str(act.get("class_name") or "").strip().lower()
+    title = str(act.get("title") or "").strip().lower()
+    if cls in {"progman", "workerw"} or title in {"program manager", "taskbar"}:
+        return {
+            "success": False,
+            "error": f"Active window '{act.get('title') or cls}' is the desktop shell, not a text-entry target.",
+        }
+    return None
+
+
 def type_text(text: str, interval: float = 0.005, press_enter: bool = False) -> Dict[str, Any]:
     """
-    Types text into the active window. Supports optionally pressing Enter after typing.
+    Types text into the active window after validating an interactive foreground target.
+    Supports optionally pressing Enter after typing.
     """
+    if not text:
+        return {"success": False, "error": "No text provided to type."}
+    fg_err = validate_foreground_typing_target()
+    if fg_err:
+        return fg_err
     try:
         pyautogui.write(text, interval=interval)
         if press_enter:

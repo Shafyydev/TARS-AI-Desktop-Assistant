@@ -769,6 +769,31 @@ class TestDesktopAutomationFixes(unittest.TestCase):
                 self.assertTrue(rel_ok["success"])
                 self.assertEqual((rel_ok["x"], rel_ok["y"]), (150, 70))
 
+    def test_type_text_requires_interactive_foreground_window(self):
+        from unittest.mock import patch
+        import tools.gui_tools as gui
+
+        with patch("tools.gui_tools.pyautogui.write") as mock_write:
+            with patch("tools.ui_automation.get_active_window", return_value={"success": False, "error": "No foreground"}):
+                no_win = gui.type_text("hello")
+                self.assertFalse(no_win["success"])
+                mock_write.assert_not_called()
+
+            with patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Program Manager", "class_name": "Progman"}):
+                shell_win = gui.type_text("hello")
+                self.assertFalse(shell_win["success"])
+                self.assertIn("desktop shell", shell_win["error"].lower())
+                mock_write.assert_not_called()
+
+            empty_res = gui.type_text("")
+            self.assertFalse(empty_res["success"])
+            mock_write.assert_not_called()
+
+            with patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Untitled - Notepad", "class_name": "Notepad"}):
+                ok_res = gui.type_text("hello")
+                self.assertTrue(ok_res["success"])
+                mock_write.assert_called_once_with("hello", interval=0.005)
+
 
 if __name__ == "__main__":
     unittest.main()
