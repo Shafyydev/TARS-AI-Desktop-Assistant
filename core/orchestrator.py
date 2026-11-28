@@ -62,11 +62,20 @@ class TaskOrchestrator:
     # Per-request budget.  A Gemini flash call that has not answered in 15s is a
     # dead request (504 DEADLINE_EXCEEDED) rather than slow thinking, so a long
     # budget only adds dead air before the failover kicks in.
-    LLM_TIMEOUTS = {"nvidia": 10.0, "groq": 10.0}
+    LLM_TIMEOUTS = {"bedrock": 45.0, "nvidia": 10.0, "groq": 10.0}
 
     @classmethod
     def _llm_timeout(cls, provider: Optional[str]) -> float:
-        return cls.LLM_TIMEOUTS.get((provider or "").lower(), 20.0)
+        prov = (provider or "").lower()
+        if prov == "bedrock":
+            try:
+                from core.llm_provider import _load_llm_settings
+                bcfg = _load_llm_settings().get("bedrock") or {}
+                if isinstance(bcfg, dict) and bcfg.get("timeout_seconds"):
+                    return float(bcfg["timeout_seconds"])
+            except Exception:
+                pass
+        return cls.LLM_TIMEOUTS.get(prov, 20.0)
 
     def _honest_llm_result(self, llm_result: Dict[str, Any], request: str) -> Dict[str, Any]:
         """
@@ -211,7 +220,7 @@ class TaskOrchestrator:
         "list_unread_emails", "search_emails", "read_email", "send_email", "list_upcoming_events",
         "create_calendar_event",
         # Memory & verification
-        "remember_fact", "forget_fact", "verify_action", "cancel_current_task",
+        "remember_fact", "forget_fact", "search_memory", "verify_action", "cancel_current_task",
     })
 
     def _tools_for_provider(self, provider_name: Optional[str] = None) -> List[Callable]:
@@ -633,10 +642,23 @@ class TaskOrchestrator:
         if not isinstance(self.llm, LLMProvider) or os.getenv("TARS_DISABLE_PROVIDER_FAILOVER") == "1":
             return []
 
-        order = ("groq", "nvidia")
+        from core.llm_provider import _load_llm_settings
+        settings_llm = _load_llm_settings()
+        cfg_fallbacks = settings_llm.get("fallback_providers")
+        if isinstance(cfg_fallbacks, list) and cfg_fallbacks:
+            order = tuple(str(p).strip().lower() for p in cfg_fallbacks if p)
+        else:
+            # Automatic fallback never escalates to Bedrock Opus unless explicitly enabled
+            order = ("groq", "nvidia")
+
+        allow_bedrock_fallback = os.getenv("TARS_ALLOW_BEDROCK_FALLBACK") == "1"
         candidates: List[LLMProvider] = []
         for prov_name in order:
             if prov_name == self.llm.provider:
+                continue
+            if prov_name == "bedrock" and not allow_bedrock_fallback and not (
+                isinstance(cfg_fallbacks, list) and "bedrock" in [str(x).lower() for x in cfg_fallbacks]
+            ):
                 continue
             inst = self._fallback_providers.get(prov_name)
             if inst is None:

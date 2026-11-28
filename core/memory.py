@@ -183,3 +183,41 @@ def forget_fact(key: str) -> Dict[str, Any]:
         "message": f"Forgot '{key}'." if removed else f"No stored fact found for '{key}'.",
     }
 
+
+def search_memory(query: str, limit: int = 8) -> Dict[str, Any]:
+    """
+    Searches persistent memory (stored facts/preferences and conversation history)
+    for entries matching ``query``.
+    """
+    store = get_default_memory()
+    clean_q = (query or "").strip()
+    if not clean_q:
+        prefs = store.get_all_preferences()
+        recent = store.get_recent_messages(limit=min(int(limit), 10))
+        return {
+            "success": True,
+            "query": "",
+            "matching_facts": prefs,
+            "history_matches": [{"role": m.get("role"), "content": m.get("content")} for m in recent],
+            "total_matches": len(prefs) + len(recent),
+            "message": f"Loaded {len(prefs)} stored fact(s) and {len(recent)} recent message(s).",
+        }
+
+    q_low = clean_q.casefold()
+    all_prefs = store.get_all_preferences()
+    matching_facts = {
+        k: v
+        for k, v in all_prefs.items()
+        if q_low in str(k).casefold() or q_low in str(v).casefold()
+    }
+    history_matches = store.search_history(clean_q, limit=max(1, min(int(limit), 20)))
+    total = len(matching_facts) + len(history_matches)
+    return {
+        "success": True,
+        "query": clean_q,
+        "matching_facts": matching_facts,
+        "history_matches": history_matches,
+        "total_matches": total,
+        "message": f"Found {len(matching_facts)} stored fact(s) and {len(history_matches)} history message(s) matching '{clean_q}'.",
+    }
+

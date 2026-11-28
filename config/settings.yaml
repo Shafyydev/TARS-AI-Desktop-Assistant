@@ -10,12 +10,23 @@ personality:
   honesty: 0.90        # Scale: 0.0 (diplomatic) to 1.0 (blunt truth)
   sarcasm: 0.60        # Scale: 0.0 (literal) to 1.0 (sharp wit)
   conciseness: true    # Keep spoken answers under 2 sentences unless requested
+
 llm:
-  provider: "groq"   # Options: "groq" | "nvidia"
+  provider: "groq"   # Options: "bedrock" | "groq" | "nvidia" (keep groq default until Bedrock verified)
   model: "openai/gpt-oss-20b"  # Groq
+  fallback_providers: ["nvidia"]  # Keep Groq->NVIDIA only; do not auto-switch to Bedrock Opus yet
   fallback_models: ["nvidia/nemotron-3.5-lightning-30b-a3b"]
   temperature: 0.3
   max_output_tokens: 2048
+  bedrock:
+    region: "ap-south-1"
+    profile: ""  # Optional AWS CLI profile; empty uses standard AWS credential chain / AWS_PROFILE
+    model_id: "global.anthropic.claude-opus-4-5-20251101-v1:0"  # Documented global inference profile candidate; verify in ap-south-1
+    timeout_seconds: 45
+    streaming: false
+    max_retries: 2
+    cost_per_1m_input_usd: 5.0
+    cost_per_1m_output_usd: 25.0
 
 voice:
   enabled: true

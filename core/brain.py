@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from core.personality import build_system_prompt
-from core.memory import MemoryStore, remember_fact, forget_fact, set_default_memory
+from core.memory import MemoryStore, remember_fact, forget_fact, search_memory, set_default_memory
 from core.orchestrator import TaskOrchestrator
 from core.scheduler import set_reminder, list_active_reminders, cancel_active_reminder
 from core.whatsapp_state import WHATSAPP_ACTION_PERMISSIONS, get_whatsapp_state_manager
@@ -309,6 +309,7 @@ class TARSAgent:
             # Memory & Verification
             "remember_fact": remember_fact,
             "forget_fact": forget_fact,
+            "search_memory": search_memory,
             "verify_action": tools.verify_action,
             "cancel_current_task": tools.cancel_current_task,
         }
