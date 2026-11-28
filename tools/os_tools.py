@@ -196,6 +196,27 @@ def _has_visible_window(token: str) -> bool:
         return False
 
 
+def _visible_explorer_windows() -> set:
+    """Returns HWNDs of visible File Explorer folder windows (CabinetWClass)."""
+    hwnds = set()
+    try:
+        import win32gui
+
+        def _collect(hwnd, _payload):
+            try:
+                if win32gui.IsWindowVisible(hwnd) and win32gui.GetClassName(hwnd) == "CabinetWClass":
+                    if (win32gui.GetWindowText(hwnd) or "").strip():
+                        hwnds.add(int(hwnd))
+            except Exception:
+                pass
+            return True
+
+        win32gui.EnumWindows(_collect, None)
+    except Exception:
+        pass
+    return hwnds
+
+
 def _launch_target_present(token: str) -> bool:
     """True when a process or visible window matching ``token`` exists."""
     if not token:
@@ -205,6 +226,11 @@ def _launch_target_present(token: str) -> bool:
     # even when zero windows are visible, so process checks alone produce false positives.
     if token == "whatsapp":
         return _has_visible_window("whatsapp")
+
+    # explorer.exe is always running as the Windows desktop shell; require an actual
+    # visible File Explorer folder window (CabinetWClass) rather than shell process existence.
+    if token == "explorer":
+        return bool(_visible_explorer_windows())
 
     candidates = _LAUNCH_ALIAS_TOKENS.get(token, (token,))
 
@@ -330,14 +356,39 @@ def launch_application(app_name: str) -> Dict[str, Any]:
             "error": "Launched 'whatsapp' but no matching window appeared within 5.0 seconds.",
         }
 
+    token = "" if resolved_folder is not None else _launch_token(cmd)
+    before_explorer = _visible_explorer_windows() if token == "explorer" else set()
+
     try:
         subprocess.Popen(cmd, shell=True)
     except Exception as e:
         return {"success": False, "error": f"Failed to launch {app_name}: {str(e)}"}
 
+    if token == "explorer":
+        deadline = time.time() + 1.5
+        while True:
+            current_explorer = _visible_explorer_windows()
+            new_windows = current_explorer - before_explorer
+            fg_hwnd = 0
+            try:
+                import win32gui
+                fg_hwnd = int(win32gui.GetForegroundWindow() or 0)
+            except Exception:
+                pass
+            if new_windows or (fg_hwnd and fg_hwnd in current_explorer):
+                return {"success": True, "message": f"Successfully launched {clean_name}."}
+            if time.time() >= deadline:
+                return {
+                    "success": False,
+                    "error": (
+                        f"Launched '{clean_name}' but no File Explorer window "
+                        "(CabinetWClass) appeared within 1.5 seconds."
+                    ),
+                }
+            time.sleep(0.1)
+
     # A shell start returns immediately whether or not the target exists, so the
     # launch is only reported as successful once something matching it appears.
-    token = "" if resolved_folder is not None else _launch_token(cmd)
     wait_budget = 1.0 if token == "whatsapp" else 0.8
     if not token or _wait_for_launch(token, timeout=wait_budget):
         return {"success": True, "message": f"Successfully launched {clean_name}."}

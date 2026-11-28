@@ -826,6 +826,31 @@ class TestDesktopAutomationFixes(unittest.TestCase):
                 self.assertFalse(paste_err["success"])
                 self.assertIn("blocked", paste_err["error"])
 
+    def test_explorer_launch_requires_visible_cabinet_window(self):
+        from unittest.mock import patch, MagicMock
+        from tools.os_tools import _launch_target_present, launch_application
+
+        fake_shell = MagicMock()
+        fake_shell.info = {"name": "explorer.exe"}
+
+        # Permanent shell process alone must NOT report Explorer window ready
+        with patch("tools.os_tools.psutil.process_iter", return_value=[fake_shell]), \
+             patch("tools.os_tools._visible_explorer_windows", return_value=set()):
+            self.assertFalse(_launch_target_present("explorer"))
+
+        # Without a CabinetWClass window appearing, launch_application("explorer") fails honestly
+        with patch("tools.os_tools.subprocess.Popen"), \
+             patch("tools.os_tools._visible_explorer_windows", return_value=set()):
+            fail_exp = launch_application("explorer")
+            self.assertFalse(fail_exp["success"])
+            self.assertIn("CabinetWClass", fail_exp["error"])
+
+        # When a new CabinetWClass HWND appears after launch, it succeeds
+        with patch("tools.os_tools.subprocess.Popen"), \
+             patch("tools.os_tools._visible_explorer_windows", side_effect=[set(), {4242}]):
+            ok_exp = launch_application("explorer")
+            self.assertTrue(ok_exp["success"])
+
 
 if __name__ == "__main__":
     unittest.main()
