@@ -728,6 +728,15 @@ class TestDesktopAutomationFixes(unittest.TestCase):
             self.assertFalse(r2["success"])
             mock_orch2.assert_called_once()
 
+    def test_launch_application_and_resolve_target_reject_substring_hijack(self):
+        from tools.os_tools import launch_application, resolve_system_target
+
+        # Unrelated unknown app identifier containing 'tars' must NOT open the repo folder
+        self.assertIsNone(resolve_system_target("nonexistent_app_tars_999"))
+        res = launch_application("nonexistent_app_tars_999")
+        self.assertFalse(res["success"])
+        self.assertIn("no matching process or window", res.get("error", "").lower())
+
 
 if __name__ == "__main__":
     unittest.main()

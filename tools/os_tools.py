@@ -269,9 +269,9 @@ def launch_application(app_name: str) -> Dict[str, Any]:
         cmd = f"start {url}"
     else:
         # Check if the target is a drive, directory, or known folder before Windows start.
-        # Only single-token targets are resolved: a sentence such as
-        # "a new tab in brave browser" must not be read as a path.
-        resolved_folder = resolve_system_target(clean_name) if " " not in clean_name else None
+        # Only single-token targets are resolved, and fuzzy substring matching is
+        # disabled here so unknown app names never hijack unrelated directories.
+        resolved_folder = resolve_system_target(clean_name, allow_fuzzy=False) if " " not in clean_name else None
         if resolved_folder and resolved_folder.exists():
             return open_folder(str(resolved_folder))
 
@@ -577,7 +577,7 @@ def get_real_folder(name: str) -> Path:
     return Path.home() / clean.capitalize()
 
 
-def resolve_system_target(target: str) -> Optional[Path]:
+def resolve_system_target(target: str, allow_fuzzy: bool = True) -> Optional[Path]:
     """
     Intelligently resolves natural language target strings (voice input) to concrete filesystem paths.
     Handles:
@@ -682,14 +682,17 @@ def resolve_system_target(target: str) -> Optional[Path]:
         except (PermissionError, OSError):
             continue
 
-    # Pass 2: Substring / Prefix match (min length 3 to avoid false positives)
-    if len(norm_q) >= 3:
+    # Pass 2: Substring / Prefix match (min length 3 to avoid false positives).
+    # Reverse matches (folder inside query) require whole-word membership so
+    # identifiers like 'nonexistent_app_tars_999' do not match folder 'TARS'.
+    if allow_fuzzy and len(norm_q) >= 3:
+        norm_words = {re.sub(r"[^a-z0-9]", "", w) for w in words}
         for root in roots:
             try:
                 for item in root.iterdir():
                     if item.is_dir():
                         norm_item = re.sub(r"[^a-z0-9]", "", item.name.lower())
-                        if norm_q in norm_item or (len(norm_item) >= 3 and norm_item in norm_q):
+                        if norm_q in norm_item or (len(norm_item) >= 3 and norm_item in norm_words):
                             return item
             except (PermissionError, OSError):
                 continue
