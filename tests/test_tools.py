@@ -851,6 +851,29 @@ class TestDesktopAutomationFixes(unittest.TestCase):
             ok_exp = launch_application("explorer")
             self.assertTrue(ok_exp["success"])
 
+    def test_launch_application_isolates_stdio_and_reaps_failed_start_proc(self):
+        import subprocess
+        from unittest.mock import patch, MagicMock
+        from tools.os_tools import launch_application
+
+        mock_proc = MagicMock()
+        mock_proc.pid = 999999
+        mock_proc.poll.return_value = None  # Simulate hung cmd /c start error dialog
+
+        with patch("tools.os_tools.subprocess.Popen", return_value=mock_proc) as mock_popen, \
+             patch("tools.os_tools._wait_for_launch", return_value=False), \
+             patch("tools.os_tools.psutil.Process") as mock_psutil_proc:
+            mock_psutil_proc.return_value.children.return_value = []
+            res = launch_application("nonexistent_probe_xyz_42")
+            self.assertFalse(res["success"])
+            mock_popen.assert_called_once()
+            kwargs = mock_popen.call_args.kwargs
+            self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL)
+            self.assertEqual(kwargs.get("stdout"), subprocess.DEVNULL)
+            self.assertEqual(kwargs.get("stderr"), subprocess.DEVNULL)
+            mock_proc.terminate.assert_called_once()
+            mock_proc.wait.assert_called()
+
 
 if __name__ == "__main__":
     unittest.main()

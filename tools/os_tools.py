@@ -196,6 +196,65 @@ def _has_visible_window(token: str) -> bool:
         return False
 
 
+def _wrap_detached_start_cmd(cmd: str) -> str:
+    """Ensures shell launch commands invoke Windows ``start`` so cmd.exe exits cleanly."""
+    stripped = (cmd or "").strip()
+    if not stripped or stripped.lower().startswith("start "):
+        return stripped
+    if not (stripped.startswith('"') and stripped.endswith('"')):
+        return f'start "" "{stripped}"'
+    return f'start "" {stripped}'
+
+
+def _spawn_launch_process(cmd: Any, *, shell: bool = True) -> Any:
+    """Spawns a detached launch command with stdin/stdout/stderr isolated to DEVNULL."""
+    if shell and isinstance(cmd, str):
+        cmd = _wrap_detached_start_cmd(cmd)
+    popen_kwargs: Dict[str, Any] = {
+        "shell": shell,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.Popen(cmd, **popen_kwargs)
+
+
+def _cleanup_launch_process(proc: Any, *, terminate_if_alive: bool = False) -> None:
+    """Reaps or cleans up a launch wrapper Popen handle to prevent leaked pipes/modals."""
+    if proc is None:
+        return
+    try:
+        rc = proc.poll() if callable(getattr(proc, "poll", None)) else None
+        if rc is not None:
+            return
+        pid = getattr(proc, "pid", None)
+        if terminate_if_alive and isinstance(pid, int):
+            try:
+                for child in psutil.Process(pid).children(recursive=True):
+                    try:
+                        child.terminate()
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        pass
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+            if callable(getattr(proc, "terminate", None)):
+                proc.terminate()
+            if callable(getattr(proc, "wait", None)):
+                proc.wait(timeout=1.0)
+        elif isinstance(pid, int) and callable(getattr(proc, "wait", None)):
+            proc.wait(timeout=0.5)
+    except Exception:
+        try:
+            if terminate_if_alive and callable(getattr(proc, "kill", None)):
+                proc.kill()
+                if callable(getattr(proc, "wait", None)):
+                    proc.wait(timeout=1.0)
+        except Exception:
+            pass
+
+
 def _visible_explorer_windows() -> set:
     """Returns HWNDs of visible File Explorer folder windows (CabinetWClass)."""
     hwnds = set()
@@ -334,20 +393,24 @@ def launch_application(app_name: str) -> Dict[str, Any]:
         # Protocol activation (`start whatsapp:`) renders the desktop window cleanly
         # in ~1s once stale processes are cleared; Store AUMID serves as fallback.
         try:
-            subprocess.Popen(cmd, shell=True)
+            wa_proc = _spawn_launch_process(cmd, shell=True)
         except Exception as e:
             return {"success": False, "error": f"Failed to launch whatsapp: {str(e)}"}
 
         if _wait_for_launch("whatsapp", timeout=5.0):
+            _cleanup_launch_process(wa_proc, terminate_if_alive=False)
             return {"success": True, "message": "Successfully launched whatsapp."}
+        _cleanup_launch_process(wa_proc, terminate_if_alive=True)
 
         try:
-            subprocess.Popen(
+            store_proc = _spawn_launch_process(
                 ["explorer.exe", "shell:AppsFolder\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"],
                 shell=False,
             )
             if _wait_for_launch("whatsapp", timeout=3.0):
+                _cleanup_launch_process(store_proc, terminate_if_alive=False)
                 return {"success": True, "message": "Successfully launched whatsapp."}
+            _cleanup_launch_process(store_proc, terminate_if_alive=True)
         except Exception:
             pass
 
@@ -360,7 +423,7 @@ def launch_application(app_name: str) -> Dict[str, Any]:
     before_explorer = _visible_explorer_windows() if token == "explorer" else set()
 
     try:
-        subprocess.Popen(cmd, shell=True)
+        proc = _spawn_launch_process(cmd, shell=True)
     except Exception as e:
         return {"success": False, "error": f"Failed to launch {app_name}: {str(e)}"}
 
@@ -376,8 +439,10 @@ def launch_application(app_name: str) -> Dict[str, Any]:
             except Exception:
                 pass
             if new_windows or (fg_hwnd and fg_hwnd in current_explorer):
+                _cleanup_launch_process(proc, terminate_if_alive=False)
                 return {"success": True, "message": f"Successfully launched {clean_name}."}
             if time.time() >= deadline:
+                _cleanup_launch_process(proc, terminate_if_alive=True)
                 return {
                     "success": False,
                     "error": (
@@ -391,8 +456,10 @@ def launch_application(app_name: str) -> Dict[str, Any]:
     # launch is only reported as successful once something matching it appears.
     wait_budget = 1.0 if token == "whatsapp" else 0.8
     if not token or _wait_for_launch(token, timeout=wait_budget):
+        _cleanup_launch_process(proc, terminate_if_alive=False)
         return {"success": True, "message": f"Successfully launched {clean_name}."}
 
+    _cleanup_launch_process(proc, terminate_if_alive=True)
     return {
         "success": False,
         "error": (
