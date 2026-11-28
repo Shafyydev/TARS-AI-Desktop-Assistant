@@ -552,6 +552,21 @@ class TARSAgent:
                 p_clean = p_clean[len(filler):].strip()
         p_clean = p_clean.strip("?!.,; ")
 
+        # Direct WhatsApp launch triggers: launch/verify WhatsApp Desktop immediately
+        # without spending LLM tokens or routing to browser search.
+        if p_clean in {
+            "open whatsapp", "launch whatsapp", "start whatsapp",
+            "open whatsapp desktop", "launch whatsapp desktop",
+            "show whatsapp", "bring up whatsapp",
+        }:
+            res = self.execute_tool("open_whatsapp", {})
+            msg, ok = self._reply(res, "WhatsApp Desktop is open and ready. Who should I search or message?")
+            return {
+                "response": msg,
+                "steps": [{"tool": "open_whatsapp", "args": {}, "result": res}],
+                "success": ok,
+            }
+
         # Single-word WhatsApp triggers: "message", "whatsapp", "chat" instantly
         # launch WhatsApp Desktop and stand by for the contact name.
         if p_clean in {"message", "whatsapp", "chat", "msg", "text"}:

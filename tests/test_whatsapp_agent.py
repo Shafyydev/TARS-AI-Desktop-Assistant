@@ -506,6 +506,37 @@ class TestWhatsAppAgentScenarios(unittest.TestCase):
         self.assertTrue(approved["success"])
         mock_reply.assert_called_once_with(message="Yes I will join")
 
+    def test_12_snapshot_json_safe_and_multi_shafyy_disambiguation(self):
+        """State snapshots must strip non-deepcopyable UIA controls and disambiguate '(You)' siblings."""
+        class _UnpicklableUIAStub:
+            def __new__(cls, element_info):
+                return super().__new__(cls)
+            def __init__(self, element_info):
+                self.element_info = element_info
+
+        stub_ctrl = _UnpicklableUIAStub("stub")
+        state = self.agent.whatsapp_state
+        state.record_search(
+            "shafyy",
+            [{"index": 1, "name": "Shafyy (You)", "section": "chats", "ctrl": stub_ctrl, "row_ctrl": stub_ctrl}],
+        )
+        state.record_verified_chat(
+            "Shafyy (You)",
+            header_raw="Shafyy (You)",
+            selected_entry={"index": 1, "name": "Shafyy (You)", "ctrl": stub_ctrl, "row_ctrl": stub_ctrl},
+        )
+        import copy, json
+        snap = state.snapshot()
+        dumped = json.dumps(snap)
+        self.assertIn("Shafyy (You)", dumped)
+        self.assertNotIn("ctrl", snap["selected_search_result"])
+        copy.deepcopy(snap)
+
+        # Tier check: querying "Shafyy" vs "Shafyy 🤍 (You)" + "Shafyy Scholarship" ties cleanly (no guessing)
+        self.assertEqual(wd.contact_match_tier("Shafyy", "Shafyy 🤍 (You)"), 1)
+        self.assertEqual(wd.contact_match_tier("Shafyy", "Shafyy Scholarship"), 1)
+        self.assertEqual(wd.contact_match_tier("Shafyy (You)", "Shafyy 🤍 (You)"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

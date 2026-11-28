@@ -171,6 +171,21 @@ class WhatsAppStateManager:
         with self._lock:
             return bool(self._state.verified_state.get("window_verified"))
 
+    @staticmethod
+    def _sanitize_entry(entry: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """Strips live UIA controls (which break deepcopy/JSON) from stored state dicts."""
+        if not isinstance(entry, dict):
+            return None
+        safe: Dict[str, Any] = {}
+        for k, v in entry.items():
+            if k in {"ctrl", "row_ctrl"}:
+                continue
+            if isinstance(v, (str, int, float, bool)) or v is None:
+                safe[k] = v
+            elif isinstance(v, list):
+                safe[k] = [x for x in v if isinstance(x, (str, int, float, bool)) or x is None]
+        return safe
+
     def snapshot(self) -> Dict[str, Any]:
         with self._lock:
             return asdict(self._state)
@@ -285,7 +300,7 @@ class WhatsAppStateManager:
         with self._lock:
             clean_results = []
             for idx, item in enumerate(results, start=1):
-                entry = dict(item)
+                entry = self._sanitize_entry(item) or {}
                 entry["index"] = idx
                 clean_results.append(entry)
             self._state.last_search_query = query
@@ -326,7 +341,7 @@ class WhatsAppStateManager:
             self._state.active_chat = contact_name
             self._state.active_screen = "active_chat"
             if selected_entry is not None:
-                self._state.selected_search_result = dict(selected_entry)
+                self._state.selected_search_result = self._sanitize_entry(selected_entry)
             self._state.observed_state["active_chat"] = header_raw or contact_name
             self._state.observed_state["composer_present"] = bool(composer_present)
             self._state.verified_state["active_chat"] = contact_name
