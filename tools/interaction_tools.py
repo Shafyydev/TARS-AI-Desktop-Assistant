@@ -284,8 +284,9 @@ def smart_click(target: str) -> Dict[str, Any]:
             win = None
         # Try UIA image controls first
         try:
-            from pywinauto import Desktop
-            active = Desktop(backend="uia").active_window()
+            active = uia.get_active_uia_window()
+            if active is None:
+                raise RuntimeError("No active foreground window")
             imgs = []
             for child in active.descendants():
                 try:

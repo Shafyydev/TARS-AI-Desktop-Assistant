@@ -580,6 +580,75 @@ class TestConfirmationGate(unittest.TestCase):
         self.assertNotIn(primary, fallbacks)
 
 
+class TestDesktopAutomationFixes(unittest.TestCase):
+    """Regression coverage for real-world desktop automation defects."""
+
+    def test_uia_does_not_call_nonexistent_active_window_and_reads_element_info(self):
+        from unittest.mock import patch
+        import tools.ui_automation as uia
+
+        class FakeElementInfo:
+            control_type = "Button"
+            automation_id = "CloseButton"
+
+        class FakeUIAWrapper:
+            element_info = FakeElementInfo()
+
+            def window_text(self):
+                return "Close Tab"
+
+            def class_name(self):
+                return "Button"
+
+        class FakeWinSpec:
+            def wait(self, *args, **kwargs):
+                return self
+
+            def wrapper_object(self):
+                win_ei = type("WinEI", (), {"control_type": "Window", "automation_id": ""})()
+                w = FakeUIAWrapper()
+                w.element_info = win_ei
+                w.window_text = lambda: "Untitled - Notepad [v2]"
+                w.class_name = lambda: "Notepad"
+                return w
+
+            def descendants(self):
+                return [FakeUIAWrapper()]
+
+        class StrictDesktop:
+            def __init__(self, backend=None):
+                self.calls = []
+
+            def window(self, **kwargs):
+                self.calls.append(kwargs)
+                return FakeWinSpec()
+
+            def __getattr__(self, name):
+                raise AssertionError(f"Unexpected pywinauto magic lookup Desktop.{name}")
+
+        with patch("pywinauto.Desktop", StrictDesktop), patch("win32gui.GetForegroundWindow", return_value=4242):
+            act = uia.get_active_window()
+            self.assertTrue(act["success"])
+            self.assertEqual(act["control_type"], "Window")
+
+            elems = uia.get_ui_elements()
+            self.assertTrue(elems["success"])
+            self.assertEqual(elems["count"], 1)
+            self.assertEqual(elems["elements"][0], {
+                "name": "Close Tab",
+                "type": "Button",
+                "automation_id": "CloseButton",
+            })
+
+            # Regex special characters in window_title must be escaped safely
+            elems_title = uia.get_ui_elements(window_title="Notepad [v2]")
+            self.assertTrue(elems_title["success"])
+
+        with patch("pywinauto.Desktop", StrictDesktop), patch("win32gui.GetForegroundWindow", return_value=0):
+            no_fg = uia.get_ui_elements()
+            self.assertFalse(no_fg["success"])
+            self.assertNotIn("active_window", no_fg["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

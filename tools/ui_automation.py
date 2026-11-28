@@ -1,9 +1,61 @@
 """Windows UI Automation helpers for TARS using pywinauto UIA backend with robust fallbacks."""
 import os
+import re
 import time
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 import psutil
+
+
+def _control_attr(ctrl: Any, attr_name: str, default: str = "") -> str:
+    """Safely extracts a UIA attribute from element_info or wrapper methods."""
+    ei = getattr(ctrl, "element_info", None)
+    val = getattr(ei, attr_name, None) if ei is not None else None
+    if val:
+        return str(val)
+    fn = getattr(ctrl, attr_name, None)
+    if callable(fn):
+        try:
+            res = fn()
+            if res:
+                return str(res)
+        except Exception:
+            pass
+    return default
+
+
+def get_active_uia_window() -> Optional[Any]:
+    """
+    Returns a pywinauto UIAWindowSpecification bound to the current foreground HWND,
+    or None if no interactive foreground window exists.
+
+    NOTE: pywinauto.Desktop does NOT implement `.active_window()`; calling it
+    triggers Desktop's magic lookup for a window titled 'active_window'.
+    """
+    try:
+        import win32gui
+        from pywinauto import Desktop
+
+        hwnd = win32gui.GetForegroundWindow()
+        if not hwnd:
+            return None
+        return Desktop(backend="uia").window(handle=hwnd)
+    except Exception:
+        return None
+
+
+def _resolve_uia_window(window_title: Optional[str] = None) -> tuple[Optional[Any], Optional[str]]:
+    """Resolves a pywinauto UIA window by escaped regex title or active foreground HWND."""
+    from pywinauto import Desktop
+
+    if window_title:
+        pattern = f"(?i).*{re.escape(window_title)}.*"
+        return Desktop(backend="uia").window(title_re=pattern, found_index=0), None
+
+    win = get_active_uia_window()
+    if win is None:
+        return None, "No foreground interactive window detected."
+    return win, None
 
 
 def get_active_window() -> Dict[str, Any]:
@@ -12,14 +64,15 @@ def get_active_window() -> Dict[str, Any]:
     Uses pywinauto UIA backend with win32gui fallback.
     """
     try:
-        from pywinauto import Desktop
-        win = Desktop(backend="uia").active_window()
-        return {
-            "success": True,
-            "title": win.window_text(),
-            "class_name": win.class_name(),
-            "control_type": win.control_type()
-        }
+        win = get_active_uia_window()
+        if win is not None:
+            wrap = win.wrapper_object() if hasattr(win, "wrapper_object") else win
+            return {
+                "success": True,
+                "title": wrap.window_text(),
+                "class_name": wrap.class_name(),
+                "control_type": _control_attr(wrap, "control_type", "Window"),
+            }
     except Exception:
         pass
 
@@ -95,19 +148,20 @@ def get_ui_elements(window_title: Optional[str] = None, control_type: Optional[s
     Inspects accessible UI controls (buttons, edit boxes, menus) in the specified or active window.
     """
     try:
-        from pywinauto import Desktop
-        if window_title:
-            win = Desktop(backend="uia").window(title_re=f".*{window_title}.*")
-        else:
-            win = Desktop(backend="uia").active_window()
+        win, err = _resolve_uia_window(window_title)
+        if win is None:
+            return {"success": False, "error": err or "Target window not found."}
 
-        win.wait("exists", timeout=3)
+        if hasattr(win, "wait"):
+            win.wait("exists", timeout=3)
         elems = []
-        for c in win.descendants():
+        for idx, c in enumerate(win.descendants()):
+            if idx >= 400:
+                break
             try:
                 name = c.window_text()
-                ctype = c.control_type()
-                auto_id = c.automation_id()
+                ctype = _control_attr(c, "control_type", "")
+                auto_id = _control_attr(c, "automation_id", "")
                 if name and name.strip():
                     elems.append({
                         "name": name.strip(),
@@ -132,13 +186,12 @@ def click_ui_element(name: str, window_title: Optional[str] = None) -> Dict[str,
     Clicks an accessible UI control by name or label using Windows UI Automation.
     """
     try:
-        from pywinauto import Desktop
-        if window_title:
-            win = Desktop(backend="uia").window(title_re=f".*{window_title}.*")
-        else:
-            win = Desktop(backend="uia").active_window()
+        win, err = _resolve_uia_window(window_title)
+        if win is None:
+            return {"success": False, "error": err or "Target window not found."}
 
-        win.wait("exists", timeout=4)
+        if hasattr(win, "wait"):
+            win.wait("exists", timeout=4)
         
         # Try direct child match first
         try:
@@ -170,7 +223,9 @@ def click_ui_element(name: str, window_title: Optional[str] = None) -> Dict[str,
             pass
 
         # Try partial match across descendants
-        for child in win.descendants():
+        for idx, child in enumerate(win.descendants()):
+            if idx >= 400:
+                break
             try:
                 child_text = child.window_text()
                 if name.lower() in (child_text or "").lower():
@@ -208,14 +263,13 @@ def type_into_ui_element(name: str, text: str, window_title: Optional[str] = Non
     Types text into an accessible edit control or text field.
     """
     try:
-        from pywinauto import Desktop
-        if window_title:
-            win = Desktop(backend="uia").window(title_re=f".*{window_title}.*")
-        else:
-            win = Desktop(backend="uia").active_window()
+        win, err = _resolve_uia_window(window_title)
+        if win is None:
+            return {"success": False, "error": err or "Target window not found."}
 
-        win.wait("exists", timeout=4)
-        ctrl = win.child_window(title_re=f".*{name}.*", found_index=0)
+        if hasattr(win, "wait"):
+            win.wait("exists", timeout=4)
+        ctrl = win.child_window(title_re=f"(?i).*{re.escape(name)}.*", found_index=0)
         ctrl.set_focus()
         ctrl.type_keys(text, with_spaces=True)
         return {"success": True, "message": f"Typed text into '{name}' successfully."}
