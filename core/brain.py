@@ -389,14 +389,51 @@ class TARSAgent:
         self._log_tool_call(tool_name, arguments, result)
         return result
 
+    _SHELL_TOOL_ALLOWED_KEYS = {
+        "run_powershell": frozenset({"command", "timeout", "cwd"}),
+        "run_cmd": frozenset({"command", "timeout", "cwd"}),
+        "run_approved_command": frozenset({"command", "shell", "timeout"}),
+    }
+
+    @classmethod
+    def _validate_shell_arguments(cls, tool_name: str, arguments: Any) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
+        """Validates shell tool arguments fail-closed (requires non-empty string 'command' and known params)."""
+        if not isinstance(arguments, dict):
+            return None, {
+                "success": False,
+                "exit_code": -1,
+                "requires_confirmation": False,
+                "confirmed": False,
+                "error": f"INVALID SHELL ARGUMENTS: Tool '{tool_name}' expects a dictionary with 'command'.",
+            }
+        allowed_keys = cls._SHELL_TOOL_ALLOWED_KEYS.get(tool_name, frozenset({"command", "timeout", "cwd", "shell"}))
+        unexpected = [k for k in arguments.keys() if k not in allowed_keys]
+        raw_cmd = arguments.get("command")
+        if unexpected or not isinstance(raw_cmd, str) or not raw_cmd.strip():
+            return None, {
+                "success": False,
+                "exit_code": -1,
+                "requires_confirmation": False,
+                "confirmed": False,
+                "error": (
+                    f"INVALID SHELL ARGUMENTS: Tool '{tool_name}' requires a non-empty string "
+                    f"'command' argument without unsupported keys."
+                ),
+            }
+        return raw_cmd, None
+
     def _execute_tool_inner(self, tool_name: str, arguments: Dict[str, Any], confirmation_granted: bool = False) -> Any:
         if tool_name not in self.tool_registry:
             return {"error": f"Unknown tool: '{tool_name}'"}
 
-        # Check hard safety rules first for shell commands
-        if tool_name in ["run_powershell", "run_cmd", "run_approved_command"]:
-            cmd = arguments.get("command", "")
-            is_allowed, reason, _ = tools.check_safety_rules(cmd)
+        # Fail closed on missing, empty, or malformed shell arguments and enforce hard safety rules first
+        shell_command: Optional[str] = None
+        if tool_name in self.SHELL_TOOLS:
+            shell_command, arg_err = self._validate_shell_arguments(tool_name, arguments)
+            if arg_err is not None:
+                return arg_err
+            assert shell_command is not None
+            is_allowed, reason, _ = tools.check_safety_rules(shell_command)
             if not is_allowed:
                 return {
                     "success": False,
@@ -411,13 +448,13 @@ class TARSAgent:
                 and tool_name in self.WHATSAPP_EXTERNAL_WRITE_TOOLS
             )
             if not is_confirmed and tool_name in self.SHELL_TOOLS:
-                # Shell tools stay inside the gate, but only commands the safety
-                # validator flags as sensitive actually stop for a prompt.  Benign
-                # commands were already allowed by the hard-rules check above.
-                _allowed, _reason, requires_confirm = tools.check_safety_rules(
-                    str(arguments.get("command", ""))
-                )
-                is_confirmed = bool(_allowed) and not requires_confirm
+                # Shell tools stay inside the gate, and only a validated non-empty
+                # command deemed non-sensitive by safety rules may skip confirmation.
+                if isinstance(shell_command, str) and shell_command.strip():
+                    _allowed, _reason, requires_confirm = tools.check_safety_rules(shell_command)
+                    is_confirmed = bool(_allowed) and not requires_confirm
+                else:
+                    is_confirmed = False
             if not is_confirmed:
                 if self.confirmation_callback is not None:
                     is_confirmed = bool(self.confirmation_callback(tool_name, arguments))
@@ -444,7 +481,7 @@ class TARSAgent:
             # Terminal helpers independently reject sensitive commands unless this
             # central gate has approved them.  The context is deliberately not part
             # of a tool's callable schema, so an LLM cannot forge it.
-            if tool_name in ["run_powershell", "run_cmd", "run_approved_command"]:
+            if tool_name in self.SHELL_TOOLS:
                 from tools.terminal_tools import authorized_execution
                 with authorized_execution():
                     return func(**arguments)

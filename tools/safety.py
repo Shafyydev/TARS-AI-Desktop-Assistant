@@ -39,11 +39,14 @@ class SafetyValidator:
 
     def evaluate_command(self, command: str) -> Tuple[bool, bool, str]:
         """
-        Evaluates a shell/OS command.
+        Evaluates a shell/OS command (fail-closed on missing, empty, or non-string input).
         
         Returns:
             (is_allowed: bool, requires_confirmation: bool, reason: str)
         """
+        if not isinstance(command, str) or not command.strip():
+            return False, True, "Empty or malformed command rejected by safety protocol."
+
         cmd_clean = self._normalize(command)
 
         # 1. Check outright blocked commands

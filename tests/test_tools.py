@@ -451,6 +451,44 @@ class TestConfirmationGate(unittest.TestCase):
         self.assertTrue(res["requires_confirmation"])
         self.assertIn("CONFIRMATION REQUIRED", res["stderr"])
 
+    def test_shell_validation_fails_closed_on_missing_empty_or_malformed_args(self):
+        """Malformed, empty, or kwargs-wrapped shell payloads must never auto-approve or execute."""
+        for shell_tool in ("run_powershell", "run_cmd", "run_approved_command"):
+            mock_shell = MagicMock(return_value={"success": True})
+            self.agent.tool_registry[shell_tool] = mock_shell
+
+            bad_payloads = [
+                {},
+                {"command": ""},
+                {"command": "   \t\n  "},
+                {"command": None},
+                {"command": 12345},
+                {"command": ["Remove-Item", "old_backup.zip"]},
+                {"kwargs": '{"command": "Remove-Item old_backup.zip -Force"}'},
+                {"command": "Write-Output 'ok'", "kwargs": "unexpected"},
+            ]
+            for payload in bad_payloads:
+                res = self.agent.execute_tool(shell_tool, payload)
+                self.assertFalse(res.get("success", True), f"{shell_tool} accepted {payload!r}: {res}")
+                self.assertIn("INVALID SHELL ARGUMENTS", res.get("error", ""))
+                self.assertIsNone(self.agent.pending_confirmation)
+                mock_shell.assert_not_called()
+
+        # SafetyValidator itself also fails closed on empty / non-string commands
+        for bad_cmd in ("", "   ", None, 42):
+            allowed, req_confirm, _ = self.safety.evaluate_command(bad_cmd)  # type: ignore[arg-type]
+            self.assertFalse(allowed)
+            self.assertTrue(req_confirm)
+
+        # Preserve existing confirmation workflow for valid sensitive shell commands
+        sens_mock = MagicMock(return_value={"success": True, "stdout": "deleted"})
+        self.agent.tool_registry["run_powershell"] = sens_mock
+        gated = self.agent.execute_tool("run_powershell", {"command": "Remove-Item C:\\temp\\x -Recurse"})
+        self.assertFalse(gated["success"])
+        self.assertTrue(gated.get("requires_confirmation"))
+        self.assertIsNotNone(self.agent.pending_confirmation)
+        sens_mock.assert_not_called()
+
     def test_two_turn_conversational_confirmation(self):
         # 1. Create the target so the confirmed delete really succeeds; a missing
         #    target must now be reported as a failure instead of "Confirmed".
