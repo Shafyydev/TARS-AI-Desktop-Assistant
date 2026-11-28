@@ -69,10 +69,11 @@ class TestInteractionTools(unittest.TestCase):
         self.assertTrue(res2["success"])
         mock_keys.assert_called_with(["f"])
 
+    @patch("tools.interaction_tools.gui.validate_foreground_typing_target", return_value=None)
     @patch("tools.interaction_tools.gui.press_keys")
     @patch("tools.interaction_tools.copy_to_clipboard")
     @patch("pyautogui.press")
-    def test_smart_type_with_enter(self, mock_press, mock_copy, mock_keys):
+    def test_smart_type_with_enter(self, mock_press, mock_copy, mock_keys, _mock_fg):
         mock_copy.return_value = True
         res = it.smart_type("interstellar trailer and enter")
         self.assertTrue(res["success"])

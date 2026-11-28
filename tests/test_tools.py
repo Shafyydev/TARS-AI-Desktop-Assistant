@@ -794,6 +794,38 @@ class TestDesktopAutomationFixes(unittest.TestCase):
                 self.assertTrue(ok_res["success"])
                 mock_write.assert_called_once_with("hello", interval=0.005)
 
+    def test_smart_type_targetless_safeguards(self):
+        from unittest.mock import patch
+        import tools.interaction_tools as it
+
+        with patch("tools.interaction_tools.copy_to_clipboard") as mock_copy, \
+             patch("tools.interaction_tools.gui.press_keys") as mock_keys:
+            # Blank whitespace fails closed
+            self.assertFalse(it.smart_type("   ")["success"])
+            mock_copy.assert_not_called()
+
+            # Targetless typing without active interactive window fails closed
+            with patch("tools.ui_automation.get_active_window", return_value={"success": False, "error": "none"}):
+                no_fg = it.smart_type("hello")
+                self.assertFalse(no_fg["success"])
+                mock_copy.assert_not_called()
+                mock_keys.assert_not_called()
+
+            # Targetless typing onto desktop shell fails closed
+            with patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Program Manager", "class_name": "Progman"}):
+                shell_fg = it.smart_type("hello")
+                self.assertFalse(shell_fg["success"])
+                mock_copy.assert_not_called()
+
+            # Propagates exception if paste + fallback keystrokes both fail
+            with patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Untitled - Notepad", "class_name": "Notepad"}), \
+                 patch("tools.interaction_tools.copy_to_clipboard", return_value=True), \
+                 patch("tools.interaction_tools.gui.press_keys", return_value={"success": False, "error": "paste failed"}), \
+                 patch("tools.interaction_tools.pyautogui.write", side_effect=RuntimeError("blocked")):
+                paste_err = it.smart_type("hello")
+                self.assertFalse(paste_err["success"])
+                self.assertIn("blocked", paste_err["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

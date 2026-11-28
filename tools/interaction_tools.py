@@ -570,7 +570,7 @@ def smart_type(text: str, target: Optional[str] = None, press_enter: bool = Fals
     If target is specified (e.g. 'search bar'), focuses it before typing.
     Uses clipboard paste for 100% reliable Unicode/speed delivery, with keystroke fallback.
     """
-    if not text:
+    if not text or not text.strip():
         return {"success": False, "error": "No text provided to type."}
 
     clean_text = text.strip()
@@ -582,25 +582,33 @@ def smart_type(text: str, target: Optional[str] = None, press_enter: bool = Fals
             press_enter = True
             break
 
-    # 1. Focus target if specified
+    # 1. Focus target if specified, otherwise verify an interactive foreground window is focused
     if target:
         click_res = smart_click(target)
         if isinstance(click_res, dict) and click_res.get("success") is False:
             return click_res
         time.sleep(0.15)
-
-    # 2. Type text via system clipboard (100% reliable Unicode and speed)
-    copied = copy_to_clipboard(clean_text)
-    if copied:
-        gui.press_keys(["ctrl", "v"])
     else:
-        # Fallback to direct keyboard writing
-        pyautogui.write(clean_text, interval=0.01)
+        fg_err = gui.validate_foreground_typing_target()
+        if fg_err:
+            return fg_err
 
-    # 3. Press Enter if requested
-    if press_enter:
-        time.sleep(0.08)
-        pyautogui.press("enter")
+    # 2. Type text via system clipboard (100% reliable Unicode and speed), checking input status
+    try:
+        copied = copy_to_clipboard(clean_text)
+        if copied:
+            paste_res = gui.press_keys(["ctrl", "v"])
+            if isinstance(paste_res, dict) and paste_res.get("success") is False:
+                pyautogui.write(clean_text, interval=0.01)
+        else:
+            pyautogui.write(clean_text, interval=0.01)
+
+        # 3. Press Enter if requested
+        if press_enter:
+            time.sleep(0.08)
+            pyautogui.press("enter")
+    except Exception as exc:
+        return {"success": False, "error": f"Typing failed: {exc}"}
 
     return {
         "success": True,
