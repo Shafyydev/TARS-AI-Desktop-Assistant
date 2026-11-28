@@ -707,6 +707,27 @@ class TestDesktopAutomationFixes(unittest.TestCase):
                 called_tools = [c.args[0] for c in mock_abort.call_args_list]
                 self.assertEqual(called_tools, ["launch_application", "focus_window"])
 
+    def test_run_agent_loop_does_not_double_orchestrate_on_failure(self):
+        from unittest.mock import patch
+        from core.brain import TARSAgent
+
+        with patch("core.brain.TARSAgent._init_llm_client"):
+            agent = TARSAgent()
+
+        # Case 1: Compound prompt fails with tool steps -> must run orchestrator once
+        fail_with_steps = {"success": False, "response": "Folder missing", "steps": [{"tool": "navigate_to_path"}]}
+        with patch.object(agent.orchestrator, "run_orchestrated_task", return_value=fail_with_steps) as mock_orch:
+            r1 = agent.run_agent_loop("open D drive, go to missing_xyz folder, and tell me what files are inside")
+            self.assertFalse(r1["success"])
+            mock_orch.assert_called_once()
+
+        # Case 2: Compound keyword prompt fails with no steps -> fallback fast-path checked, still orchestrated only once
+        fail_no_steps = {"success": False, "response": "LLM offline", "steps": []}
+        with patch.object(agent.orchestrator, "run_orchestrated_task", return_value=fail_no_steps) as mock_orch2:
+            r2 = agent.run_agent_loop("check this workspace and tell me the summary")
+            self.assertFalse(r2["success"])
+            mock_orch2.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

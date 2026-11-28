@@ -1971,11 +1971,12 @@ class TARSAgent:
 
         # 1. Check for multi-step compound tasks or contextual follow-ups first
         p_lower = user_prompt.strip().lower()
+        prior_orch_res = None
         if any(kw in p_lower for kw in [" and tell me", " and list", " and click", "what files are inside", "first file", "that file", "what did you find", "first python file"]):
-            orch_res = self.orchestrator.run_orchestrated_task(user_prompt, on_status=on_status_update)
-            if orch_res and orch_res.get("success"):
-                self.memory.add_message("assistant", orch_res.get("response", ""), orch_res.get("steps", []))
-                return orch_res
+            prior_orch_res = self.orchestrator.run_orchestrated_task(user_prompt, on_status=on_status_update)
+            if prior_orch_res and (prior_orch_res.get("success") or prior_orch_res.get("steps")):
+                self.memory.add_message("assistant", prior_orch_res.get("response", ""), prior_orch_res.get("steps", []))
+                return prior_orch_res
 
         # 2. Primary Fast Path: 100% Free Autonomous Local Execution Engine (<1ms)
         local_result = self._autonomous_local_execute(user_prompt)
@@ -1997,7 +1998,11 @@ class TARSAgent:
                 return {"response": summary, "steps": [], "success": True}
 
         # 3. Central Task Orchestrator & Multi-Step ReAct Engine
-        orchestrated_res = self.orchestrator.run_orchestrated_task(user_prompt, on_status=on_status_update)
+        orchestrated_res = (
+            prior_orch_res
+            if prior_orch_res is not None
+            else self.orchestrator.run_orchestrated_task(user_prompt, on_status=on_status_update)
+        )
         if orchestrated_res:
             self.memory.add_message("assistant", orchestrated_res.get("response", ""), orchestrated_res.get("steps", []))
             return orchestrated_res
