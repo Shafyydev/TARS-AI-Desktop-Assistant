@@ -58,9 +58,14 @@ def take_screenshot(filename: Optional[str] = None) -> Dict[str, Any]:
         return {"success": False, "error": f"Failed to capture screenshot: {str(e)}"}
 
 
-def _verify_cursor_reached(expected_x: int, expected_y: int, tolerance: int = 6) -> Optional[Dict[str, Any]]:
+def _verify_cursor_reached(
+    expected_x: int,
+    expected_y: int,
+    tolerance: int = 6,
+    actual: Optional[tuple] = None,
+) -> Optional[Dict[str, Any]]:
     """Reads back the OS cursor position and returns a failure dict if movement did not take effect."""
-    actual_x, actual_y = pyautogui.position()
+    actual_x, actual_y = actual if actual is not None else pyautogui.position()
     if max(abs(int(actual_x) - int(expected_x)), abs(int(actual_y) - int(expected_y))) > tolerance:
         return {
             "success": False,
@@ -120,15 +125,32 @@ def middle_click(x: Optional[int] = None, y: Optional[int] = None) -> Dict[str, 
     return click_coordinate(x, y, button="middle", clicks=1)
 
 
+def _settle_exact_cursor(expected_x: int, expected_y: int, cur_x: int, cur_y: int) -> tuple[int, int]:
+    """Applies exact cursor settle on Windows when tweening/acceleration drifts slightly near target."""
+    if os.name == "nt" and max(abs(int(cur_x) - int(expected_x)), abs(int(cur_y) - int(expected_y))) > 1:
+        try:
+            import win32api
+            # Only snap when PyAutoGUI moved near target (never mask an isolated (0,0) desktop block)
+            if ((cur_x, cur_y) != (0, 0) or (expected_x, expected_y) == (0, 0)) and (
+                max(abs(int(cur_x) - int(expected_x)), abs(int(cur_y) - int(expected_y))) <= 24
+            ):
+                win32api.SetCursorPos((int(expected_x), int(expected_y)))
+                return pyautogui.position()
+        except Exception:
+            pass
+    return cur_x, cur_y
+
+
 def move_mouse(x: int, y: int, duration: float = 0.15) -> Dict[str, Any]:
     """Moves mouse cursor to absolute (x, y) coordinates and verifies readback."""
     try:
         exp_x, exp_y = _clamp_screen_coords(x, y)
         pyautogui.moveTo(x, y, duration=duration)
-        mismatch = _verify_cursor_reached(exp_x, exp_y)
+        cur_x, cur_y = pyautogui.position()
+        cur_x, cur_y = _settle_exact_cursor(exp_x, exp_y, cur_x, cur_y)
+        mismatch = _verify_cursor_reached(exp_x, exp_y, actual=(cur_x, cur_y))
         if mismatch:
             return mismatch
-        cur_x, cur_y = pyautogui.position()
         return {"success": True, "x": int(cur_x), "y": int(cur_y), "message": f"Moved mouse to ({cur_x}, {cur_y})."}
     except Exception as e:
         return {"success": False, "error": f"Move mouse failed: {str(e)}"}
@@ -140,10 +162,11 @@ def move_mouse_relative(dx: int, dy: int, duration: float = 0.15) -> Dict[str, A
         start_x, start_y = pyautogui.position()
         exp_x, exp_y = _clamp_screen_coords(int(start_x) + int(dx), int(start_y) + int(dy))
         pyautogui.moveRel(dx, dy, duration=duration)
-        mismatch = _verify_cursor_reached(exp_x, exp_y)
+        cur_x, cur_y = pyautogui.position()
+        cur_x, cur_y = _settle_exact_cursor(exp_x, exp_y, cur_x, cur_y)
+        mismatch = _verify_cursor_reached(exp_x, exp_y, actual=(cur_x, cur_y))
         if mismatch:
             return mismatch
-        cur_x, cur_y = pyautogui.position()
         return {"success": True, "x": int(cur_x), "y": int(cur_y), "message": f"Moved mouse by ({dx}, {dy}) to ({cur_x}, {cur_y})."}
     except Exception as e:
         return {"success": False, "error": f"Relative mouse move failed: {str(e)}"}
@@ -515,6 +538,10 @@ def _find_window_handle(title_or_process: str) -> Optional[int]:
     # hijacks window commands.
     IGNORED_CLASSES = {"progman", "workerw"}
     IGNORED_TITLES = {"program manager", ""}
+    try:
+        fg_hwnd = int(win32gui.GetForegroundWindow() or 0)
+    except Exception:
+        fg_hwnd = 0
 
     def _collect(hwnd, _payload):
         try:
@@ -526,6 +553,10 @@ def _find_window_handle(title_or_process: str) -> Optional[int]:
             try:
                 if (win32gui.GetClassName(hwnd) or "").lower() in IGNORED_CLASSES:
                     return
+                if not win32gui.IsIconic(hwnd):
+                    l, t, r, b = win32gui.GetWindowRect(hwnd)
+                    if (r - l) <= 0 or (b - t) <= 0:
+                        return
             except Exception:
                 pass
             title_lower = title.lower()
@@ -559,15 +590,16 @@ def _find_window_handle(title_or_process: str) -> Optional[int]:
                 rank = 5
             else:
                 return
-            ranked.append((rank, proc_rank, hwnd))
+            fg_rank = 0 if int(hwnd) == fg_hwnd else 1
+            ranked.append((rank, proc_rank, fg_rank, hwnd))
         except Exception:
             pass
 
     win32gui.EnumWindows(_collect, None)
     if not ranked:
         return None
-    ranked.sort(key=lambda item: (item[0], item[1]))
-    return ranked[0][2]
+    ranked.sort(key=lambda item: (item[0], item[1], item[2]))
+    return ranked[0][3]
 
 
 def focus_window(title_or_process: str) -> Dict[str, Any]:
@@ -631,6 +663,7 @@ def focus_window(title_or_process: str) -> Dict[str, Any]:
                             pass
                 return {
                     "success": True,
+                    "hwnd": int(hwnd),
                     "window": win32gui.GetWindowText(hwnd),
                     "message": f"Focused window '{win32gui.GetWindowText(hwnd)}'.",
                 }
@@ -643,6 +676,7 @@ def focus_window(title_or_process: str) -> Dict[str, Any]:
 
         return {
             "success": True,
+            "hwnd": int(hwnd),
             "window": win32gui.GetWindowText(hwnd),
             "message": f"Focused window '{win32gui.GetWindowText(hwnd)}'.",
         }
@@ -663,50 +697,57 @@ def close_active_window(window_name: Optional[str] = None) -> Dict[str, Any]:
     return press_keys(["alt", "f4"])
 
 
-def maximize_active_window(window_name: Optional[str] = None) -> Dict[str, Any]:
-    """Maximizes the named window if given, otherwise the active (foreground) window."""
+def _apply_window_show_state(window_name: Optional[str], show_cmd: int, verb: str, fallback_keys: List[str]) -> Dict[str, Any]:
+    """Focuses an optional named window and sets Win32 ShowWindow state directly."""
+    target_title = "active window"
+    target_hwnd = 0
     if window_name:
         focused = focus_window(window_name)
         if not focused.get("success"):
             return focused
-        result = press_keys(["win", "up"])
-        if result.get("success"):
-            result["message"] = f"Maximized '{focused.get('window') or window_name}'."
-        return result
-    # Operate directly on the foreground window handle: more reliable than the
-    # Win+Up shortcut, which some applications (e.g. Brave/Chrome) ignore.
+        target_title = focused.get("window") or window_name
+        target_hwnd = int(focused.get("hwnd") or 0)
+
     try:
         import win32con
         import win32gui
 
-        hwnd = win32gui.GetForegroundWindow()
+        hwnd = target_hwnd or int(win32gui.GetForegroundWindow() or 0)
         if hwnd:
-            win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
-            title = win32gui.GetWindowText(hwnd) or "active window"
-            return {"success": True, "message": f"Maximized '{title}'."}
-    except Exception as exc:
+            win32gui.ShowWindow(hwnd, show_cmd)
+            if show_cmd == win32con.SW_MINIMIZE:
+                deadline = time.time() + 0.3
+                while not win32gui.IsIconic(hwnd) and time.time() < deadline:
+                    time.sleep(0.05)
+                if not win32gui.IsIconic(hwnd):
+                    actual_title = win32gui.GetWindowText(hwnd) or target_title
+                    return {"success": False, "error": f"Window '{actual_title}' did not minimize."}
+            actual_title = win32gui.GetWindowText(hwnd) or target_title
+            return {"success": True, "hwnd": hwnd, "message": f"{verb} '{actual_title}'."}
+    except Exception:
         pass
-    return press_keys(["win", "up"])
+
+    result = press_keys(fallback_keys)
+    if result.get("success"):
+        result["message"] = f"{verb} '{target_title}'."
+    return result
+
+
+def maximize_active_window(window_name: Optional[str] = None) -> Dict[str, Any]:
+    """Maximizes the named window if given, otherwise the active (foreground) window."""
+    try:
+        import win32con
+        sw_max = win32con.SW_MAXIMIZE
+    except Exception:
+        sw_max = 3
+    return _apply_window_show_state(window_name, sw_max, "Maximized", ["win", "up"])
 
 
 def minimize_active_window(window_name: Optional[str] = None) -> Dict[str, Any]:
     """Minimizes the named window if given, otherwise the active (foreground) window."""
-    if window_name:
-        focused = focus_window(window_name)
-        if not focused.get("success"):
-            return focused
-        result = press_keys(["win", "down"])
-        if result.get("success"):
-            result["message"] = f"Minimized '{focused.get('window') or window_name}'."
-        return result
     try:
         import win32con
-        import win32gui
-
-        hwnd = win32gui.GetForegroundWindow()
-        if hwnd:
-            win32gui.ShowWindow(hwnd, win32con.SW_MINIMIZE)
-            return {"success": True, "message": "Minimized active window."}
-    except Exception as exc:
-        pass
-    return press_keys(["win", "down"])
+        sw_min = win32con.SW_MINIMIZE
+    except Exception:
+        sw_min = 6
+    return _apply_window_show_state(window_name, sw_min, "Minimized", ["win", "down"])

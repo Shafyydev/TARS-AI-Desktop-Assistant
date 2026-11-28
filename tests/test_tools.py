@@ -874,6 +874,45 @@ class TestDesktopAutomationFixes(unittest.TestCase):
             mock_proc.terminate.assert_called_once()
             mock_proc.wait.assert_called()
 
+    def test_win32_snap_maximize_minimize_bypass_ignored_win_hotkeys(self):
+        from unittest.mock import patch, MagicMock
+        import tools.gui_tools as gui
+        from tools.os_tools import snap_window
+
+        with patch("tools.gui_tools.focus_window", return_value={"success": True, "hwnd": 777, "window": "Untitled - Notepad"}), \
+             patch("tools.gui_tools.press_keys") as mock_pk, \
+             patch("win32gui.GetWindowPlacement", return_value=(0, 3, (0, 0), (0, 0), (0, 0, 800, 600))), \
+             patch("win32gui.IsIconic", return_value=True), \
+             patch("win32gui.ShowWindow") as mock_show, \
+             patch("win32gui.GetWindowText", return_value="Untitled - Notepad"), \
+             patch("win32gui.SetWindowPos") as mock_pos, \
+             patch("win32gui.GetWindowRect", return_value=(0, 0, 960, 1152)), \
+             patch("win32api.MonitorFromWindow", return_value=1), \
+             patch("win32api.GetMonitorInfo", return_value={"Work": (0, 0, 1920, 1152)}):
+            snap_res = snap_window("left", "notepad")
+            self.assertTrue(snap_res["success"])
+            self.assertEqual(snap_res["rect"], [0, 0, 960, 1152])
+            mock_pos.assert_called_once()
+            mock_pk.assert_not_called()
+
+            min_res = gui.minimize_active_window("notepad")
+            self.assertTrue(min_res["success"])
+            mock_show.assert_called()
+
+            max_res = gui.maximize_active_window("notepad")
+            self.assertTrue(max_res["success"])
+            mock_pk.assert_not_called()
+
+        # Verify minimize fails honestly if window stays un-minimized
+        with patch("tools.gui_tools.focus_window", return_value={"success": True, "hwnd": 777, "window": "Sticky"}), \
+             patch("win32gui.ShowWindow"), \
+             patch("win32gui.IsIconic", return_value=False), \
+             patch("win32gui.GetWindowText", return_value="Sticky"), \
+             patch("time.sleep"):
+            min_fail = gui.minimize_active_window("sticky")
+            self.assertFalse(min_fail["success"])
+            self.assertIn("did not minimize", min_fail["error"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1058,8 +1058,9 @@ def get_top_processes(sort_by: str = "cpu", limit: int = 8) -> Dict[str, Any]:
 def snap_window(direction: str, window_name: Optional[str] = None) -> Dict[str, Any]:
     """
     Snaps or tiles the active or named window ('left', 'right', 'up'/'maximize', 'down'/'minimize').
+    Uses direct Win32 work-area positioning when a window handle is available.
     """
-    from tools.gui_tools import focus_window, press_keys
+    from tools.gui_tools import focus_window, maximize_active_window, minimize_active_window, press_keys
 
     dir_clean = (direction or "left").strip().lower()
     mapping = {
@@ -1074,13 +1075,59 @@ def snap_window(direction: str, window_name: Optional[str] = None) -> Dict[str, 
     if not keys:
         return {"success": False, "error": f"Unsupported snap direction '{direction}'. Use left, right, maximize, or minimize."}
 
+    if dir_clean in {"up", "maximize"}:
+        return maximize_active_window(window_name)
+    if dir_clean in {"down", "minimize"}:
+        return minimize_active_window(window_name)
+
     target_label = "active window"
+    target_hwnd = 0
     if window_name:
         foc = focus_window(window_name)
         if not foc.get("success"):
             return foc
         target_label = foc.get("window") or window_name
+        target_hwnd = int(foc.get("hwnd") or 0)
         time.sleep(0.08)
+
+    try:
+        import win32api
+        import win32con
+        import win32gui
+
+        hwnd = target_hwnd or int(win32gui.GetForegroundWindow() or 0)
+        if hwnd:
+            placement = win32gui.GetWindowPlacement(hwnd)
+            show_state = placement[1] if len(placement) > 1 else 0
+            if show_state == win32con.SW_SHOWMAXIMIZED or win32gui.IsIconic(hwnd):
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+                time.sleep(0.05)
+            mon = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST)
+            wx, wy, wr, wb = win32api.GetMonitorInfo(mon)["Work"]
+            work_w = max(200, int(wr - wx))
+            work_h = max(200, int(wb - wy))
+            half_w = work_w // 2
+            tx = int(wx) if dir_clean == "left" else int(wx + half_w)
+            tw = half_w if dir_clean == "left" else (work_w - half_w)
+            win32gui.SetWindowPos(
+                hwnd,
+                0,
+                tx,
+                int(wy),
+                tw,
+                work_h,
+                win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE,
+            )
+            rect = list(win32gui.GetWindowRect(hwnd))
+            actual_title = win32gui.GetWindowText(hwnd) or target_label
+            return {
+                "success": True,
+                "hwnd": hwnd,
+                "rect": rect,
+                "message": f"Snapped '{actual_title}' {dir_clean}.",
+            }
+    except Exception:
+        pass
 
     res = press_keys(keys)
     if res.get("success"):
