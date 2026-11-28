@@ -104,9 +104,30 @@ def to_openai_tool_schema(function: Callable) -> Dict[str, Any]:
     }
 
 
+def _compact_tool_description(doc: str, max_len: int = 240) -> str:
+    """Strips redundant Args/Returns sections (already in JSON Schema) and compacts prose."""
+    if not doc:
+        return ""
+    summary_lines: List[str] = []
+    for raw in doc.splitlines():
+        s = raw.strip()
+        if not s:
+            if summary_lines:
+                break
+            continue
+        if s.lower().startswith(("args:", "arguments:", "parameters:", "returns:", "raises:", "example", "note:")):
+            break
+        summary_lines.append(s)
+    compact = " ".join(summary_lines).strip()
+    if len(compact) <= max_len:
+        return compact
+    return compact[: max_len - 3].rstrip() + "..."
+
+
 def to_bedrock_tool_spec(function: Callable) -> Dict[str, Any]:
     """Converts a registered Python tool into an Amazon Bedrock Converse ``toolSpec`` entry."""
     name, doc, properties, required = _function_schema_parts(function)
+    compact_doc = _compact_tool_description(doc) or f"Run {name}."
     input_schema: Dict[str, Any] = {
         "type": "object",
         "properties": properties,
@@ -116,7 +137,7 @@ def to_bedrock_tool_spec(function: Callable) -> Dict[str, Any]:
     return {
         "toolSpec": {
             "name": name[:64],
-            "description": doc[:1024],
+            "description": compact_doc[:1024],
             "inputSchema": {"json": input_schema},
         }
     }
@@ -193,11 +214,19 @@ def estimate_cost_usd(
     output_tokens: int,
     input_per_1m_usd: float = BEDROCK_OPUS_45_INPUT_COST_PER_1M,
     output_per_1m_usd: float = BEDROCK_OPUS_45_OUTPUT_COST_PER_1M,
+    *,
+    cache_read_input_tokens: int = 0,
+    cache_write_input_tokens: int = 0,
 ) -> float:
-    """Computes an estimated USD cost from reported token counts and configured per-1M rates."""
-    cost = (max(0, input_tokens) / 1_000_000.0) * float(input_per_1m_usd) + (
-        max(0, output_tokens) / 1_000_000.0
-    ) * float(output_per_1m_usd)
+    """Computes an estimated USD cost from uncached, cached-read (0.10x), cached-write (1.25x), and output tokens."""
+    in_rate = float(input_per_1m_usd)
+    out_rate = float(output_per_1m_usd)
+    cost = (
+        (max(0, input_tokens) / 1_000_000.0) * in_rate
+        + (max(0, cache_read_input_tokens) / 1_000_000.0) * (in_rate * 0.10)
+        + (max(0, cache_write_input_tokens) / 1_000_000.0) * (in_rate * 1.25)
+        + (max(0, output_tokens) / 1_000_000.0) * out_rate
+    )
     return round(cost, 6)
 
 
@@ -345,6 +374,7 @@ class BedrockClaudeBackend(BaseLLMBackend):
         max_retries: int = 2,
         input_cost_per_1m_usd: float = BEDROCK_OPUS_45_INPUT_COST_PER_1M,
         output_cost_per_1m_usd: float = BEDROCK_OPUS_45_OUTPUT_COST_PER_1M,
+        prompt_caching: Optional[bool] = None,
         boto3_client: Any = None,
     ) -> None:
         self.model_id = (
@@ -366,6 +396,10 @@ class BedrockClaudeBackend(BaseLLMBackend):
         self.max_retries = max(0, int(max_retries))
         self.input_cost_per_1m_usd = float(input_cost_per_1m_usd)
         self.output_cost_per_1m_usd = float(output_cost_per_1m_usd)
+        if prompt_caching is None:
+            self.prompt_caching = os.getenv("BEDROCK_PROMPT_CACHING", "1").strip().lower() not in {"0", "false", "no"}
+        else:
+            self.prompt_caching = bool(prompt_caching)
 
         self._quota_exhausted_until = 0.0
         self._init_error: str = ""
@@ -641,13 +675,31 @@ class BedrockClaudeBackend(BaseLLMBackend):
             facts = "\n".join(f"- {key}: {value}" for key, value in user_preferences.items())
             system_instruction = f"{system_instruction}\n\n[USER PREFERENCES & STORED FACTS]\n{facts}"
 
-        system_blocks = [{"text": system_instruction.strip() or "You are TARS."}]
+        clean_sys = system_instruction.strip() or "You are TARS."
+        tool_entries: List[Dict[str, Any]] = [to_bedrock_tool_spec(fn) for fn in tools_list] if tools_list else []
+        est_prefix_chars = len(clean_sys) + (len(json.dumps(tool_entries)) if tool_entries else 0)
+        use_cache_points = bool(self.prompt_caching and est_prefix_chars >= 4000)
+
+        if "\n\n[LIVE CONTEXT]" in clean_sys and use_cache_points:
+            static_part, dynamic_part = clean_sys.split("\n\n[LIVE CONTEXT]", 1)
+            system_blocks: List[Dict[str, Any]] = [
+                {"text": static_part.strip()},
+                {"cachePoint": {"type": "default"}},
+                {"text": "[LIVE CONTEXT]" + dynamic_part},
+            ]
+        else:
+            system_blocks = [{"text": clean_sys}]
+            if use_cache_points and not tool_entries:
+                system_blocks.append({"cachePoint": {"type": "default"}})
+
+        if tool_entries:
+            if use_cache_points:
+                tool_entries.append({"cachePoint": {"type": "default"}})
+            tool_config: Optional[Dict[str, Any]] = {"tools": tool_entries}
+        else:
+            tool_config = None
+
         messages = normalize_converse_messages(history, prompt, with_history_summary=with_history_summary)
-        tool_config = (
-            {"tools": [to_bedrock_tool_spec(fn) for fn in tools_list]}
-            if tools_list
-            else None
-        )
 
         from tools.verification import is_task_cancelled
 
@@ -656,22 +708,30 @@ class BedrockClaudeBackend(BaseLLMBackend):
         tool_fails: Dict[str, int] = {}
         total_in = 0
         total_out = 0
+        total_cache_read = 0
+        total_cache_write = 0
         t_start = time.perf_counter()
         last_result: Any = None
         last_tool_uses: List[Dict[str, Any]] = []
 
         def _usage_meta() -> Dict[str, Any]:
+            usage_dict: Dict[str, Any] = {
+                "input_tokens": total_in,
+                "output_tokens": total_out,
+                "total_tokens": total_in + total_cache_read + total_cache_write + total_out,
+            }
+            if total_cache_read or total_cache_write:
+                usage_dict["cache_read_input_tokens"] = total_cache_read
+                usage_dict["cache_write_input_tokens"] = total_cache_write
             return {
-                "usage": {
-                    "input_tokens": total_in,
-                    "output_tokens": total_out,
-                    "total_tokens": total_in + total_out,
-                },
+                "usage": usage_dict,
                 "estimated_cost_usd": estimate_cost_usd(
                     total_in,
                     total_out,
                     self.input_cost_per_1m_usd,
                     self.output_cost_per_1m_usd,
+                    cache_read_input_tokens=total_cache_read,
+                    cache_write_input_tokens=total_cache_write,
                 ),
                 "latency_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
                 "provider": self.provider_name,
@@ -700,6 +760,8 @@ class BedrockClaudeBackend(BaseLLMBackend):
                 )
                 total_in += int(usage.get("inputTokens") or 0)
                 total_out += int(usage.get("outputTokens") or 0)
+                total_cache_read += int(usage.get("cacheReadInputTokens") or 0)
+                total_cache_write += int(usage.get("cacheWriteInputTokens") or 0)
 
                 assistant_content: List[Dict[str, Any]] = []
                 text_parts: List[str] = []
@@ -725,8 +787,15 @@ class BedrockClaudeBackend(BaseLLMBackend):
                     final_text = re.sub(r"\s*\[tools:[^\]]*\]", "", "\n".join(text_parts)).strip() or "Task completed."
                     meta = _usage_meta()
                     logger.info(
-                        "Bedrock(%s) in=%d out=%d est_cost=$%.6f latency=%.1fms steps=%d",
-                        self.model_id, total_in, total_out, meta["estimated_cost_usd"], meta["latency_ms"], len(steps),
+                        "Bedrock(%s) in=%d cache_r=%d cache_w=%d out=%d est_cost=$%.6f latency=%.1fms steps=%d",
+                        self.model_id,
+                        total_in,
+                        total_cache_read,
+                        total_cache_write,
+                        total_out,
+                        meta["estimated_cost_usd"],
+                        meta["latency_ms"],
+                        len(steps),
                     )
                     if steps:
                         any_ok = any(
@@ -837,6 +906,8 @@ class BedrockClaudeBackend(BaseLLMBackend):
             )
             total_in += int(sum_usage.get("inputTokens") or 0)
             total_out += int(sum_usage.get("outputTokens") or 0)
+            total_cache_read += int(sum_usage.get("cacheReadInputTokens") or 0)
+            total_cache_write += int(sum_usage.get("cacheWriteInputTokens") or 0)
             sum_text = "\n".join(
                 b["text"] for b in sum_blocks if isinstance(b, dict) and isinstance(b.get("text"), str)
             ).strip() or "Completed requested actions."

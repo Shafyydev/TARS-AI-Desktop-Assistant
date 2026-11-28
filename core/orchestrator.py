@@ -285,14 +285,145 @@ class TaskOrchestrator:
             pass
         return _declared_tool
 
-    def _tools_for_provider(self, provider_name: Optional[str] = None) -> List[Callable]:
+    CORE_TOOL_NAMES = frozenset({
+        "run_powershell",
+        "launch_application", "open_folder", "get_system_telemetry",
+        "get_top_processes", "get_running_windows", "get_network_info",
+        "list_drives", "navigate_to_path", "list_directory", "search_files", "read_file",
+        "get_file_metadata", "create_file_or_folder", "write_or_append_file",
+        "copy_or_move_item", "zip_or_unzip", "delete_file_or_folder",
+        "get_free_knowledge", "get_weather",
+        "remember_fact", "forget_fact", "search_memory", "verify_action", "cancel_current_task",
+    })
+
+    BROWSER_TOOL_NAMES = frozenset({
+        "open_url", "fetch_webpage_summary",
+        "browser_navigate", "browser_click_first_result",
+        "browser_find_elements", "browser_click_element", "browser_extract_text",
+        "browser_type", "browser_scroll", "browser_history_nav", "browser_get_tabs",
+        "browser_switch_tab",
+    })
+
+    GOOGLE_WS_TOOL_NAMES = frozenset({
+        "list_unread_emails", "search_emails", "read_email", "send_email",
+        "list_upcoming_events", "create_calendar_event",
+    })
+
+    REMINDER_TOOL_NAMES = frozenset({
+        "set_reminder", "list_active_reminders", "cancel_active_reminder",
+    })
+
+    WINDOW_APP_TOOL_NAMES = frozenset({
+        "list_running_applications", "get_active_window", "get_active_window_context",
+        "focus_window", "switch_window", "close_active_window",
+        "maximize_active_window", "minimize_active_window", "snap_window",
+        "kill_process", "wait_for_condition",
+    })
+
+    INPUT_SCREEN_TOOL_NAMES = frozenset({
+        "take_screenshot", "inspect_screen", "describe_screen",
+        "click_coordinate", "double_click", "right_click", "drag_mouse",
+        "type_text", "press_keys", "scroll_screen",
+        "get_ui_elements", "click_ui_element", "type_into_ui_element",
+        "smart_click", "smart_type",
+    })
+
+    SYSTEM_CTRL_TOOL_NAMES = frozenset({
+        "lock_workstation", "set_system_volume", "set_screen_brightness", "media_control",
+        "manage_virtual_desktop", "open_windows_setting",
+        "read_clipboard", "write_clipboard", "empty_recycle_bin", "system_power",
+    })
+
+    _WHATSAPP_TRIGGERS = (
+        "whatsapp", "message", "msg", "messg", "chat", "contact", "reply", "unread",
+        "send ", "ping", "view status", "whatsapp status",
+    )
+    _BROWSER_TRIGGERS = (
+        "http://", "https://", "localhost", "127.0.0.1", ".com", ".org", ".net", ".io",
+        "browser", "brave", "chrome", "edge", "web", "website", "site", "page", "url",
+        "link", "tab", "youtube", "google", "search", "selector", "dom",
+        "extract", "article", "scrape", "navigate",
+    )
+    _GOOGLE_TRIGGERS = (
+        "email", "mail", "gmail", "inbox", "unread", "calendar", "event", "meeting", "schedule", "agenda", "appointment",
+    )
+    _REMINDER_TRIGGERS = ("remind", "reminder", "timer", "alarm", "alert")
+    _WINDOW_TRIGGERS = (
+        "window", "windows", "running app", "visible running", "applications", "focus",
+        "switch", "close", "minimize", "maximize", "snap", "tile", "kill", "process", "wait",
+    )
+    _INPUT_SCREEN_TRIGGERS = (
+        "screen", "screenshot", "capture", "describe screen", "inspect screen",
+        "click coordinate", "double click", "right click", "drag", "mouse", "cursor",
+        "press key", "hotkey", "keyboard", "ui element", "notepad", "type into",
+    )
+    _SYSTEM_CTRL_TRIGGERS = (
+        "clipboard", "copy", "paste", "volume", "mute", "bright", "play", "pause",
+        "music", "spotify", "setting", "shutdown", "restart", "reboot", "sleep",
+        "lock", "recycle", "virtual desktop",
+    )
+
+    def _select_tool_names(
+        self,
+        base_pool: frozenset,
+        request: Optional[str] = None,
+        wa_state: Any = None,
+        history: Optional[List[Dict[str, Any]]] = None,
+    ) -> frozenset:
+        """Selects core + intent-matched domain tools to shrink prompt token bloat cleanly."""
+        if not request or os.getenv("TARS_DISABLE_TOOL_FILTERING") == "1":
+            return base_pool
+
+        parts = [str(request)]
+        for item in (history or [])[-2:]:
+            if isinstance(item, dict) and isinstance(item.get("content"), str):
+                parts.append(item["content"][:200])
+        ctx_text = " ".join(parts).lower()
+
+        chosen = set(self.CORE_TOOL_NAMES)
+        wa_active = bool(
+            wa_state is not None
+            and (
+                getattr(wa_state, "active_chat", None)
+                or getattr(wa_state, "pending_candidates", None)
+                or getattr(wa_state, "last_search_query", None)
+            )
+        )
+        has_browser = bool(self.context.get("last_browser_url") or any(kw in ctx_text for kw in self._BROWSER_TRIGGERS))
+        if wa_active or any(kw in ctx_text for kw in self._WHATSAPP_TRIGGERS):
+            chosen.update(self.WHATSAPP_MODEL_TOOLS)
+        if has_browser:
+            chosen.update(self.BROWSER_TOOL_NAMES)
+        if any(kw in ctx_text for kw in self._GOOGLE_TRIGGERS):
+            chosen.update(self.GOOGLE_WS_TOOL_NAMES)
+        if any(kw in ctx_text for kw in self._REMINDER_TRIGGERS):
+            chosen.update(self.REMINDER_TOOL_NAMES)
+        if any(kw in ctx_text for kw in self._WINDOW_TRIGGERS):
+            chosen.update(self.WINDOW_APP_TOOL_NAMES)
+        if any(kw in ctx_text for kw in self._INPUT_SCREEN_TRIGGERS) or (
+            not has_browser and any(w in ctx_text for w in ("click", "type", "scroll"))
+        ):
+            chosen.update(self.INPUT_SCREEN_TOOL_NAMES)
+        if any(kw in ctx_text for kw in self._SYSTEM_CTRL_TRIGGERS):
+            chosen.update(self.SYSTEM_CTRL_TOOL_NAMES)
+
+        return frozenset(name for name in chosen if name in base_pool)
+
+    def _tools_for_provider(
+        self,
+        provider_name: Optional[str] = None,
+        request: Optional[str] = None,
+        wa_state: Any = None,
+        history: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[Callable]:
         """Returns the curated tool declarations exposed to the configured LLM."""
         active_provider = provider_name or getattr(self.llm, "provider", "")
-        selected = (
+        base_pool = (
             self.OLLAMA_TOOL_NAMES
             if str(active_provider or "").strip().lower() == "ollama"
             else self.MODEL_TOOL_NAMES
         )
+        selected = self._select_tool_names(base_pool, request=request, wa_state=wa_state, history=history)
         declarations: List[Callable] = []
         for name in sorted(selected):
             if name not in self.agent.tool_registry:
@@ -792,7 +923,9 @@ class TaskOrchestrator:
             return browser_res
 
         # 4. Multi-turn LLM ReAct Tool-Calling Agent Loop with seamless provider failover
-        tools_list = self._tools_for_provider()
+        history = self.agent.memory.get_recent_messages(limit=10) if hasattr(self.agent, "memory") else None
+        user_prefs = self.agent.memory.get_all_preferences() if hasattr(self.agent, "memory") else None
+        tools_list = self._tools_for_provider(request=request, wa_state=wa_state, history=history)
         system_instruction = f"{self.agent.system_prompt}\n\n{build_runtime_context()}"
         if wa_state is not None:
             try:
@@ -801,8 +934,6 @@ class TaskOrchestrator:
                     system_instruction = f"{system_instruction}\n\n{wa_ctx}"
             except Exception:
                 pass
-        history = self.agent.memory.get_recent_messages(limit=10) if hasattr(self.agent, "memory") else None
-        user_prefs = self.agent.memory.get_all_preferences() if hasattr(self.agent, "memory") else None
 
         primary_error_result: Optional[Dict[str, Any]] = None
         if self.llm.available():
@@ -831,7 +962,12 @@ class TaskOrchestrator:
         for fallback in self._get_fallback_providers():
             if on_status:
                 on_status(f"Primary LLM unavailable; failing over to {fallback.provider}...")
-            fb_tools = self._tools_for_provider(provider_name=fallback.provider)
+            fb_tools = self._tools_for_provider(
+                provider_name=fallback.provider,
+                request=request,
+                wa_state=wa_state,
+                history=history,
+            )
 
             fb_result = fallback.run_tool_agent_loop(
                 prompt=request,

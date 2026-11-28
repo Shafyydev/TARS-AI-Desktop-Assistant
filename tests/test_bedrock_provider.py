@@ -424,6 +424,87 @@ class TestBedrockClaudeIntegration(unittest.TestCase):
             self.assertIn("path", read_openai["parameters"]["properties"])
             self.assertNotIn("Run safe_list_dir", by_name["list_directory"].__doc__ or "")
 
+    # 12. Phase 3: Bedrock prompt caching & cache cost telemetry
+    def test_12_bedrock_prompt_caching_and_cost_accounting(self):
+        long_static = "You are TARS. " + ("Operational guideline. " * 250)
+        full_sys = f"{long_static}\n\n[LIVE CONTEXT]\n- Date and time: 2026-11-29 01:00:00"
+
+        def ping_tool(host: str) -> Dict[str, Any]:
+            """
+            Ping host.
+
+            Args:
+                host: Target host
+            """
+            return {}
+
+        mock_client = MagicMock()
+        mock_client.converse.return_value = {
+            "output": {"message": {"role": "assistant", "content": [{"text": "Done."}]}},
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 200,
+                "outputTokens": 20,
+                "cacheReadInputTokens": 4000,
+                "cacheWriteInputTokens": 0,
+            },
+        }
+        backend = BedrockClaudeBackend(boto3_client=mock_client, prompt_caching=True)
+        res = backend.run_tool_loop("Check system", full_sys, [ping_tool], lambda n, a: {})
+        self.assertTrue(res["success"])
+
+        kw = mock_client.converse.call_args.kwargs
+        # Static prefix placed before cachePoint, live context after cachePoint
+        self.assertEqual(kw["system"][1], {"cachePoint": {"type": "default"}})
+        self.assertIn("[LIVE CONTEXT]", kw["system"][2]["text"])
+        self.assertEqual(kw["toolConfig"]["tools"][-1], {"cachePoint": {"type": "default"}})
+        # Verbose Args block trimmed from Bedrock toolSpec description (already in properties)
+        spec_desc = kw["toolConfig"]["tools"][0]["toolSpec"]["description"]
+        self.assertNotIn("Args:", spec_desc)
+
+        self.assertEqual(res["usage"]["cache_read_input_tokens"], 4000)
+        self.assertEqual(res["usage"]["total_tokens"], 4220)
+        expected = estimate_cost_usd(200, 20, cache_read_input_tokens=4000, cache_write_input_tokens=0)
+        self.assertEqual(res["estimated_cost_usd"], expected)
+        self.assertLess(expected, estimate_cost_usd(4200, 20))
+
+    # 13. Phase 3: Domain-partitioned tool filtering covers 100% of MODEL_TOOL_NAMES
+    def test_13_dynamic_tool_filtering_covers_all_tools_and_shrinks_prompt_payload(self):
+        with patch("core.brain.TARSAgent._init_llm_client"):
+            agent = TARSAgent()
+        agent.memory = self.mem
+        orch = agent.orchestrator
+
+        partitioned = (
+            orch.CORE_TOOL_NAMES
+            | orch.BROWSER_TOOL_NAMES
+            | orch.GOOGLE_WS_TOOL_NAMES
+            | orch.REMINDER_TOOL_NAMES
+            | orch.WINDOW_APP_TOOL_NAMES
+            | orch.INPUT_SCREEN_TOOL_NAMES
+            | orch.SYSTEM_CTRL_TOOL_NAMES
+            | orch.WHATSAPP_MODEL_TOOLS
+        )
+        self.assertEqual(partitioned, orch.MODEL_TOOL_NAMES)
+
+        full_decls = orch._tools_for_provider("bedrock")
+        file_decls = orch._tools_for_provider("bedrock", request="Read summary.txt from sandbox")
+        browser_decls = orch._tools_for_provider("bedrock", request="Navigate to http://127.0.0.1 and extract #payload")
+        wa_decls = orch._tools_for_provider("bedrock", request="Send WhatsApp message to Ali")
+
+        self.assertLess(len(file_decls), len(full_decls) // 2)
+        file_names = {f.__name__ for f in file_decls}
+        self.assertIn("read_file", file_names)
+        self.assertNotIn("send_whatsapp_message", file_names)
+        self.assertNotIn("create_calendar_event", file_names)
+
+        browser_names = {f.__name__ for f in browser_decls}
+        self.assertIn("browser_navigate", browser_names)
+        self.assertIn("browser_extract_text", browser_names)
+
+        wa_names = {f.__name__ for f in wa_decls}
+        self.assertIn("send_whatsapp_message", wa_names)
+
 
 if __name__ == "__main__":
     unittest.main()
