@@ -1,4 +1,5 @@
 """Central task orchestrator, multi-step planner, and closed-loop execution engine for TARS."""
+import inspect
 import os
 import re
 import time
@@ -223,10 +224,69 @@ class TaskOrchestrator:
         "remember_fact", "forget_fact", "search_memory", "verify_action", "cancel_current_task",
     })
 
+    @staticmethod
+    def _resolve_canonical_tool(name: str) -> Optional[Callable]:
+        """Looks up the canonical implementation for a registry key across TARS tool modules."""
+        import tools as tools_pkg
+        from core import memory as memory_mod
+        from core import scheduler as scheduler_mod
+        import tools.google_workspace_tools as google_ws
+
+        for mod in (tools_pkg, memory_mod, scheduler_mod, google_ws):
+            candidate = getattr(mod, name, None)
+            if callable(candidate):
+                return candidate
+        return None
+
+    @staticmethod
+    def _has_generic_or_invalid_signature(fn: Callable) -> bool:
+        """True if ``fn`` is a mock, uninspectable, or *args/**kwargs wrapper without explicit params."""
+        try:
+            sig = inspect.signature(fn)
+        except (ValueError, TypeError):
+            return True
+        explicit = [
+            p for p in sig.parameters.values()
+            if p.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        ]
+        has_varargs = any(
+            p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+            for p in sig.parameters.values()
+        )
+        return has_varargs and not explicit
+
+    @staticmethod
+    def _schema_proxy(
+        name: str,
+        signature_source: Callable,
+        doc_source: Optional[Callable] = None,
+    ) -> Callable:
+        """Creates a metadata-accurate schema callable bound to canonical registry key ``name``."""
+        doc = (inspect.getdoc(signature_source) or "").strip()
+        if not doc and doc_source is not None:
+            doc = (inspect.getdoc(doc_source) or "").strip()
+        if not doc:
+            doc = f"Run {name}."
+
+        def _declared_tool(*args, **kwargs):
+            return signature_source(*args, **kwargs)
+
+        _declared_tool.__name__ = name
+        _declared_tool.__qualname__ = name
+        _declared_tool._canonical_tool_name = name
+        _declared_tool.__doc__ = doc
+        try:
+            _declared_tool.__signature__ = inspect.signature(signature_source)
+        except (ValueError, TypeError):
+            pass
+        try:
+            _declared_tool.__annotations__ = dict(getattr(signature_source, "__annotations__", {}) or {})
+        except Exception:
+            pass
+        return _declared_tool
+
     def _tools_for_provider(self, provider_name: Optional[str] = None) -> List[Callable]:
         """Returns the curated tool declarations exposed to the configured LLM."""
-        import tools as tools_pkg
-
         active_provider = provider_name or getattr(self.llm, "provider", "")
         selected = (
             self.OLLAMA_TOOL_NAMES
@@ -238,15 +298,25 @@ class TaskOrchestrator:
             if name not in self.agent.tool_registry:
                 continue
             fn = self.agent.tool_registry[name]
-            # If a test replaces a registry tool with a MagicMock (no __name__),
-            # supply the canonical function signature for schema generation while
-            # _llm_tool_executor still dispatches calls through tool_registry[name].
-            if not hasattr(fn, "__name__"):
-                canonical = getattr(tools_pkg, name, None)
-                if callable(canonical) and hasattr(canonical, "__name__"):
-                    declarations.append(canonical)
+            canonical = self._resolve_canonical_tool(name)
+
+            # Fallback to canonical signature/description when a registered tool
+            # is a mock (missing __name__) or generic *args/**kwargs wrapper.
+            missing_name = not hasattr(fn, "__name__")
+            generic_wrapper = self._has_generic_or_invalid_signature(fn)
+            if (missing_name or generic_wrapper) and callable(canonical):
+                sig_source = canonical
+            elif missing_name:
                 continue
-            declarations.append(fn)
+            else:
+                sig_source = fn
+
+            fn_name = getattr(sig_source, "__name__", None)
+            has_doc = bool((inspect.getdoc(sig_source) or "").strip())
+            if fn_name == name and (has_doc or canonical is None):
+                declarations.append(sig_source)
+            else:
+                declarations.append(self._schema_proxy(name, sig_source, doc_source=canonical))
         return declarations
 
     def _llm_tool_executor(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:

@@ -378,6 +378,52 @@ class TestBedrockClaudeIntegration(unittest.TestCase):
         self.assertIn("estimated_cost_usd", b_res)
         self.assertGreater(estimate_cost_usd(1000, 100), 0.0)
 
+    # 11. Defect 1 regression: _tools_for_provider always exports canonical registry names & schemas
+    def test_11_tools_for_provider_enforces_canonical_names_and_fallbacks(self):
+        from core.llm_backends import to_openai_tool_schema
+
+        with patch("core.brain.TARSAgent._init_llm_client"):
+            agent = TARSAgent()
+        agent.memory = self.mem
+        orch = agent.orchestrator
+
+        def safe_list_dir(location: str = "desktop"):
+            calls.append(location)
+            return {"success": True}
+
+        def kwargs_shell_wrapper(**kwargs):
+            return {"success": False}
+        kwargs_shell_wrapper.__name__ = "run_powershell"
+
+        calls: List[str] = []
+        agent.tool_registry["list_directory"] = safe_list_dir
+        agent.tool_registry["read_file"] = MagicMock()
+        agent.tool_registry["set_reminder"] = MagicMock()
+        agent.tool_registry["run_powershell"] = kwargs_shell_wrapper
+
+        allowed = orch.MODEL_TOOL_NAMES | orch.OLLAMA_TOOL_NAMES | orch.WHATSAPP_ALL_TOOLS
+        for prov in ("bedrock", "groq"):
+            decls = orch._tools_for_provider(provider_name=prov)
+            by_name = {fn.__name__: fn for fn in decls}
+            self.assertNotIn("safe_list_dir", by_name)
+            self.assertIn("list_directory", by_name)
+            self.assertIn("read_file", by_name)
+            self.assertIn("set_reminder", by_name)
+            self.assertIn("run_powershell", by_name)
+            self.assertTrue(set(by_name).issubset(allowed))
+
+            # Verify Bedrock toolSpec and Groq OpenAI tool schema both carry canonical names & params
+            ps_spec = to_bedrock_tool_spec(by_name["run_powershell"])["toolSpec"]
+            self.assertEqual(ps_spec["name"], "run_powershell")
+            ps_props = ps_spec["inputSchema"]["json"]["properties"]
+            self.assertIn("command", ps_props)
+            self.assertNotIn("kwargs", ps_props)
+
+            read_openai = to_openai_tool_schema(by_name["read_file"])["function"]
+            self.assertEqual(read_openai["name"], "read_file")
+            self.assertIn("path", read_openai["parameters"]["properties"])
+            self.assertNotIn("Run safe_list_dir", by_name["list_directory"].__doc__ or "")
+
 
 if __name__ == "__main__":
     unittest.main()

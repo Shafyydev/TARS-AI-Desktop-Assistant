@@ -66,7 +66,10 @@ def _function_schema_parts(function: Callable) -> Tuple[str, str, Dict[str, Any]
     properties: Dict[str, Any] = {}
     required: List[str] = []
     for name, parameter in signature.parameters.items():
-        if name.startswith("_"):
+        if name.startswith("_") or parameter.kind in (
+            inspect.Parameter.VAR_POSITIONAL,
+            inspect.Parameter.VAR_KEYWORD,
+        ):
             continue
         annotation = parameter.annotation
         if annotation is inspect.Parameter.empty:
@@ -78,8 +81,13 @@ def _function_schema_parts(function: Callable) -> Tuple[str, str, Dict[str, Any]
         properties[name] = schema
         if parameter.default is inspect.Parameter.empty:
             required.append(name)
-    doc = (inspect.getdoc(function) or "").strip() or f"Run {getattr(function, '__name__', 'tool')}."
-    fn_name = getattr(function, "__name__", None) or getattr(function, "_mock_name", None) or "tool"
+    fn_name = (
+        getattr(function, "_canonical_tool_name", None)
+        or getattr(function, "__name__", None)
+        or getattr(function, "_mock_name", None)
+        or "tool"
+    )
+    doc = (inspect.getdoc(function) or "").strip() or f"Run {fn_name}."
     return fn_name, doc, properties, required
 
 
