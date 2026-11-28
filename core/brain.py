@@ -519,6 +519,58 @@ class TARSAgent:
             return True
         return False
 
+    def _should_defer_for_pending_whatsapp_selection(
+        self,
+        contact: str,
+        *,
+        is_followup: bool = False,
+    ) -> bool:
+        """
+        True only when active ``awaiting_user_selection`` state applies to ``contact``.
+
+        Explicitly supplied new contacts (for example, "amma" when stale search
+        results hold "Shafi Friend" / "Shafi College") must not be blocked.
+        """
+        wa_state = getattr(self, "whatsapp_state", None)
+        if wa_state is None or wa_state.workflow_status != "awaiting_user_selection":
+            return False
+        search_results = getattr(wa_state, "search_results", None) or []
+        if not search_results:
+            return False
+        if is_followup:
+            return True
+
+        c_low = re.sub(r"\s+", " ", (contact or "").strip().casefold())
+        if not c_low:
+            return True
+        # Bare numeric / item selection refers directly to the numbered list
+        if re.fullmatch(r"(?:option|result|number|no|#)?\s*\d{1,2}", c_low):
+            return True
+
+        query_low = re.sub(
+            r"\s+", " ", str(getattr(wa_state, "last_search_query", "") or "").strip().casefold()
+        )
+        candidate_names = [
+            re.sub(r"\s+", " ", str(r.get("name") or "").strip().casefold())
+            for r in search_results
+            if isinstance(r, dict) and r.get("name")
+        ]
+        exact_matches = [name for name in candidate_names if name == c_low]
+        if len(exact_matches) == 1 and c_low != query_low:
+            return False
+
+        partial_matches = [
+            name for name in candidate_names
+            if c_low in name or name in c_low
+        ]
+        if query_low and c_low == query_low:
+            return True
+        if len(partial_matches) > 1:
+            return True
+        if not partial_matches and query_low and c_low in query_low:
+            return True
+        return False
+
     def _should_route_to_whatsapp_agent(self, p_clean: str) -> bool:
         """
         Determines whether ``p_clean`` should bypass non-WhatsApp local regexes
@@ -1547,15 +1599,13 @@ class TARSAgent:
             message = re.sub(
                 r"\s+(?:in|on)\s+whatsapp$", "", message, flags=re.IGNORECASE
             ).strip()
-            # Contextual references (e.g. "first chat", "other shafi") or active
-            # multi-match ambiguity must route to the stateful LLM planner.
-            wa_state = getattr(self, "whatsapp_state", None)
+            # Contextual references (e.g. "first chat", "other shafi") or pending
+            # multi-match ambiguity matching this target route to the stateful planner.
             if self._has_contextual_whatsapp_token(contact) and not whatsapp_send_followup:
                 return None
-            if (
-                wa_state is not None
-                and wa_state.workflow_status == "awaiting_user_selection"
-                and wa_state.search_results
+            if self._should_defer_for_pending_whatsapp_selection(
+                contact,
+                is_followup=bool(whatsapp_send_followup),
             ):
                 return None
             send_args = {"contact_name": contact, "message": message}
@@ -1821,18 +1871,15 @@ class TARSAgent:
             return {"response": "I don't have a record of a recently sent WhatsApp message.", "steps": [], "success": True}
 
         # Bare non-contextual contact name while WhatsApp is open (defer contextual
-        # references and pending disambiguation to the stateful LLM planner).
-        wa_state = getattr(self, "whatsapp_state", None)
-        if (
-            not (wa_state is not None and wa_state.search_results and wa_state.workflow_status == "awaiting_user_selection")
-            and any("whatsapp" in str(t).lower() for t in tools.get_running_windows())
-        ):
+        # references and matching pending disambiguation to the stateful LLM planner).
+        if any("whatsapp" in str(t).lower() for t in tools.get_running_windows()):
             contact_candidate = re.sub(r"\s+chat$", "", p_clean).strip()
             if (
                 1 <= len(contact_candidate.split()) <= 3
                 and re.fullmatch(r"[a-z][a-z0-9._' -]{1,40}", contact_candidate)
                 and contact_candidate not in self.WHATSAPP_SEND_STOPWORDS
                 and not self._has_contextual_whatsapp_token(contact_candidate)
+                and not self._should_defer_for_pending_whatsapp_selection(contact_candidate)
             ):
                 res = self.execute_tool("open_whatsapp_chat", {"contact_name": contact_candidate})
                 if isinstance(res, dict) and res.get("success"):

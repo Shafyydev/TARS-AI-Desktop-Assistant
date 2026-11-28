@@ -1,9 +1,13 @@
 """Unit and integration tests for TARS Smart Interaction Engine."""
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 import tools.interaction_tools as it
 from core.brain import TARSAgent
+from core.memory import MemoryStore, set_default_memory
+from core.whatsapp_state import reset_whatsapp_state_manager
 
 
 class TestInteractionTools(unittest.TestCase):
@@ -248,7 +252,38 @@ class TestAgentInteractionIntegration(unittest.TestCase):
     """End-to-end command parsing and execution tests via TARSAgent."""
 
     def setUp(self):
-        self.agent = TARSAgent()
+        reset_whatsapp_state_manager()
+        self._tmpdir = tempfile.TemporaryDirectory()
+        with patch("core.brain.TARSAgent._init_llm_client"):
+            self.agent = TARSAgent()
+        self.agent.memory = MemoryStore(db_path=Path(self._tmpdir.name) / "test_interaction.db")
+        set_default_memory(self.agent.memory)
+        self.agent.whatsapp_state = reset_whatsapp_state_manager()
+        self.agent.last_whatsapp_contact = None
+        # Prevent unintended live network API calls / failover during fast-path interaction tests
+        mock_llm = MagicMock()
+        mock_llm.provider = "groq"
+        mock_llm.available.return_value = True
+        mock_llm.unavailable_reason.return_value = ""
+        mock_llm.run_tool_agent_loop.return_value = {
+            "success": True,
+            "response": "Who should I message?",
+            "steps": [],
+            "no_tool_calls": True,
+        }
+        self.agent.orchestrator.llm = mock_llm
+        self.agent.orchestrator._get_fallback_providers = lambda: []
+
+    def tearDown(self):
+        reset_whatsapp_state_manager()
+        try:
+            self.agent.memory.close()
+        except Exception:
+            pass
+        try:
+            self._tmpdir.cleanup()
+        except Exception:
+            pass
 
     def test_agent_click_search_bar(self):
         mock_click = MagicMock(return_value={"success": True, "message": "Focused search bar."})
@@ -376,10 +411,57 @@ class TestAgentInteractionIntegration(unittest.TestCase):
         self.agent.tool_registry["send_whatsapp_message"] = mock_send
         self.agent.last_whatsapp_contact = "amma"
 
-        result = self.agent.run_agent_loop("send hello how are you")
+        # Even if a mocked LLM tries calling send_whatsapp_message with stopword 'hello',
+        # orchestrator's executor refuses it cleanly and never hits live external APIs.
+        def fake_llm_loop(**kwargs):
+            res = kwargs["tool_executor"]("send_whatsapp_message", {"contact_name": "hello", "message": "how are you"})
+            return {
+                "success": False,
+                "response": res.get("error") or "Who would you like me to message?",
+                "steps": [{"tool": "send_whatsapp_message", "args": {"contact_name": "hello"}, "result": res}],
+            }
+
+        self.agent.orchestrator.llm.run_tool_agent_loop.side_effect = fake_llm_loop
+
+        with patch("tools.get_free_knowledge", return_value=None):
+            result = self.agent.run_agent_loop("send hello how are you")
 
         self.assertFalse(result["success"])
         mock_send.assert_not_called()
+
+    def test_stale_awaiting_selection_does_not_block_explicit_new_contact(self):
+        """Stale awaiting_user_selection for 'Shafi' must not block sending/opening 'amma'."""
+        state = self.agent.whatsapp_state
+        state.record_search(
+            "Shafi",
+            [
+                {"index": 1, "name": "Shafi Friend", "section": "chats"},
+                {"index": 2, "name": "Shafi College", "section": "chats"},
+            ],
+            verified=True,
+        )
+        self.assertEqual(state.workflow_status, "awaiting_user_selection")
+
+        mock_send = MagicMock(return_value={"success": True, "contact": "Amma", "message": "Sent."})
+        self.agent.tool_registry["send_whatsapp_message"] = mock_send
+
+        result = self.agent.run_agent_loop("send message to amma saying hello")
+
+        self.assertTrue(result["success"])
+        mock_send.assert_called_once_with(contact_name="amma", message="hello")
+        self.agent.orchestrator.llm.run_tool_agent_loop.assert_not_called()
+
+        # Ambiguous contact matching the active search STILL defers to the LLM planner
+        self.agent.orchestrator.llm.run_tool_agent_loop.return_value = {
+            "success": False,
+            "response": "Which Shafi did you mean: 1. Shafi Friend or 2. Shafi College?",
+            "steps": [],
+            "no_tool_calls": True,
+        }
+        amb_res = self.agent.run_agent_loop("send message to shafi saying hello")
+        self.agent.orchestrator.llm.run_tool_agent_loop.assert_called_once()
+        self.assertFalse(amb_res["success"])
+        self.assertEqual(mock_send.call_count, 1)
 
     def test_agent_handles_filler_prefixed_browser_youtube_search(self):
         """Spoken filler must not push a browser/YouTube search into the LLM path."""
@@ -410,6 +492,12 @@ class TestAgentInteractionIntegration(unittest.TestCase):
 
 class TestWhatsAppVerification(TestInteractionTools):
     """Tests for message delivery verification statuses."""
+
+    def setUp(self):
+        reset_whatsapp_state_manager()
+
+    def tearDown(self):
+        reset_whatsapp_state_manager()
 
     @patch("tools.interaction_tools.gui.press_keys")
     @patch("tools.interaction_tools.pyautogui.write")
