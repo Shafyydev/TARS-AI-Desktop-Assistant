@@ -137,6 +137,8 @@ class ProviderRouter:
 
         if image_paths:
             if self.vision_routing_enabled:
+                if self.max_cost_per_task_usd <= 0:
+                    return ProviderRoute(None, None, "cost_limit_exceeded", complexity_score, False)
                 if self._provider_available(self.vision_provider):
                     llm = LLMProvider(provider=self.vision_provider)
                     return ProviderRoute(self.vision_provider, llm, "vision_routing_enabled", complexity_score, True)
@@ -156,6 +158,8 @@ class ProviderRouter:
             return ProviderRoute(None, None, "default_provider_unavailable", complexity_score, False)
 
         if self.complex_routing_enabled and complexity_score >= self.complexity_threshold:
+            if self.max_cost_per_task_usd <= 0:
+                return ProviderRoute(None, None, "cost_limit_exceeded", complexity_score, False)
             if self._provider_available(self.complex_provider):
                 llm = LLMProvider(provider=self.complex_provider)
                 return ProviderRoute(self.complex_provider, llm, "complex_routing_enabled", complexity_score, True)
