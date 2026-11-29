@@ -3,10 +3,24 @@ import sys
 
 sys.path.insert(0, "/opt/openwakeword")
 
-import openwakeword.train as train_module
+TRAIN_PATH = "/opt/openwakeword/openwakeword/train.py"
 
-# The smoke test only requires the ONNX model. Skip the optional
-# ONNX-to-TFLite conversion, which can abort on TensorFlow/protobuf mismatches.
-train_module.convert_onnx_to_tflite = lambda *args, **kwargs: None
+with open(TRAIN_PATH, "r", encoding="utf-8") as f:
+    source_lines = f.readlines()
 
-train_module.main()
+filtered = []
+skip = False
+for line in source_lines:
+    if "Convert the model from onnx to tflite format" in line:
+        skip = True
+        continue
+    if skip and ".tflite" in line and line.strip().endswith("))"):
+        skip = False
+        continue
+    if skip:
+        continue
+    filtered.append(line)
+
+source = "".join(filtered)
+namespace = {"__name__": "__main__", "__file__": TRAIN_PATH}
+exec(compile(source, TRAIN_PATH, "exec"), namespace)
