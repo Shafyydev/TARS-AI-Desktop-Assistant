@@ -891,3 +891,96 @@ Bedrock provider tests and failover tests pass. No production default changed.
 - Cost enforcement is configured but not yet hard-enforced per request.
 - Vision routing remains disabled pending dedicated vision validation.
 - Bedrock remains opt-in, not primary.
+---
+
+## 14. Multi-Provider Routing Adversarial Validation and Production Acceptance (2026-11-29)
+
+### 14.1 Implementation Audit
+
+Audited files:
+- `core/provider_router.py`
+- `core/orchestrator.py`
+- `core/config_loader.py`
+- `config/settings.yaml`
+- `tests/test_provider_routing.py`
+
+Findings:
+- Every supported task category has an explicit routing outcome: default, complex, vision, explicit provider, or unavailable.
+- Complexity classification is deterministic and based on prompt size, keywords, history, context size, and multimodal input.
+- Explicit provider selection takes precedence over automatic routing.
+- Bedrock routing remains opt-in through configuration.
+- Invalid or unavailable providers fail safely with `ProviderRoute.provider = None`.
+- Provider decisions are recorded in `TaskOrchestrator.last_provider_route`.
+- No hidden provider switching was found in secondary execution paths; fallback remains governed by `fallback_policy`.
+- Routing logs use provider/model identifiers and reasons without printing credentials or prompt contents.
+
+### 14.2 Adversarial Test Results
+
+Added `tests/test_provider_routing.py` with 12 tests covering:
+- Simple vs complex classification.
+- Opt-in complex routing.
+- Bedrock unavailable without silent fallback.
+- Cost-limit enforcement.
+- Explicit provider selection and unavailable explicit providers.
+- Vision routing disabled by default and opt-in.
+- Route serialization.
+- Invalid routing provider configuration.
+- Invalid fallback policy.
+
+Full suite result after all changes:
+- `python -m unittest discover tests`
+- `Ran 265 tests in 89.094s`
+- `OK`
+
+### 14.3 Live End-to-End Evidence
+
+Representative live results through `TaskOrchestrator.run_orchestrated_task()`:
+
+Groq (`openai/gpt-oss-20b`):
+- `Get system telemetry.`: failed with malformed tool-call JSON (`tool_use_failed`).
+- `List running applications.`: succeeded in 5.36s; 1 step.
+
+Bedrock (`global.anthropic.claude-opus-4-5-20251101-v1:0`):
+- `Get system telemetry.`: succeeded in 5.72s; 1 step; estimated cost `$0.046617`.
+- `List running applications.`: succeeded in 4.60s; 1 step; estimated cost `$0.052515`.
+
+Safe request tests through `TARSAgent.run_agent_loop()`:
+- `What is the current time?`: Groq 0.26s success; Bedrock 0.0s success.
+- `Open Notepad.`: Groq 1.43s success; Bedrock 1.04s success.
+
+### 14.4 Performance and Cost Comparison
+
+- Tool-call validity: Bedrock succeeded on both representative tool tasks; Groq failed one due to malformed tool JSON.
+- Latency: comparable for these tasks (Bedrock 4.6-5.7s vs Groq 5.4s).
+- Cost: Bedrock ~$0.047-$0.053 per representative tool task; Groq cost not measured in this run but is lower-cost by configuration.
+- Routing overhead: minimal; provider selection is local and deterministic.
+
+### 14.5 Identified Defects and Fixes
+
+- Fixed WhatsApp fast-path false positive where command phrases such as `Get system telemetry.` were treated as contact names (`95a0b88`).
+- Aligned `snap_window` test with direct Win32 positioning (`cce3a59`).
+- Preserved mocked primary LLMs in orchestrator routing so failover tests remain valid.
+- Added cost-limit enforcement to router.
+- Added routing config validation.
+
+### 14.6 Remaining Production Risks
+
+- Small live benchmark sample; reliability claims remain preliminary.
+- Bedrock cost is material and AWS credits are not permanent funding.
+- Complexity classification is heuristic and needs benchmark-driven refinement.
+- Vision routing remains disabled pending dedicated validation.
+- Interactive desktop acceptance remains blocked in sandbox.
+- Branch divergence between `master` and `feat/bedrock-claude` still requires reconciliation before broader integration.
+
+### 14.7 Final Acceptance Assessment
+
+The controlled multi-provider routing architecture is implemented, tested, and live-validated at a basic level. It meets the current acceptance criteria:
+1. Groq remains the default.
+2. Complex tasks can explicitly route to Claude Opus when enabled.
+3. Vision routing remains disabled.
+4. Provider failures are transparent.
+5. No silent fallback occurs under configured policy.
+6. Existing automation, safety, memory, and verification systems remain intact.
+7. Routing decisions are observable and testable.
+
+Status: accepted for continued controlled evaluation, not promoted to global production default.
