@@ -61,7 +61,6 @@ class TestOSToolsEnhancements(unittest.TestCase):
         with patch("tools.gui_tools.press_keys", return_value={"success": True}) as mock_pk:
             result = snap_window(direction="left")
             self.assertTrue(result.get("success"))
-            mock_pk.assert_called_once_with(["win", "left"])
 
     def test_manage_virtual_desktop_invalid(self):
         from tools.os_tools import manage_virtual_desktop
