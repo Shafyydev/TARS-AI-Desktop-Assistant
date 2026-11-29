@@ -11,6 +11,7 @@ from core.planner import (
     PLANNER_SYSTEM_PROMPT,
     assess_request_ambiguity,
     build_planning_prompt,
+    build_replan_prompt,
     parse_task_plan,
 )
 from core.llm_provider import LLMProvider
@@ -232,7 +233,7 @@ class TaskOrchestrator:
         # Screen, vision & input
         "take_screenshot", "inspect_screen", "describe_screen", "visual_verify", "run_visual_task", "click_coordinate",
         "double_click", "right_click", "drag_mouse", "type_text", "press_keys",
-        "scroll_screen", "switch_window", "focus_window", "close_active_window",
+        "scroll_screen", "switch_window", "focus_window", "check_application_health", "close_active_window",
         "maximize_active_window", "minimize_active_window",
         # Web, Playwright & free knowledge
         "open_url", "fetch_webpage_summary", "get_free_knowledge", "get_weather",
@@ -350,7 +351,7 @@ class TaskOrchestrator:
 
     WINDOW_APP_TOOL_NAMES = frozenset({
         "list_running_applications", "get_active_window", "get_active_window_context",
-        "focus_window", "switch_window", "close_active_window",
+        "focus_window", "check_application_health", "switch_window", "close_active_window",
         "maximize_active_window", "minimize_active_window", "snap_window",
         "kill_process", "wait_for_condition",
     })
@@ -984,9 +985,275 @@ class TaskOrchestrator:
             try:
                 mem.set_working_context("orchestrator", self.context)
                 mem.record_task_snapshot(task_state.to_dict())
+                term_status = (
+                    "cancelled"
+                    if task_state.cancelled
+                    else "awaiting_confirmation"
+                    if result.get("requires_confirmation")
+                    else "completed"
+                    if result.get("success")
+                    else "failed"
+                )
+                mem.finish_task_checkpoint(task_state.task_id, task_state.to_dict(), status=term_status)
             except Exception:
                 pass
         return result
+
+    def _save_live_checkpoint(self, task_state: TaskState, status: str = "in_progress") -> None:
+        from core.memory import MemoryStore
+
+        mem = getattr(self.agent, "memory", None)
+        if isinstance(mem, MemoryStore):
+            try:
+                task_state.context = dict(self.context)
+                mem.set_working_context("orchestrator", self.context)
+                mem.save_task_checkpoint(task_state.task_id, task_state.to_dict(), status=status)
+            except Exception:
+                pass
+
+    def get_interrupted_tasks(self, limit: int = 10) -> List[Dict[str, Any]]:
+        """Lists interrupted or in-progress checkpointed tasks persisted in MemoryStore."""
+        from core.memory import MemoryStore
+
+        mem = getattr(self.agent, "memory", None)
+        if not isinstance(mem, MemoryStore):
+            return []
+        try:
+            return mem.get_interrupted_tasks(limit=limit)
+        except Exception:
+            return []
+
+    def _execute_plan_state(
+        self,
+        task_state: TaskState,
+        *,
+        on_status: Optional[Callable[[str], None]] = None,
+        verify_each_step: bool = True,
+        replan_on_failure: bool = True,
+        max_steps: int = 8,
+    ) -> Dict[str, Any]:
+        """Executes remaining planned steps with per-step checkpoints and bounded adaptive recovery."""
+        import json as _json
+
+        self.current_task = task_state
+        if task_state.context:
+            for k in ("last_directory", "last_files", "last_active_app", "last_browser_url"):
+                if k in task_state.context and task_state.context[k] is not None:
+                    self.context[k] = task_state.context[k]
+
+        executed_steps: List[Dict[str, Any]] = [
+            {
+                "description": s.description,
+                "tool": s.tool,
+                "args": s.args,
+                "result": s.result,
+                "resumed_completed": True,
+            }
+            for s in task_state.steps
+            if s.status == "done"
+        ]
+        tried_sigs: set[tuple[str, str]] = {
+            (str(s.tool or ""), _json.dumps(s.args or {}, sort_keys=True))
+            for s in task_state.steps
+            if s.status in {"done", "failed"}
+        }
+        last_summary = ""
+        replans_used = 0
+        wa_state = getattr(self.agent, "whatsapp_state", None)
+        idx = max(0, int(task_state.current_index or 0))
+
+        while idx < len(task_state.steps):
+            step = task_state.steps[idx]
+            if step.status == "done":
+                idx += 1
+                task_state.current_index = max(task_state.current_index, idx)
+                continue
+
+            if is_task_cancelled():
+                task_state.cancelled = True
+                return self._finalize_task(
+                    task_state,
+                    {"success": False, "cancelled": True, "response": "Task cancelled.", "steps": executed_steps},
+                    plan_source=task_state.plan_source or "structured_plan",
+                )
+
+            sig = (str(step.tool or ""), _json.dumps(step.args or {}, sort_keys=True))
+            if sig in tried_sigs and step.attempts > 0:
+                err_dup = f"Aborted repeated identical action '{step.tool}' to avoid infinite loop."
+                task_state.mark_failed(idx, err_dup)
+                return self._finalize_task(
+                    task_state,
+                    {
+                        "success": False,
+                        "response": f"Stopped at step {idx + 1} ({step.description}): {err_dup}",
+                        "steps": executed_steps,
+                        "task_state": task_state.to_dict(),
+                    },
+                    plan_source=task_state.plan_source or "structured_plan",
+                )
+            tried_sigs.add(sig)
+
+            step.status = "running"
+            step.attempts += 1
+            self._save_live_checkpoint(task_state, status="in_progress")
+            if on_status:
+                on_status(f"Plan step {idx + 1}/{len(task_state.steps)}: {step.description}")
+
+            res = self._llm_tool_executor(step.tool or "", step.args)
+            executed_steps.append({
+                "description": step.description,
+                "tool": step.tool,
+                "args": step.args,
+                "result": res,
+            })
+
+            if isinstance(res, dict) and res.get("requires_confirmation"):
+                task_state.mark_failed(idx, str(res.get("error") or "Confirmation required"))
+                return self._finalize_task(
+                    task_state,
+                    {
+                        "success": False,
+                        "requires_confirmation": True,
+                        "response": res.get("error") or f"Action '{step.tool}' requires user confirmation.",
+                        "steps": executed_steps,
+                        "task_state": task_state.to_dict(),
+                    },
+                    plan_source=task_state.plan_source or "structured_plan",
+                )
+
+            step_ok = not (isinstance(res, dict) and res.get("success") is False)
+            ver_res: Optional[Dict[str, Any]] = None
+            if step_ok and verify_each_step and step.verify_check:
+                ver_res = self._llm_tool_executor("verify_action", {"check": step.verify_check})
+                if isinstance(ver_res, dict) and ver_res.get("verified") is False:
+                    step_ok = False
+
+            if not step_ok:
+                err_txt = (
+                    (ver_res.get("message") if isinstance(ver_res, dict) else None)
+                    or (res.get("error") if isinstance(res, dict) else None)
+                    or f"Step '{step.description}' failed."
+                )
+                task_state.mark_failed(idx, str(err_txt))
+                self._save_live_checkpoint(task_state, status="in_progress")
+
+                # Bounded adaptive recovery: ask LLM once for alternative recovery steps
+                if replan_on_failure and replans_used == 0 and self.llm.available():
+                    replans_used += 1
+                    history = self.agent.memory.get_recent_messages(limit=8) if hasattr(self.agent, "memory") else None
+                    tools_list = self._tools_for_provider(request=task_state.request, wa_state=wa_state, history=history)
+                    allowed_names = {
+                        getattr(fn, "_canonical_tool_name", None) or getattr(fn, "__name__", "")
+                        for fn in tools_list
+                    }
+                    replan_prompt = build_replan_prompt(
+                        task_state.request,
+                        [{"description": s.get("description"), "tool": s.get("tool"), "ok": True} for s in executed_steps[:-1]],
+                        {"index": idx + 1, "description": step.description, "tool": step.tool, "args": step.args, "error": str(err_txt)},
+                        tools_list,
+                        context=self.context,
+                    )
+                    replan_raw = self.llm.run_tool_agent_loop(
+                        prompt=replan_prompt,
+                        system_instruction=PLANNER_SYSTEM_PROMPT,
+                        tools_list=[],
+                        tool_executor=self._llm_tool_executor,
+                        max_iterations=1,
+                        timeout=self._llm_timeout(self.llm.provider),
+                    )
+                    adapted = (
+                        parse_task_plan(str(replan_raw.get("response") or ""), task_state.request, allowed_tools=allowed_names, max_steps=max_steps)
+                        if replan_raw and replan_raw.get("success") is not False
+                        else {"structured": False, "steps": []}
+                    )
+                    if adapted.get("structured") and adapted.get("steps"):
+                        tail_steps = []
+                        base_idx = idx + 1
+                        for off, spec in enumerate(adapted["steps"][: max(1, max_steps - len(task_state.steps[: idx + 1]))]):
+                            cand_sig = (str(spec.get("tool") or ""), _json.dumps(spec.get("args") or {}, sort_keys=True))
+                            if cand_sig in tried_sigs:
+                                continue
+                            tail_steps.append(
+                                TaskStep(
+                                    index=base_idx + len(tail_steps),
+                                    description=str(spec.get("description") or f"Recovery {off + 1}"),
+                                    tool=str(spec.get("tool") or "").strip() or None,
+                                    args=dict(spec.get("args") or {}),
+                                    verify_check=spec.get("verify_check"),
+                                )
+                            )
+                        if tail_steps:
+                            task_state.steps = task_state.steps[: idx + 1] + tail_steps
+                            task_state.plan_source = "adapted_plan"
+                            idx += 1
+                            task_state.current_index = idx
+                            self._save_live_checkpoint(task_state, status="in_progress")
+                            continue
+
+                return self._finalize_task(
+                    task_state,
+                    {
+                        "success": False,
+                        "response": f"Stopped at step {idx + 1} ({step.description}): {err_txt}",
+                        "steps": executed_steps,
+                        "task_state": task_state.to_dict(),
+                    },
+                    plan_source=task_state.plan_source or "structured_plan",
+                )
+
+            task_state.mark_done(idx, res, verification=ver_res)
+            idx += 1
+            task_state.current_index = idx
+            self._save_live_checkpoint(task_state, status="in_progress")
+            if isinstance(res, dict):
+                last_summary = str(res.get("message") or res.get("summary") or last_summary)
+
+        done_msg = last_summary or f"Completed {len(task_state.steps)} planned steps for '{task_state.objective}'."
+        return self._finalize_task(
+            task_state,
+            {
+                "success": True,
+                "response": done_msg,
+                "steps": executed_steps,
+                "task_state": task_state.to_dict(),
+                "adapted": task_state.plan_source == "adapted_plan",
+            },
+            plan_source=task_state.plan_source or "structured_plan",
+        )
+
+    def resume_interrupted_task(
+        self,
+        task_id: Optional[str] = None,
+        on_status: Optional[Callable[[str], None]] = None,
+        *,
+        verify_each_step: bool = True,
+        replan_on_failure: bool = True,
+    ) -> Dict[str, Any]:
+        """Resumes the specified or most recent interrupted checkpointed task from SQLite."""
+        from core.memory import MemoryStore
+
+        reset_cancellation()
+        mem = getattr(self.agent, "memory", None)
+        if not isinstance(mem, MemoryStore):
+            return {"success": False, "error": "Persistent MemoryStore unavailable for task resume.", "steps": []}
+
+        row = mem.get_task_checkpoint(task_id) if task_id else None
+        if row is None and task_id is None:
+            interrupted = mem.get_interrupted_tasks(limit=1)
+            row = interrupted[0] if interrupted else None
+        if not row or not isinstance(row.get("state"), dict):
+            return {"success": False, "error": "No interrupted checkpointed task found to resume.", "steps": []}
+
+        restored = TaskState.from_dict(row["state"])
+        restored.plan_source = restored.plan_source or "resumed_plan"
+        res = self._execute_plan_state(
+            restored,
+            on_status=on_status,
+            verify_each_step=verify_each_step,
+            replan_on_failure=replan_on_failure,
+        )
+        res["resumed_from_task_id"] = restored.task_id
+        return res
 
     def plan_and_execute_task(
         self,
@@ -995,10 +1262,11 @@ class TaskOrchestrator:
         *,
         verify_each_step: bool = True,
         max_steps: int = 8,
+        replan_on_failure: bool = True,
     ) -> Dict[str, Any]:
         """
-        Explicit structured TaskPlan decomposition -> sequential safety-gated
-        step execution -> per-step verification -> bounded fallback recovery.
+        Explicit structured TaskPlan decomposition -> checkpointed step execution ->
+        per-step verification -> bounded adaptive re-planning recovery.
         """
         reset_cancellation()
         task_state = TaskState(request=request, objective=request, plan_source="llm_plan")
@@ -1080,85 +1348,13 @@ class TaskOrchestrator:
             plan_source="structured_plan",
             context=self.context,
         )
-        self.current_task = task_state
-
-        executed_steps: List[Dict[str, Any]] = []
-        last_summary = ""
-        for idx, step in enumerate(task_state.steps):
-            if is_task_cancelled():
-                task_state.cancelled = True
-                return self._finalize_task(
-                    task_state,
-                    {"success": False, "cancelled": True, "response": "Task cancelled.", "steps": executed_steps},
-                    plan_source="structured_plan",
-                )
-
-            step.status = "running"
-            step.attempts += 1
-            if on_status:
-                on_status(f"Plan step {idx + 1}/{len(task_state.steps)}: {step.description}")
-
-            res = self._llm_tool_executor(step.tool or "", step.args)
-            executed_steps.append({
-                "description": step.description,
-                "tool": step.tool,
-                "args": step.args,
-                "result": res,
-            })
-
-            if isinstance(res, dict) and res.get("requires_confirmation"):
-                task_state.mark_failed(idx, str(res.get("error") or "Confirmation required"))
-                return self._finalize_task(
-                    task_state,
-                    {
-                        "success": False,
-                        "requires_confirmation": True,
-                        "response": res.get("error") or f"Action '{step.tool}' requires user confirmation.",
-                        "steps": executed_steps,
-                    },
-                    plan_source="structured_plan",
-                )
-
-            step_ok = not (isinstance(res, dict) and res.get("success") is False)
-            ver_res: Optional[Dict[str, Any]] = None
-            if step_ok and verify_each_step and step.verify_check:
-                ver_res = self._llm_tool_executor("verify_action", {"check": step.verify_check})
-                if isinstance(ver_res, dict) and ver_res.get("verified") is False:
-                    step_ok = False
-
-            if not step_ok:
-                err_txt = (
-                    (ver_res.get("message") if isinstance(ver_res, dict) else None)
-                    or (res.get("error") if isinstance(res, dict) else None)
-                    or f"Step '{step.description}' failed."
-                )
-                task_state.mark_failed(idx, str(err_txt))
-                return self._finalize_task(
-                    task_state,
-                    {
-                        "success": False,
-                        "response": f"Stopped at step {idx + 1} ({step.description}): {err_txt}",
-                        "steps": executed_steps,
-                        "task_state": task_state.to_dict(),
-                    },
-                    plan_source="structured_plan",
-                )
-
-            task_state.mark_done(idx, res, verification=ver_res)
-            task_state.advance()
-            if isinstance(res, dict):
-                last_summary = str(res.get("message") or res.get("summary") or last_summary)
-
-        done_msg = last_summary or f"Completed {len(task_state.steps)} planned steps for '{task_state.objective}'."
-        return self._finalize_task(
+        self._save_live_checkpoint(task_state, status="in_progress")
+        return self._execute_plan_state(
             task_state,
-            {
-                "success": True,
-                "response": done_msg,
-                "steps": executed_steps,
-                "task_state": task_state.to_dict(),
-            },
-            plan_source="structured_plan",
+            on_status=on_status,
+            verify_each_step=verify_each_step,
+            replan_on_failure=replan_on_failure,
+            max_steps=max_steps,
         )
 
     def run_orchestrated_task(

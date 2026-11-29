@@ -54,7 +54,7 @@ def _score_relevance(query: str, text: str, updated_at: Optional[float] = None) 
 class MemoryStore:
     """Manages short-term conversation context, persistent long-term knowledge, and task snapshots."""
 
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
 
     def __init__(self, db_path: Optional[Union[Path, str]] = None):
         if db_path is None:
@@ -111,6 +111,16 @@ class MemoryStore:
                         success INTEGER,
                         steps_json TEXT,
                         context_json TEXT
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS active_task_checkpoints (
+                        task_id TEXT PRIMARY KEY,
+                        updated_at REAL,
+                        request TEXT,
+                        objective TEXT,
+                        state_json TEXT,
+                        status TEXT
                     )
                 """)
                 cursor.execute("""
@@ -324,6 +334,78 @@ class MemoryStore:
                 scored.append((sc, {**snap, "score": sc}))
         scored.sort(key=lambda item: item[0], reverse=True)
         return [s for _, s in scored[: max(1, int(limit))]]
+
+    def save_task_checkpoint(self, task_id: str, task_dict: Dict[str, Any], status: str = "in_progress") -> None:
+        """Persists live step-by-step TaskState progress for crash/restart recovery."""
+        with self._lock, self._conn:
+            cursor = self._conn.cursor()
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO active_task_checkpoints
+                    (task_id, updated_at, request, objective, state_json, status)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(task_id),
+                    time.time(),
+                    str(task_dict.get("request") or ""),
+                    str(task_dict.get("objective") or ""),
+                    json.dumps(task_dict, default=str),
+                    str(status or "in_progress"),
+                ),
+            )
+
+    def get_task_checkpoint(self, task_id: str) -> Optional[Dict[str, Any]]:
+        """Loads a specific task checkpoint by ID if present."""
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute(
+                "SELECT task_id, updated_at, status, state_json FROM active_task_checkpoints WHERE task_id = ?",
+                (str(task_id),),
+            )
+            row = cursor.fetchone()
+        if not row:
+            return None
+        try:
+            state = json.loads(row[3] or "{}")
+        except Exception:
+            state = {}
+        return {"task_id": row[0], "updated_at": row[1], "status": row[2], "state": state}
+
+    def get_interrupted_tasks(self, limit: int = 10) -> List[Dict[str, Any]]:
+        """Returns interrupted/in-progress task checkpoints newest first."""
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute(
+                """
+                SELECT task_id, updated_at, request, objective, status, state_json
+                FROM active_task_checkpoints
+                WHERE status IN ('in_progress', 'interrupted')
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            )
+            rows = cursor.fetchall()
+        out: List[Dict[str, Any]] = []
+        for tid, ts, req, obj, st, s_json in rows:
+            try:
+                state = json.loads(s_json or "{}")
+            except Exception:
+                state = {}
+            out.append({
+                "task_id": tid,
+                "updated_at": ts,
+                "request": req,
+                "objective": obj,
+                "status": st,
+                "state": state,
+            })
+        return out
+
+    def finish_task_checkpoint(self, task_id: str, task_dict: Dict[str, Any], status: str = "completed") -> None:
+        """Marks an active checkpoint with its final terminal status."""
+        self.save_task_checkpoint(task_id, task_dict, status=status)
 
     def close(self) -> None:
         """Closes the database connection safely under lock."""

@@ -47,6 +47,7 @@ from tools.gui_tools import (
     get_mouse_position,
     switch_window,
     focus_window,
+    check_application_health,
     close_active_window,
     maximize_active_window,
     minimize_active_window
@@ -194,6 +195,7 @@ __all__ = [
     "get_mouse_position",
     "switch_window",
     "focus_window",
+    "check_application_health",
     "close_active_window",
     "maximize_active_window",
     "minimize_active_window",

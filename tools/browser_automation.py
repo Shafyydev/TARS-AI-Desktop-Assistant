@@ -32,16 +32,70 @@ def find_brave_executable() -> Optional[str]:
     return None
 
 
+def _reset_browser_state() -> None:
+    """Safely clears stale Playwright browser/context/page handles without raising."""
+    global _browser, _context, _page, _playwright, _browser_mode, _active_profile_dir
+    try:
+        if _browser:
+            _browser.close()
+        elif _context:
+            _context.close()
+    except Exception:
+        pass
+    try:
+        if _playwright:
+            _playwright.stop()
+    except Exception:
+        pass
+    _browser = _context = _page = _playwright = None
+    _browser_mode = "disconnected"
+    _active_profile_dir = None
+
+
+def _is_recoverable_browser_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(
+        marker in msg
+        for marker in (
+            "target closed",
+            "target page, context or browser has been closed",
+            "browser has been closed",
+            "context or browser has been closed",
+            "session closed",
+            "disconnected",
+            "connection closed",
+        )
+    )
+
+
+def _run_with_browser_recovery(action_fn):
+    """Runs ``action_fn(page)`` and recovers once if the browser target crashed or closed."""
+    page = _ensure_browser()
+    try:
+        return action_fn(page)
+    except Exception as exc:
+        if not _is_recoverable_browser_error(exc):
+            raise
+        _reset_browser_state()
+        fresh_page = _ensure_browser()
+        return action_fn(fresh_page)
+
+
 def _ensure_browser(prefer_brave: bool = True) -> Any:
     """
     Initializes or retrieves the active Playwright browser page instance.
-    Attaches to a running CDP debug instance on port 9222 if available,
-    otherwise prefers Brave browser, falling back to Chrome or Chromium.
+    Probes existing page liveness and resets stale handles cleanly before reconnecting.
     """
     global _browser, _context, _page, _playwright, _browser_mode, _active_profile_dir
 
-    if _page is not None and not _page.is_closed():
-        return _page
+    if _page is not None:
+        try:
+            if not _page.is_closed():
+                _page.evaluate("1")
+                return _page
+        except Exception:
+            pass
+        _reset_browser_state()
 
     from playwright.sync_api import sync_playwright
 
@@ -140,14 +194,16 @@ def browser_navigate(url: str) -> Dict[str, Any]:
         if not clean_url.startswith("http://") and not clean_url.startswith("https://"):
             clean_url = "https://" + clean_url
 
-        page = _ensure_browser()
-        page.goto(clean_url, timeout=30000, wait_until="domcontentloaded")
-        return {
-            "success": True,
-            "url": page.url,
-            "title": page.title(),
-            "message": f"Successfully loaded {page.title()} ({page.url})."
-        }
+        def _nav(page):
+            page.goto(clean_url, timeout=30000, wait_until="domcontentloaded")
+            return {
+                "success": True,
+                "url": page.url,
+                "title": page.title(),
+                "message": f"Successfully loaded {page.title()} ({page.url})."
+            }
+
+        return _run_with_browser_recovery(_nav)
     except Exception as e:
         return {"success": False, "error": f"Failed to navigate to {url}: {str(e)}"}
 
@@ -157,7 +213,6 @@ def browser_search(query: str, engine: str = "google") -> Dict[str, Any]:
     Navigates to a search engine (Google, YouTube, or DuckDuckGo) and searches for the query.
     """
     try:
-        page = _ensure_browser()
         clean_q = query.strip()
         encoded = urllib.parse.quote_plus(clean_q)
 
@@ -169,15 +224,18 @@ def browser_search(query: str, engine: str = "google") -> Dict[str, Any]:
         else:
             target_url = f"https://www.google.com/search?q={encoded}"
 
-        page.goto(target_url, timeout=30000, wait_until="domcontentloaded")
-        page.wait_for_timeout(1000)
-        return {
-            "success": True,
-            "query": clean_q,
-            "engine": eng,
-            "url": page.url,
-            "title": page.title()
-        }
+        def _search(page):
+            page.goto(target_url, timeout=30000, wait_until="domcontentloaded")
+            page.wait_for_timeout(1000)
+            return {
+                "success": True,
+                "query": clean_q,
+                "engine": eng,
+                "url": page.url,
+                "title": page.title()
+            }
+
+        return _run_with_browser_recovery(_search)
     except Exception as e:
         return {"success": False, "error": f"Browser search failed: {str(e)}"}
 
@@ -188,90 +246,87 @@ def browser_click_first_result(intent_filter: Optional[str] = None) -> Dict[str,
     Filters out sponsored/ad results and verifies the resulting page.
     """
     try:
-        page = _ensure_browser()
-        current_url = page.url.lower()
+        def _click_first(page):
+            current_url = page.url.lower()
 
-        # 1. YouTube Search Results Page
-        if "youtube.com/results" in current_url:
-            # Wait for video renderer
-            try:
-                page.wait_for_selector("ytd-video-renderer, ytd-rich-item-renderer", timeout=7000)
-            except Exception:
-                pass
+            # 1. YouTube Search Results Page
+            if "youtube.com/results" in current_url:
+                try:
+                    page.wait_for_selector("ytd-video-renderer, ytd-rich-item-renderer", timeout=7000)
+                except Exception:
+                    pass
 
-            candidates = page.locator("ytd-video-renderer a#video-title, ytd-video-renderer a#thumbnail")
-            count = candidates.count()
-            if count > 0:
-                for i in range(min(5, count)):
-                    candidate = candidates.nth(i)
-                    title = candidate.get_attribute("title") or candidate.inner_text()
-                    href = candidate.get_attribute("href")
-                    if href and "/watch" in href:
-                        candidate.click()
+                candidates = page.locator("ytd-video-renderer a#video-title, ytd-video-renderer a#thumbnail")
+                count = candidates.count()
+                if count > 0:
+                    for i in range(min(5, count)):
+                        candidate = candidates.nth(i)
+                        title = candidate.get_attribute("title") or candidate.inner_text()
+                        href = candidate.get_attribute("href")
+                        if href and "/watch" in href:
+                            candidate.click()
+                            page.wait_for_load_state("domcontentloaded", timeout=15000)
+                            return {
+                                "success": True,
+                                "clicked_title": title.strip() if title else "Video",
+                                "url": page.url,
+                                "destination_title": page.title(),
+                                "message": f"Clicked video '{title}' -> {page.title()}."
+                            }
+
+            # 2. Google Search Results Page
+            if "google.com" in current_url:
+                try:
+                    page.wait_for_selector("#search, #rso", timeout=7000)
+                except Exception:
+                    pass
+
+                if intent_filter and "youtube" in intent_filter.lower():
+                    yt_links = page.locator("a[href*='youtube.com']")
+                    if yt_links.count() > 0:
+                        first_yt = yt_links.first
+                        title = first_yt.inner_text() or "YouTube Link"
+                        first_yt.click()
                         page.wait_for_load_state("domcontentloaded", timeout=15000)
                         return {
                             "success": True,
-                            "clicked_title": title.strip() if title else "Video",
+                            "clicked": title.strip(),
                             "url": page.url,
-                            "destination_title": page.title(),
-                            "message": f"Clicked video '{title}' -> {page.title()}."
+                            "title": page.title(),
+                            "message": f"Clicked YouTube search result -> {page.title()}."
                         }
 
-        # 2. Google Search Results Page
-        if "google.com" in current_url:
-            # Wait for search results container
-            try:
-                page.wait_for_selector("#search, #rso", timeout=7000)
-            except Exception:
-                pass
-
-            # If user wants a specific destination (e.g. YouTube result)
-            if intent_filter and "youtube" in intent_filter.lower():
-                yt_links = page.locator("a[href*='youtube.com']")
-                if yt_links.count() > 0:
-                    first_yt = yt_links.first
-                    title = first_yt.inner_text() or "YouTube Link"
-                    first_yt.click()
+                organic_headings = page.locator("#rso a:has(h3)")
+                count = organic_headings.count()
+                if count > 0:
+                    first_result = organic_headings.first
+                    title = first_result.inner_text()
+                    first_result.click()
                     page.wait_for_load_state("domcontentloaded", timeout=15000)
                     return {
                         "success": True,
-                        "clicked": title.strip(),
+                        "clicked_title": title.strip(),
                         "url": page.url,
-                        "title": page.title(),
-                        "message": f"Clicked YouTube search result -> {page.title()}."
+                        "destination_title": page.title(),
+                        "message": f"Clicked first organic result '{title}' -> {page.title()}."
                     }
 
-            # Find organic result headings (skip ads)
-            organic_headings = page.locator("#rso a:has(h3)")
-            count = organic_headings.count()
-            if count > 0:
-                first_result = organic_headings.first
-                title = first_result.inner_text()
-                first_result.click()
-                page.wait_for_load_state("domcontentloaded", timeout=15000)
+            links = page.locator("main a, article a, #content a")
+            if links.count() > 0:
+                link = links.first
+                title = link.inner_text()
+                link.click()
+                page.wait_for_load_state("domcontentloaded", timeout=10000)
                 return {
                     "success": True,
                     "clicked_title": title.strip(),
                     "url": page.url,
-                    "destination_title": page.title(),
-                    "message": f"Clicked first organic result '{title}' -> {page.title()}."
+                    "destination_title": page.title()
                 }
 
-        # Generic fallback: click first visible main heading link
-        links = page.locator("main a, article a, #content a")
-        if links.count() > 0:
-            link = links.first
-            title = link.inner_text()
-            link.click()
-            page.wait_for_load_state("domcontentloaded", timeout=10000)
-            return {
-                "success": True,
-                "clicked_title": title.strip(),
-                "url": page.url,
-                "destination_title": page.title()
-            }
+            return {"success": False, "error": "No relevant search result links found on page."}
 
-        return {"success": False, "error": "No relevant search result links found on page."}
+        return _run_with_browser_recovery(_click_first)
 
     except Exception as e:
         return {"success": False, "error": f"Failed to click search result: {str(e)}"}
@@ -282,21 +337,23 @@ def browser_find_elements(selector: str, limit: int = 20) -> Dict[str, Any]:
     Finds DOM elements matching a CSS or XPath selector and returns their text and hrefs.
     """
     try:
-        page = _ensure_browser()
-        loc = page.locator(selector)
-        count = min(loc.count(), limit)
-        elems = []
-        for i in range(count):
-            try:
-                el = loc.nth(i)
-                elems.append({
-                    "index": i,
-                    "text": el.inner_text(timeout=1000).strip(),
-                    "href": el.get_attribute("href")
-                })
-            except Exception:
-                elems.append({"index": i, "text": "", "href": None})
-        return {"success": True, "count": count, "elements": elems}
+        def _find(page):
+            loc = page.locator(selector)
+            count = min(loc.count(), limit)
+            elems = []
+            for i in range(count):
+                try:
+                    el = loc.nth(i)
+                    elems.append({
+                        "index": i,
+                        "text": el.inner_text(timeout=1000).strip(),
+                        "href": el.get_attribute("href")
+                    })
+                except Exception:
+                    elems.append({"index": i, "text": "", "href": None})
+            return {"success": True, "count": count, "elements": elems}
+
+        return _run_with_browser_recovery(_find)
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -306,11 +363,13 @@ def browser_click_element(selector: str, index: int = 0) -> Dict[str, Any]:
     Clicks a DOM element matching the selector at the specified index.
     """
     try:
-        page = _ensure_browser()
-        loc = page.locator(selector).nth(index)
-        loc.click(timeout=10000)
-        page.wait_for_load_state("domcontentloaded", timeout=15000)
-        return {"success": True, "url": page.url, "title": page.title()}
+        def _click_el(page):
+            loc = page.locator(selector).nth(index)
+            loc.click(timeout=10000)
+            page.wait_for_load_state("domcontentloaded", timeout=15000)
+            return {"success": True, "url": page.url, "title": page.title()}
+
+        return _run_with_browser_recovery(_click_el)
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -320,17 +379,19 @@ def browser_extract_text(selector: Optional[str] = None) -> Dict[str, Any]:
     Extracts readable visible text from the browser's current page.
     """
     try:
-        page = _ensure_browser()
-        if selector:
-            text = page.locator(selector).inner_text(timeout=5000)
-        else:
-            text = page.inner_text("body")
-        return {
-            "success": True,
-            "text": text[:2000],
-            "url": page.url,
-            "title": page.title()
-        }
+        def _extract(page):
+            if selector:
+                text = page.locator(selector).inner_text(timeout=5000)
+            else:
+                text = page.inner_text("body")
+            return {
+                "success": True,
+                "text": text[:2000],
+                "url": page.url,
+                "title": page.title()
+            }
+
+        return _run_with_browser_recovery(_extract)
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -402,19 +463,21 @@ def browser_type(selector: str, text: str, press_enter: bool = False, index: int
         index: Zero-based match index if multiple elements match.
     """
     try:
-        page = _ensure_browser()
-        loc = page.locator(selector).nth(index)
-        loc.click(timeout=5000)
-        loc.fill(text, timeout=5000)
-        if press_enter:
-            loc.press("Enter")
-            page.wait_for_load_state("domcontentloaded", timeout=10000)
-        return {
-            "success": True,
-            "selector": selector,
-            "url": page.url,
-            "message": f"Typed into '{selector}'."
-        }
+        def _type(page):
+            loc = page.locator(selector).nth(index)
+            loc.click(timeout=5000)
+            loc.fill(text, timeout=5000)
+            if press_enter:
+                loc.press("Enter")
+                page.wait_for_load_state("domcontentloaded", timeout=10000)
+            return {
+                "success": True,
+                "selector": selector,
+                "url": page.url,
+                "message": f"Typed into '{selector}'."
+            }
+
+        return _run_with_browser_recovery(_type)
     except Exception as e:
         return {"success": False, "error": f"Failed to type into '{selector}': {e}"}
 
@@ -428,10 +491,12 @@ def browser_scroll(direction: str = "down", amount: int = 600) -> Dict[str, Any]
         amount: Pixel delta to scroll.
     """
     try:
-        page = _ensure_browser()
-        delta = -abs(amount) if direction.strip().lower() == "up" else abs(amount)
-        page.mouse.wheel(0, delta)
-        return {"success": True, "message": f"Scrolled browser {direction} by {abs(delta)}px."}
+        def _scroll(page):
+            delta = -abs(amount) if direction.strip().lower() == "up" else abs(amount)
+            page.mouse.wheel(0, delta)
+            return {"success": True, "message": f"Scrolled browser {direction} by {abs(delta)}px."}
+
+        return _run_with_browser_recovery(_scroll)
     except Exception as e:
         return {"success": False, "error": f"Browser scroll failed: {e}"}
 
@@ -441,15 +506,17 @@ def browser_history_nav(action: str = "back") -> Dict[str, Any]:
     Navigates browser page history: 'back', 'forward', or 'reload'.
     """
     try:
-        page = _ensure_browser()
-        act = (action or "back").strip().lower()
-        if act == "forward":
-            page.go_forward(timeout=15000, wait_until="domcontentloaded")
-        elif act in {"reload", "refresh"}:
-            page.reload(timeout=15000, wait_until="domcontentloaded")
-        else:
-            page.go_back(timeout=15000, wait_until="domcontentloaded")
-        return {"success": True, "url": page.url, "title": page.title(), "message": f"Browser navigated: {act}."}
+        def _hist(page):
+            act = (action or "back").strip().lower()
+            if act == "forward":
+                page.go_forward(timeout=15000, wait_until="domcontentloaded")
+            elif act in {"reload", "refresh"}:
+                page.reload(timeout=15000, wait_until="domcontentloaded")
+            else:
+                page.go_back(timeout=15000, wait_until="domcontentloaded")
+            return {"success": True, "url": page.url, "title": page.title(), "message": f"Browser navigated: {act}."}
+
+        return _run_with_browser_recovery(_hist)
     except Exception as e:
         return {"success": False, "error": f"Browser navigation '{action}' failed: {e}"}
 
@@ -457,13 +524,15 @@ def browser_history_nav(action: str = "back") -> Dict[str, Any]:
 def browser_get_tabs() -> Dict[str, Any]:
     """Lists all open tabs in the automated browser context with index, title, and URL."""
     try:
-        _ensure_browser()
-        pages = _context.pages if _context else []
-        tabs = []
-        for idx, p in enumerate(pages):
-            if not p.is_closed():
-                tabs.append({"index": idx, "title": p.title(), "url": p.url, "active": p == _page})
-        return {"success": True, "count": len(tabs), "tabs": tabs}
+        def _get_tabs(_page_unused):
+            pages = _context.pages if _context else []
+            tabs = []
+            for idx, p in enumerate(pages):
+                if not p.is_closed():
+                    tabs.append({"index": idx, "title": p.title(), "url": p.url, "active": p == _page})
+            return {"success": True, "count": len(tabs), "tabs": tabs}
+
+        return _run_with_browser_recovery(_get_tabs)
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -472,13 +541,16 @@ def browser_switch_tab(index: int = 0) -> Dict[str, Any]:
     """Switches focus to an open browser tab by zero-based index."""
     global _page
     try:
-        _ensure_browser()
-        pages = [p for p in (_context.pages if _context else []) if not p.is_closed()]
-        if not (0 <= index < len(pages)):
-            return {"success": False, "error": f"Tab index {index} out of range (0-{max(0, len(pages) - 1)})."}
-        _page = pages[index]
-        _page.bring_to_front()
-        return {"success": True, "index": index, "title": _page.title(), "url": _page.url}
+        def _switch(_page_unused):
+            global _page
+            pages = [p for p in (_context.pages if _context else []) if not p.is_closed()]
+            if not (0 <= index < len(pages)):
+                return {"success": False, "error": f"Tab index {index} out of range (0-{max(0, len(pages) - 1)})."}
+            _page = pages[index]
+            _page.bring_to_front()
+            return {"success": True, "index": index, "title": _page.title(), "url": _page.url}
+
+        return _run_with_browser_recovery(_switch)
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -497,30 +569,33 @@ def web_search(query: str, max_results: int = 5) -> Dict[str, Any]:
         clean_q = (query or "").strip()
         if not clean_q:
             return {"success": False, "error": "Empty query."}
-        page = _ensure_browser()
         import urllib.parse
         encoded = urllib.parse.quote_plus(clean_q)
         url = f"https://www.google.com/search?q={encoded}&num=8&hl=en"
-        page.goto(url, timeout=30000, wait_until="domcontentloaded")
-        page.wait_for_timeout(1500)
-        try:
-            text = page.inner_text("body")
-        except Exception:
-            text = ""
-        try:
-            title = page.title()
-        except Exception:
-            title = ""
-        text = (text or "")[:2000]
-        if not text.strip():
-            return {"success": False, "error": "No text extracted from search results."}
-        return {
-            "success": True,
-            "query": clean_q,
-            "url": page.url,
-            "title": title,
-            "text": text,
-            "message": f"Searched for '{clean_q}'; extracted page text for synthesis.",
-        }
+
+        def _web_search(page):
+            page.goto(url, timeout=30000, wait_until="domcontentloaded")
+            page.wait_for_timeout(1500)
+            try:
+                text = page.inner_text("body")
+            except Exception:
+                text = ""
+            try:
+                title = page.title()
+            except Exception:
+                title = ""
+            text = (text or "")[:2000]
+            if not text.strip():
+                return {"success": False, "error": "No text extracted from search results."}
+            return {
+                "success": True,
+                "query": clean_q,
+                "url": page.url,
+                "title": title,
+                "text": text,
+                "message": f"Searched for '{clean_q}'; extracted page text for synthesis.",
+            }
+
+        return _run_with_browser_recovery(_web_search)
     except Exception as exc:
         return {"success": False, "error": f"Web search failed: {exc}"}

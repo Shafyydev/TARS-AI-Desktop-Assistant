@@ -120,6 +120,24 @@ def build_planning_prompt(
     )
 
 
+def build_replan_prompt(
+    request: str,
+    completed_steps: List[Dict[str, Any]],
+    failed_step: Dict[str, Any],
+    tools_list: List[Callable],
+    context: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Builds a targeted adaptive recovery planning prompt after a step failure."""
+    base = build_planning_prompt(request, tools_list, context=context)
+    return (
+        f"{base}\n\n"
+        f"Completed steps so far: {json.dumps(completed_steps, default=str)}\n"
+        f"Failed step & error: {json.dumps(failed_step, default=str)}\n"
+        "Generate ONLY the remaining recovery steps needed to finish the objective without repeating the exact failed action, "
+        'or set "needs_clarification": true if recovery requires user input.'
+    )
+
+
 def parse_task_plan(
     raw_text: str,
     request: str,

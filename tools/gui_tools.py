@@ -732,11 +732,66 @@ def _find_window_handle(title_or_process: str) -> Optional[int]:
     return ranked[0][3]
 
 
+def _is_hwnd_hung(hwnd: int) -> bool:
+    """Returns True when Windows reports the target window is hung / not responding."""
+    if not hwnd or os.name != "nt":
+        return False
+    try:
+        import ctypes
+
+        return bool(ctypes.windll.user32.IsHungAppWindow(int(hwnd)))
+    except Exception:
+        return False
+
+
+def check_application_health(title_or_process: str) -> Dict[str, Any]:
+    """
+    Checks whether a desktop application window exists and is responding to Windows messages.
+    """
+    query = (title_or_process or "").strip()
+    if not query:
+        return {"success": False, "found": False, "error": "No window or process name provided."}
+
+    hwnd = _find_window_handle(query)
+    if hwnd is None:
+        return {
+            "success": True,
+            "found": False,
+            "responding": False,
+            "hung": False,
+            "query": query,
+            "error": f"No visible window matching '{query}' was found.",
+        }
+
+    title = query
+    rect = None
+    try:
+        import win32gui
+
+        title = win32gui.GetWindowText(hwnd) or query
+        rect = list(win32gui.GetWindowRect(hwnd))
+    except Exception:
+        pass
+
+    hung = _is_hwnd_hung(int(hwnd))
+    return {
+        "success": True,
+        "found": True,
+        "hwnd": int(hwnd),
+        "title": title,
+        "responding": not hung,
+        "hung": hung,
+        "rect": rect,
+        "message": f"Window '{title}' is {'NOT responding (hung)' if hung else 'responding normally'}.",
+    }
+
+
 def focus_window(title_or_process: str) -> Dict[str, Any]:
     """
     Brings a named window to the foreground.
 
     Matches on window title first, then on the owning process name.
+    Detects hung / unresponsive application windows honestly.
     """
     query = (title_or_process or "").strip()
     if not query:
@@ -747,6 +802,14 @@ def focus_window(title_or_process: str) -> Dict[str, Any]:
         return {
             "success": False,
             "error": f"No visible window matching '{query}' was found.",
+        }
+
+    if _is_hwnd_hung(int(hwnd)):
+        return {
+            "success": False,
+            "hung": True,
+            "hwnd": int(hwnd),
+            "error": f"Application window matching '{query}' is not responding (hung).",
         }
 
     try:

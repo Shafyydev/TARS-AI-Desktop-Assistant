@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional
 import time
+import uuid
 
 
 @dataclass
@@ -22,6 +23,7 @@ class TaskStep:
 class TaskState:
     request: str
     objective: str
+    task_id: str = field(default_factory=lambda: f"task_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}")
     steps: List[TaskStep] = field(default_factory=list)
     current_index: int = 0
     completed: List[int] = field(default_factory=list)
@@ -105,6 +107,7 @@ class TaskState:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
+            "task_id": self.task_id,
             "request": self.request,
             "objective": self.objective,
             "steps": [s.__dict__ for s in self.steps],
@@ -121,3 +124,43 @@ class TaskState:
             "clarification_needed": self.clarification_needed,
             "clarification_question": self.clarification_question,
         }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "TaskState":
+        """Reconstructs a TaskState cleanly from a serialized checkpoint dictionary."""
+        steps: List[TaskStep] = []
+        for idx, raw in enumerate(data.get("steps") or []):
+            if not isinstance(raw, dict):
+                continue
+            steps.append(
+                TaskStep(
+                    index=int(raw.get("index", idx)),
+                    description=str(raw.get("description") or f"Step {idx + 1}"),
+                    tool=raw.get("tool"),
+                    args=dict(raw.get("args") or {}) if isinstance(raw.get("args"), dict) else {},
+                    status=str(raw.get("status") or "planned"),
+                    result=raw.get("result"),
+                    error=raw.get("error"),
+                    attempts=int(raw.get("attempts") or 0),
+                    verification=raw.get("verification"),
+                    verify_check=raw.get("verify_check"),
+                )
+            )
+        return cls(
+            task_id=str(data.get("task_id") or f"task_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"),
+            request=str(data.get("request") or ""),
+            objective=str(data.get("objective") or data.get("request") or ""),
+            steps=steps,
+            current_index=int(data.get("current_index") or 0),
+            completed=list(data.get("completed") or []),
+            failed=list(data.get("failed") or []),
+            context=dict(data.get("context") or {}),
+            cancelled=bool(data.get("cancelled", False)),
+            verified=bool(data.get("verified", False)),
+            started_at=float(data.get("started_at") or time.time()),
+            finished_at=data.get("finished_at"),
+            final_response=str(data.get("final_response") or ""),
+            plan_source=str(data.get("plan_source") or "direct"),
+            clarification_needed=bool(data.get("clarification_needed", False)),
+            clarification_question=str(data.get("clarification_question") or ""),
+        )

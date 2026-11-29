@@ -180,6 +180,7 @@ def status() -> Dict[str, Any]:
     except Exception as e:
         telemetry = {"error": str(e)}
     p = agent.settings.get("personality", {})
+    orch_llm = getattr(getattr(agent, "orchestrator", None), "llm", None)
     return {
         "online": True,
         "assistant": agent.settings.get("assistant", {"name": "TARS"}),
@@ -189,9 +190,10 @@ def status() -> Dict[str, Any]:
             "sarcasm": int(float(p.get("sarcasm", 0.60)) * 100),
         },
         "llm": {
-            "provider": getattr(agent, "llm", None) and agent.llm.provider or agent.settings.get("llm", {}).get("provider"),
-            "model": getattr(agent, "llm", None) and agent.llm.model or agent.settings.get("llm", {}).get("model"),
-            "available": bool(getattr(agent, "client", None)) or bool(getattr(getattr(agent, "llm", None), "available", lambda: False)()),
+            "provider": getattr(orch_llm, "provider", None) or agent.settings.get("llm", {}).get("provider"),
+            "model": getattr(orch_llm, "model", None) or agent.settings.get("llm", {}).get("model"),
+            "available": bool(getattr(orch_llm, "available", lambda: False)()),
+            "supports_vision": bool(getattr(orch_llm, "supports_vision", lambda: False)()),
         },
         "telemetry": telemetry,
         "mic": {"muted": _mic_muted, "runtime_active": _voice_runtime_active},
@@ -415,6 +417,43 @@ def list_tools() -> Dict[str, Any]:
     agent = get_agent()
     names = sorted(agent.tool_registry.keys())
     return {"success": True, "count": len(names), "tools": names}
+
+
+@app.get("/api/tasks")
+def get_tasks() -> Dict[str, Any]:
+    """Returns current task state, session history, interrupted checkpoints, and recent snapshots."""
+    agent = get_agent()
+    orch = getattr(agent, "orchestrator", None)
+    current = orch.current_task.to_dict() if orch and getattr(orch, "current_task", None) else None
+    history = [t.to_dict() for t in (getattr(orch, "task_history", [])[-10:] if orch else [])]
+    interrupted = orch.get_interrupted_tasks(limit=10) if orch and hasattr(orch, "get_interrupted_tasks") else []
+    mem = getattr(agent, "memory", None)
+    snapshots = mem.get_recent_task_snapshots(limit=10) if mem and hasattr(mem, "get_recent_task_snapshots") else []
+    return {
+        "success": True,
+        "current_task": current,
+        "history": history,
+        "interrupted_tasks": interrupted,
+        "recent_snapshots": snapshots,
+    }
+
+
+@app.get("/api/diagnostics")
+def get_diagnostics() -> Dict[str, Any]:
+    """Runs non-destructive startup config, voice, browser, and memory readiness checks."""
+    from core.config_loader import validate_startup_config
+    from tools.browser_automation import get_browser_session_status
+
+    agent = get_agent()
+    mem = getattr(agent, "memory", None)
+    orch = getattr(agent, "orchestrator", None)
+    return {
+        "success": True,
+        "startup_config": validate_startup_config(),
+        "browser": get_browser_session_status(),
+        "memory_schema_version": getattr(mem, "SCHEMA_VERSION", None),
+        "interrupted_tasks_count": len(orch.get_interrupted_tasks()) if orch and hasattr(orch, "get_interrupted_tasks") else 0,
+    }
 
 
 @app.get("/")

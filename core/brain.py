@@ -238,6 +238,7 @@ class TARSAgent:
             "scroll_window": tools.scroll_window,
             "switch_window": tools.switch_window,
             "focus_window": tools.focus_window,
+            "check_application_health": tools.check_application_health,
             "close_active_window": tools.close_active_window,
             "maximize_active_window": tools.maximize_active_window,
             "minimize_active_window": tools.minimize_active_window,
