@@ -156,6 +156,35 @@ class TaskOrchestrator:
             "last_active_app": None,
             "last_browser_url": None,
         }
+        self.restore_context()
+
+    def restore_context(self) -> Dict[str, Any]:
+        """Restores persisted working context from ``MemoryStore`` when available."""
+        from core.memory import MemoryStore
+
+        mem = getattr(self.agent, "memory", None)
+        if not isinstance(mem, MemoryStore):
+            return self.context
+        try:
+            saved = mem.get_working_context("orchestrator")
+            if isinstance(saved, dict):
+                for key in ("last_directory", "last_files", "last_active_app", "last_browser_url"):
+                    if key in saved:
+                        self.context[key] = saved[key]
+        except Exception:
+            pass
+        return self.context
+
+    def persist_context(self) -> None:
+        """Persists working context to ``MemoryStore`` cleanly."""
+        from core.memory import MemoryStore
+
+        mem = getattr(self.agent, "memory", None)
+        if isinstance(mem, MemoryStore):
+            try:
+                mem.set_working_context("orchestrator", self.context)
+            except Exception:
+                pass
 
     # Compact tool set for small local models (Ollama e.g. qwen3:4b) so context stays tight.
     OLLAMA_TOOL_NAMES = frozenset({
@@ -947,6 +976,16 @@ class TaskOrchestrator:
         self.task_history.append(task_state)
         if len(self.task_history) > 50:
             self.task_history = self.task_history[-50:]
+
+        from core.memory import MemoryStore
+
+        mem = getattr(self.agent, "memory", None)
+        if isinstance(mem, MemoryStore):
+            try:
+                mem.set_working_context("orchestrator", self.context)
+                mem.record_task_snapshot(task_state.to_dict())
+            except Exception:
+                pass
         return result
 
     def plan_and_execute_task(

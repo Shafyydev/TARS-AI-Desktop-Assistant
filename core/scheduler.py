@@ -4,6 +4,7 @@ import time
 import uuid
 import sqlite3
 import logging
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Callable
@@ -45,7 +46,8 @@ class ReminderScheduler:
             db_path = Path(__file__).resolve().parent.parent / "reminders.db"
 
         self.db_path = str(db_path)
-        self.meta_conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._lock = threading.RLock()
+        self.meta_conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
         self._init_meta_db()
 
         jobstores = {
@@ -58,18 +60,25 @@ class ReminderScheduler:
             logger.error(f"Failed to start APScheduler: {e}")
 
     def _init_meta_db(self) -> None:
-        """Initializes metadata table for reminders."""
-        with self.meta_conn:
-            cursor = self.meta_conn.cursor()
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS reminder_metadata (
-                    id TEXT PRIMARY KEY,
-                    message TEXT,
-                    due_timestamp REAL,
-                    created_at REAL,
-                    status TEXT
-                )
-            """)
+        """Initializes SQLite WAL pragmas and metadata table for reminders."""
+        with self._lock:
+            try:
+                self.meta_conn.execute("PRAGMA journal_mode=WAL;")
+                self.meta_conn.execute("PRAGMA synchronous=NORMAL;")
+                self.meta_conn.execute("PRAGMA busy_timeout=5000;")
+            except sqlite3.Error:
+                pass
+            with self.meta_conn:
+                cursor = self.meta_conn.cursor()
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS reminder_metadata (
+                        id TEXT PRIMARY KEY,
+                        message TEXT,
+                        due_timestamp REAL,
+                        created_at REAL,
+                        status TEXT
+                    )
+                """)
 
     def add_reminder(self, message: str, delay_seconds: float) -> Dict[str, Any]:
         """Schedules a new reminder to fire after delay_seconds."""
@@ -77,23 +86,22 @@ class ReminderScheduler:
         run_date = datetime.now() + timedelta(seconds=max(1.0, delay_seconds))
         due_ts = run_date.timestamp()
 
-        # Save metadata
-        with self.meta_conn:
-            cursor = self.meta_conn.cursor()
-            cursor.execute(
-                "INSERT INTO reminder_metadata (id, message, due_timestamp, created_at, status) VALUES (?, ?, ?, ?, 'active')",
-                (job_id, message, due_ts, time.time())
-            )
+        with self._lock:
+            with self.meta_conn:
+                cursor = self.meta_conn.cursor()
+                cursor.execute(
+                    "INSERT INTO reminder_metadata (id, message, due_timestamp, created_at, status) VALUES (?, ?, ?, ?, 'active')",
+                    (job_id, message, due_ts, time.time())
+                )
 
-        # Schedule persistent job
-        self.scheduler.add_job(
-            _trigger_reminder_alert,
-            trigger="date",
-            run_date=run_date,
-            args=[job_id, message],
-            id=job_id,
-            replace_existing=True
-        )
+            self.scheduler.add_job(
+                _trigger_reminder_alert,
+                trigger="date",
+                run_date=run_date,
+                args=[job_id, message],
+                id=job_id,
+                replace_existing=True
+            )
 
         due_time_str = run_date.strftime("%I:%M %p")
         return {
@@ -107,12 +115,13 @@ class ReminderScheduler:
     def list_reminders(self) -> List[Dict[str, Any]]:
         """Lists all upcoming scheduled reminders."""
         now_ts = time.time()
-        cursor = self.meta_conn.cursor()
-        cursor.execute(
-            "SELECT id, message, due_timestamp FROM reminder_metadata WHERE due_timestamp > ? ORDER BY due_timestamp ASC",
-            (now_ts,)
-        )
-        rows = cursor.fetchall()
+        with self._lock:
+            cursor = self.meta_conn.cursor()
+            cursor.execute(
+                "SELECT id, message, due_timestamp FROM reminder_metadata WHERE due_timestamp > ? ORDER BY due_timestamp ASC",
+                (now_ts,)
+            )
+            rows = cursor.fetchall()
         results = []
         for r_id, msg, due_ts in rows:
             dt = datetime.fromtimestamp(due_ts)
@@ -126,15 +135,16 @@ class ReminderScheduler:
 
     def cancel_reminder(self, job_id: str) -> bool:
         """Cancels a scheduled reminder by its ID."""
-        try:
-            self.scheduler.remove_job(job_id)
-        except Exception:
-            pass
+        with self._lock:
+            try:
+                self.scheduler.remove_job(job_id)
+            except Exception:
+                pass
 
-        with self.meta_conn:
-            cursor = self.meta_conn.cursor()
-            cursor.execute("DELETE FROM reminder_metadata WHERE id = ?", (job_id,))
-            return cursor.rowcount > 0
+            with self.meta_conn:
+                cursor = self.meta_conn.cursor()
+                cursor.execute("DELETE FROM reminder_metadata WHERE id = ?", (job_id,))
+                return cursor.rowcount > 0
 
     def cancel_all_reminders(self) -> int:
         """Cancels all active reminders and returns the count removed."""
@@ -147,24 +157,28 @@ class ReminderScheduler:
 
     def shutdown(self) -> None:
         """Shuts down the scheduler and closes database."""
-        try:
-            self.scheduler.shutdown(wait=False)
-        except Exception:
-            pass
-        if self.meta_conn:
-            self.meta_conn.close()
+        with self._lock:
+            try:
+                self.scheduler.shutdown(wait=False)
+            except Exception:
+                pass
+            if self.meta_conn:
+                self.meta_conn.close()
+                self.meta_conn = None
 
 
 # Singleton instance
+_scheduler_lock = threading.Lock()
 _default_scheduler: Optional[ReminderScheduler] = None
 
 
 def get_default_scheduler() -> ReminderScheduler:
-    """Returns the singleton ReminderScheduler instance."""
+    """Returns the singleton ReminderScheduler instance thread-safely."""
     global _default_scheduler
-    if _default_scheduler is None:
-        _default_scheduler = ReminderScheduler()
-    return _default_scheduler
+    with _scheduler_lock:
+        if _default_scheduler is None:
+            _default_scheduler = ReminderScheduler()
+        return _default_scheduler
 
 
 # Tool interfaces for TARS agent and LLM calling
