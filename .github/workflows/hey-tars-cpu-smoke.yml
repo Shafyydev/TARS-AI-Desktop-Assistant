@@ -1,0 +1,46 @@
+name: Hey TARS CPU Smoke Test
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "training/hey_tars/**"
+      - "scripts/**"
+      - ".github/workflows/hey-tars-cpu-smoke.yml"
+
+jobs:
+  cpu-smoke:
+    name: Hey TARS CPU smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Hey TARS training image
+        run: docker build -f training/hey_tars/Dockerfile -t tars-hey-tars-training:cpu .
+
+      - name: Run Hey TARS CPU smoke test
+        run: |
+          set -euo pipefail
+          mkdir -p training/hey_tars/output
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/run_smoke.py 2>&1 | tee training/hey_tars/smoke.log
+
+      - name: Upload smoke-test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hey-tars-cpu-smoke-results
+          path: |
+            training/hey_tars/smoke.log
+            training/hey_tars/smoke_metrics.json
+            training/hey_tars/output/hey_tars.onnx
+          if-no-files-found: ignore
