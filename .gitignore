@@ -38,3 +38,10 @@ scratch/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Hey TARS training artifacts
+training/hey_tars/output/
+*.onnx
+*.tflite
+training/hey_tars/smoke_metrics.json
+

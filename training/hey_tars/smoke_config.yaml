@@ -1,0 +1,32 @@
+target_phrase: ["hey tars"]
+model_name: hey_tars
+n_samples: 10
+n_samples_val: 10
+steps: 100
+target_accuracy: 0.5
+target_recall: 0.1
+
+model_type: dnn
+layer_size: 32
+batch_n_per_class: 16
+max_negative_weight: 10
+target_false_positives_per_hour: 0.5
+
+tts_batch_size: 4
+augmentation_batch_size: 8
+augmentation_rounds: 1
+
+output_dir: /workspace/tars/training/hey_tars/output
+piper_sample_generator_path: /opt/piper-sample-generator
+
+background_paths: []
+background_paths_duplication_rate: []
+rir_paths: []
+
+custom_negative_phrases:
+  - "hey jars"
+  - "hey stars"
+  - "hey cars"
+
+false_positive_validation_data_path: /workspace/tars/training/hey_tars/validation_set_features.npy
+feature_data_files: {}
