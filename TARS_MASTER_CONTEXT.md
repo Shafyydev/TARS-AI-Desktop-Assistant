@@ -742,3 +742,38 @@ Milestone 6 — Production Hardening and Documentation
 ### 10.6 Assessment Conclusion
 
 TARS has a substantial implemented and tested autonomous-agent foundation. The next safe work should prioritize integration hygiene, interactive desktop acceptance, and WhatsApp task-state continuity. No new large implementation should begin until branch divergence, regression failures, and environment blockers are explicitly resolved or documented.
+---
+
+## 11. Provider Architecture Audit & Live Bedrock Verification (2026-11-29)
+
+### 11.1 Live Bedrock Verification Evidence
+
+A read-only verification was performed using `BedrockClaudeBackend(region="ap-south-1", profile_name="", model_id="global.anthropic.claude-opus-4-5-20251101-v1:0")`.
+
+Observed result:
+- `init_error`: empty
+- `client_ok`: True
+- `verify_bedrock_access().success`: True
+- `profile_found`: True
+- `foundation_model_found`: True
+- `matched_profile`: None
+- No secret values were printed.
+
+Interpretation:
+- AWS credentials/profile resolution and Bedrock access checks pass in the current environment.
+- Claude Opus global inference profile `global.anthropic.claude-opus-4-5-20251101-v1:0` is accessible.
+- Bedrock is technically available, but it remains opt-in only.
+
+### 11.2 Current Verified Provider State
+
+- Configured default provider: `groq`
+- Configured default model: `openai/gpt-oss-20b`
+- Configured fallback: `nvidia` / `nvidia/nemotron-3.5-lightning-30b-a3b`
+- Bedrock is not in the automatic fallback path.
+- Runtime provider selection remains Groq unless explicitly switched.
+- NVIDIA fallback remains secondary.
+- Groq remains emergency/fallback-capable and is also used for STT (`whisper-large-v3-turbo`).
+
+### 11.3 Audit Conclusion
+
+Bedrock/Claude is available and integration-capable, but production remains intentionally Groq-first per ADR-001. No provider switch was performed. The recommended next step is a controlled benchmark/acceptance evaluation of Bedrock for vision and complex reasoning tasks, followed by an evidence-backed decision before any production default change.
