@@ -117,3 +117,33 @@
 - M1-M6 guarantees preserved.
 - No application code modified in this planning phase.
 TARS_OPERATIONAL_READINESS_ROADMAP.md
+
+---
+
+## Phase 1 Verification Results (2026-11-29)
+
+### Blocker 1 — Live Desktop Acceptance
+- **Status:** Unchanged. Sandbox boundary (exebox-*) still prevents live validation. No code changes.
+- **User action required:** Run interactive acceptance on unlocked WinSta0\\Default.
+
+### Blocker 2 — Porcupine Wake-Word
+- **Status:** Unchanged. No .ppn/key configured. No code changes.
+
+### Blocker 3 — Google Calendar API
+- **Status:** Code path verified (list_upcoming_events, create_calendar_event in tools/google_workspace_tools.py). Blocker is external GCP config (API not enabled on project 811131216494). No code changes.
+
+### Blocker 4 — Google OAuth Scope
+- **Status:** VERIFIED CLEAN. SCOPES list (lines 12-16) contains 3 distinct scopes with no duplicate auth. No "auth/auth" pattern found in source. The earlier reported duplicate-auth defect is not reproducible in current code. No code changes required.
+
+### Blocker 5 — Tesseract OCR
+- **Status:** Code already handles absence gracefully: _ocr_find_element in tools/whatsapp_desktop.py checks shutil.which("tesseract") and returns None if missing. No crash. Requires: install Tesseract binary + add pytesseract to requirements.txt (user-side; minor code/config change deferred).
+
+### Blocker 6 — Git Remote URL
+- **Status:** ALREADY CORRECT. Remote URL is https://github.com/Shafyydev/TARS-AI-Desktop-Assistant.git. git fetch and git push --dry-run both succeed without redirect. No changes needed.
+
+### Phase 1 Summary
+- No code defects verified in Phase 1 scope.
+- No application code modified.
+- User-side actions required for Blockers 1, 2, 3, 5 (6 already resolved).
+- Blocker 4 (OAuth scope) verified clean — no fix needed.
+- Full regression baseline: 378/378 PASS (unchanged).
