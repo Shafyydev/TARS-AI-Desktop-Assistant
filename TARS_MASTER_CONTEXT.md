@@ -653,3 +653,92 @@ From commit `264058a` forward, updating [TARS_MASTER_CONTEXT.md](file:///D:/code
    * **Synchronize Diagrams & Counts:** Update affected Mermaid diagrams (**Section 4**), **Section 2 Current-State Tracker**, and exact tool/test/LOC numbers whenever implementations change.
    * **Honest Evidence Taxonomy:** Only promote a capability to `End-to-end verified` or `Live tested` after real unmocked execution evidence exists; classify sandbox-restricted or credential-gated capabilities transparently as `Blocked`.
    * **Checkpoint Discipline:** Create an annotated/lightweight `checkpoint/<milestone>` Git tag before major refactors and list it in **Section 2.3**.
+---
+
+## 10. Fresh Architecture & Capability-Gap Assessment (2026-11-29)
+
+### 10.1 Assessment Basis
+
+This assessment was prepared against the current checked-out branch `feat/bedrock-claude` at repository root `D:\codehub\TARS`, using repository inspection and the full test suite.
+
+Evidence collected:
+- `python -m unittest discover tests` result: `Ran 253 tests in 86.880s`, `FAILED (failures=1)`.
+- Failing test: `tests.test_enhancements.TestOSToolsEnhancements.test_snap_window_valid_mocked` (`press_keys` not called once).
+- Repository size: `85` Python files, `32,140` Python LOC.
+- Registered tool bindings in `core/brain.py`: `107`.
+- Current branch: `feat/bedrock-claude`.
+- Uncommitted changes present in core, dashboard, tools, config, and untracked runtime files.
+- Branch divergence exists: `master` contains newer WhatsApp stateful work (`4832fa3`, `5783d84`) not present on `feat/bedrock-claude`.
+
+### 10.2 Capability Matrix
+
+| Capability Area | Status | Evidence / Notes |
+|---|---|---|
+| Core voice/text orchestration | Implemented; unit/integration tested | `main.py`, `core/brain.py`, `core/orchestrator.py`, 253-test suite |
+| Local fast paths | Implemented; unit tested | `core/fast_paths.py`, data-driven command tables |
+| Groq/NVIDIA LLM tool loops | Implemented; unit/integration tested | `core/llm_provider.py`, `core/llm_backends.py` |
+| Structured planning | Implemented; unit tested | `core/planner.py`, `core/task_state.py` |
+| SQLite WAL memory/checkpoints | Implemented; unit tested | `core/memory.py` v3, RLock, WAL, checkpoints |
+| Crash recovery / adaptive replan | Implemented; unit/integration tested | Priority 4-6 tests and CI |
+| Playwright browser recovery | Implemented; unit tested | `_run_with_browser_recovery` |
+| Windows UIA/GUI automation | Implemented; partially integration tested | `tools/gui_tools.py`, `tools/ui_automation.py`, `tools/interaction_tools.py` |
+| WhatsApp Desktop automation | Implemented; partially integration tested | `open_whatsapp_chat`, `send_whatsapp_message`, verification logic, alias config |
+| Visual desktop reasoning | Implemented; unit tested, live acceptance blocked | `core/vision.py`, `core/visual_agent.py`, `interactive_phase6_vision_acceptance.py` |
+| Gmail integration | Implemented; live tested | `tools/google_workspace_tools.py` |
+| Google Calendar integration | Implemented; blocked by GCP API enablement | HTTP 403 `accessNotConfigured` |
+| Voice barge-in / wake word | Implemented partially; live hardware blocked | No `.ppn`/key in current environment |
+| Dashboard/web UI | Implemented; partially tested | `dashboard/server.py`, CORS gap for `:8765` |
+| Security/confirmation gates | Implemented; unit tested | `DESTRUCTIVE_TOOLS`, `core/safety.py` |
+
+### 10.3 Highest-Impact Remaining Gaps (Ranked)
+
+1. **Interactive desktop acceptance is still blocked.** Vision and physical desktop acceptance cannot be claimed from sandbox execution. `BLOCKED_BY_SANDBOX_DESKTOP` remains the primary external blocker.
+2. **Branch divergence between `master` and `feat/bedrock-claude`.** Recent WhatsApp stateful work exists on `master` but not on the current feature branch. This is a merge/integration risk and must be resolved before further WhatsApp work.
+3. **One failing regression test.** `test_snap_window_valid_mocked` indicates a mock/implementation mismatch in `snap_window` / `press_keys`. This should be fixed before claiming full suite green.
+4. **WhatsApp Desktop lacks true task-state continuity.** Fast paths and tool results exist, but there is no persistent observed/verified UI state model for ambiguous contact resolution, selected search results, or follow-up references such as "first chat" and "his last message."
+5. **Browser automation is coupled to recovery wrappers but not fully end-to-end verified.** Playwright recovery exists, but multi-application workflows need live acceptance.
+6. **Voice hardware acceptance is incomplete.** STT/TTS paths are implemented, but physical microphone, speaker playback, barge-in, and wake-word acceptance are not verified.
+7. **Google Calendar remains blocked by external GCP configuration.** Code path exists; API enablement is required.
+8. **Documentation drift.** README and context docs still contain stale tool counts and gateway references.
+9. **Security audit is pending.** Confirmation gates exist, but a dedicated prompt-injection, filesystem-boundary, command-execution, and confirmation-bypass audit has not been completed.
+
+### 10.4 Recommended Next Milestones
+
+Milestone 1 — Integration Hygiene (Low Risk)
+- Merge or reconcile `master` WhatsApp stateful work into `feat/bedrock-claude`.
+- Fix `test_snap_window_valid_mocked`.
+- Run full regression suite and record exact pass/fail counts.
+
+Milestone 2 — Interactive Desktop Acceptance (High Impact, Environment-Dependent)
+- Run `python tests\interactive_phase6_vision_acceptance.py --with-bedrock` on unlocked `WinSta0\Default`.
+- Record signed V1-V4 evidence.
+- Do not report sandbox execution as physical acceptance.
+
+Milestone 3 — WhatsApp Agent State (High Impact)
+- Implement observed/verified task state for search results, selected contact, active chat, and pending action.
+- Add contextual follow-up resolution ("first chat", "that person", "his last message").
+- Add regression tests for ambiguous contacts and follow-up references.
+
+Milestone 4 — Voice Hardware Acceptance (Medium/High Impact)
+- Complete physical microphone, speaker, barge-in, and wake-word tests.
+- Route voice commands through the same orchestration and safety pipeline.
+
+Milestone 5 — Security Audit (High Risk Reduction)
+- Audit command execution, filesystem boundaries, credentials, prompt injection, browser content, tool permissions, and confirmation bypasses.
+- Add regression tests for fail-closed behavior.
+
+Milestone 6 — Production Hardening and Documentation
+- Fix dashboard CORS for `:8765`.
+- Synchronize README with current architecture.
+- Update `TARS_Master_Roadmap.md` with evidence-backed capability classifications.
+
+### 10.5 Capability Classification (Current)
+
+- Implemented and unit tested: core orchestration, fast paths, LLM tool loops, planner, memory, checkpoint/recovery, Playwright recovery, WhatsApp fast paths and verification logic, Gmail.
+- Implemented but not live tested: visual desktop reasoning, WhatsApp contextual agent behavior, voice barge-in/wake word, multi-application end-to-end workflows.
+- Blocked by environment/external configuration: interactive WinSta0 desktop acceptance, physical voice hardware acceptance, Google Calendar API.
+- Not yet implemented: persistent WhatsApp observed UI state model, dedicated security audit, full README/context synchronization.
+
+### 10.6 Assessment Conclusion
+
+TARS has a substantial implemented and tested autonomous-agent foundation. The next safe work should prioritize integration hygiene, interactive desktop acceptance, and WhatsApp task-state continuity. No new large implementation should begin until branch divergence, regression failures, and environment blockers are explicitly resolved or documented.
