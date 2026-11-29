@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /opt
 
 # Piper sample generator (Linux-only, required by openWakeWord training)
-RUN git clone --depth 1 https://github.com/rhasspy/piper-sample-generator.git /opt/piper-sample-generator
+RUN git clone --branch v2.0.0 --depth 1 https://github.com/rhasspy/piper-sample-generator.git /opt/piper-sample-generator
 RUN mkdir -p /opt/piper-sample-generator/models
 RUN wget -q -O /opt/piper-sample-generator/models/en_US-libritts_r-medium.pt \
     https://github.com/rhasspy/piper-sample-generator/releases/download/v2.0.0/en_US-libritts_r-medium.pt
