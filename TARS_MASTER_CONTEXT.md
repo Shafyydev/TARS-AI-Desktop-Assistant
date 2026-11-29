@@ -1085,3 +1085,31 @@ Claude Opus through AWS Bedrock is available and promising, but it is not yet pr
 **NO-GO remains in effect.**
 
 Reason: environment and live end-to-end blockers remain. Engineering readiness improved materially, but production promotion requires the remaining live acceptance and failure-recovery evidence.
+---
+
+## 17. Remediation Completion Update (2026-11-29)
+
+### 17.1 Completed
+
+- Pre-dispatch cost hard-cap implemented via `core/cost_guard.py`.
+- Budget reservation, reconciliation, release, and thread-safe locking added.
+- Cost guard integrated into `TaskOrchestrator.run_orchestrated_task`.
+- Added `tests/test_cost_guard.py` (5 tests).
+- Full regression suite: 270 tests OK.
+- Expanded live Bedrock benchmark remains successful.
+
+### 17.2 Blocker Status
+
+| Blocker | Status | Evidence |
+|---|---|---|
+| Interactive desktop acceptance | BLOCKED | Sandbox cannot access `WinSta0\Default`; no physical desktop acceptance performed |
+| Live vision validation | BLOCKED | No live image/screenshot Bedrock test executed in this environment |
+| Live Bedrock failure simulations | BLOCKED | No controlled throttling/timeout/auth failure executed live |
+| Live multi-step workflow validation | BLOCKED | No complete desktop/browser/WhatsApp workflow executed live |
+| Pre-request cost hard-capping | PASS | `CostGuard` + orchestrator integration + unit tests |
+
+### 17.3 Final Decision
+
+**NO-GO remains in effect.**
+
+Engineering implementation improved, but production promotion still requires live desktop, vision, and failure-recovery evidence that cannot be produced in the current sandbox.
