@@ -1255,3 +1255,32 @@ The TARS Bedrock integration and recovery implementation are sound and locally v
 **NO-GO remains in effect.**
 
 Claude Opus remains opt-in. Groq remains the production default. The residual uncertainty is explicitly limited to unobserved genuine AWS service-side failure behavior.
+---
+
+## 23. Final AWS Failure Investigation (2026-11-29)
+
+### 23.1 Investigation Result
+
+No safe, authorized, or reproducible mechanism was available in this environment to induce genuine AWS Bedrock throttling, service-side 5xx responses, transport interruptions, or request timeouts.
+
+Investigated options:
+- Repeated normal Bedrock requests: no throttle observed.
+- Isolated AWS test quota: not available in this environment.
+- AWS support-assisted fault testing: not available.
+- AWS-supported Bedrock fault injection: not available.
+
+### 23.2 Evidence Classification
+
+| Category | Status |
+|---|---|
+| Normal live AWS requests | PASS |
+| Throttling | NOT TESTED / BLOCKED |
+| Service errors | NOT TESTED / BLOCKED |
+| Transport failures | NOT TESTED / BLOCKED |
+| Recovery | PASS (controlled fault injection only) |
+
+### 23.3 Final Decision
+
+**NO-GO remains in effect.**
+
+Claude Opus remains opt-in. Groq remains the production default. No production-default change has been made.
