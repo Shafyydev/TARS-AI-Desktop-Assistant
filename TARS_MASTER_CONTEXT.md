@@ -837,3 +837,57 @@ Recommended routing strategy:
 - Evaluate intelligent routing based on task complexity, cost, and required capabilities.
 - Do not enable silent Bedrock auto-failover.
 - Re-run larger live benchmarks before promoting Bedrock to primary.
+---
+
+## 13. Controlled Multi-Provider Routing Implementation (2026-11-29)
+
+### 13.1 Implementation Summary
+
+Implemented `core/provider_router.py` with `ProviderRouter` and `ProviderRoute`.
+
+Capabilities:
+- Complexity classification based on prompt size, complex keywords, history, context size, and multimodal input.
+- Explicit provider selection via `preferred_provider`.
+- Opt-in complex-task routing to Bedrock.
+- Opt-in vision routing to Bedrock.
+- No silent fallback; unavailable selected providers return an explicit failure.
+- Configurable fallback policy (`none` or `configured`).
+- Provider availability checks.
+- Routing decisions exposed through `TaskOrchestrator.last_provider_route`.
+
+Configuration added under `llm.routing` in `config/settings.yaml`:
+- `enabled`
+- `default_provider`
+- `complex_provider`
+- `complex_task_routing` (default false)
+- `vision_provider`
+- `vision_routing` (default false)
+- `complexity_threshold`
+- `max_cost_per_task_usd`
+- `fallback_policy`
+
+Validation added in `core/config_loader.py` for routing providers, threshold, cost, and fallback policy.
+
+### 13.2 Safety and Compatibility
+
+- Groq remains the production default.
+- Bedrock routing is disabled by default.
+- No automatic Bedrock failover was enabled.
+- Existing deterministic fast paths, confirmation gates, tool verification, memory, and WhatsApp routing remain intact.
+- Fallback behavior remains configurable and preserves prior Groq -> NVIDIA behavior when `fallback_policy: configured`.
+
+### 13.3 Test Evidence
+
+Full suite result after implementation:
+- `python -m unittest discover tests`
+- `Ran 253 tests in 88.961s`
+- `OK`
+
+Bedrock provider tests and failover tests pass. No production default changed.
+
+### 13.4 Known Limitations
+
+- Complexity classification is heuristic and should be expanded with benchmark data.
+- Cost enforcement is configured but not yet hard-enforced per request.
+- Vision routing remains disabled pending dedicated vision validation.
+- Bedrock remains opt-in, not primary.
