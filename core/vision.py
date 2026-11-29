@@ -8,9 +8,29 @@ import json
 import re
 import threading
 from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+
+_MULTIMODAL_LOOP_ACTIVE: ContextVar[bool] = ContextVar("tars_multimodal_loop_active", default=False)
+
+
+def is_in_multimodal_tool_loop() -> bool:
+    """True when the orchestrating LLM natively receives toolResult image blocks."""
+    return bool(_MULTIMODAL_LOOP_ACTIVE.get())
+
+
+@contextmanager
+def multimodal_loop_context(active: bool = True) -> Iterator[None]:
+    """Marks whether the active agent loop already inspects tool screenshots natively."""
+    token = _MULTIMODAL_LOOP_ACTIVE.set(bool(active))
+    try:
+        yield
+    finally:
+        _MULTIMODAL_LOOP_ACTIVE.reset(token)
 
 
 _IMAGE_CACHE_LOCK = threading.Lock()

@@ -238,5 +238,232 @@ class TestPhase6VisionStage1(unittest.TestCase):
         self.assertEqual(plain["screen_summary"], "I see a desktop wallpaper.")
 
 
+class TestPhase6VisionStage2(unittest.TestCase):
+    """Covers inspect_screen/describe_screen routing, no silent Bedrock, and multimodal orchestrator loops."""
+
+    def setUp(self):
+        _clear_image_cache()
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmpdir.name)
+
+    def tearDown(self):
+        _clear_image_cache()
+        try:
+            self._tmpdir.cleanup()
+        except Exception:
+            pass
+
+    def test_07_inspect_screen_groq_default_skips_silent_bedrock_and_uses_uia(self):
+        from tools.gui_tools import inspect_screen
+
+        shot = _create_test_png(self.tmp / "desktop.png", size=(1280, 720))
+
+        def _fake_llm_provider(provider=None, model=None, **kwargs):
+            if str(provider).lower() == "bedrock":
+                raise AssertionError("inspect_screen must NEVER silently instantiate Bedrock under Groq default!")
+            probe = MagicMock()
+            probe.capabilities.return_value = detect_vision_capability(provider or "groq", model or "openai/gpt-oss-20b")
+            return probe
+
+        with patch.dict(
+            os.environ,
+            {
+                "AI_PROVIDER": "groq",
+                "GEMINI_API_KEY": "",
+                "OPENROUTER_API_KEY": "",
+                "TARS_ALLOW_BEDROCK_VISION": "",
+            },
+            clear=False,
+        ), patch("tools.gui_tools.take_screenshot", return_value={"success": True, "filepath": str(shot)}), patch(
+            "tools.gui_tools.get_screen_dimensions", return_value={"width": 1280, "height": 720}
+        ), patch("tools.gui_tools.get_mouse_position", return_value={"x": 100, "y": 200}), patch(
+            "tools.ui_automation.get_active_window", return_value={"success": True, "title": "Untitled - Notepad"}
+        ), patch(
+            "tools.ui_automation.get_ui_elements",
+            return_value={"success": True, "elements": [{"name": "File"}, {"name": "Edit"}, {"name": "Text Editor"}]},
+        ), patch("core.llm_provider.LLMProvider", side_effect=_fake_llm_provider):
+            res = inspect_screen("What is open right now?")
+
+        self.assertTrue(res["success"])
+        self.assertFalse(res["vision_used"])
+        self.assertIsNone(res["vision_provider"])
+        self.assertIn("Visible controls: File, Edit, Text Editor.", res["description"])
+        self.assertTrue(res["capabilities_checked"])
+        self.assertFalse(res["capabilities_checked"][0]["supports_vision"])
+
+    def test_08_describe_screen_bedrock_routes_natively_with_structured_scene(self):
+        from tools.gui_tools import describe_screen
+
+        shot = _create_test_png(self.tmp / "dialog.png", size=(1600, 900))
+        structured_json = json.dumps(
+            {
+                "screen_summary": "Notepad Save confirmation dialog is focused.",
+                "active_window": "Notepad",
+                "visible_windows": ["Untitled - Notepad", "Notepad Save Dialog"],
+                "application_state": "modal_confirmation",
+                "recognized_controls": [
+                    {"label": "Save", "kind": "button", "location": "bottom_center"},
+                    {"label": "Don't Save", "kind": "button", "location": "bottom_center"},
+                ],
+                "dialogs_or_errors": ["Do you want to save changes to Untitled?"],
+                "unexpected_screen": True,
+                "recommended_next_action": {
+                    "action_type": "confirm_with_user",
+                    "target": "Save",
+                    "reason": "Confirmation prompt requires user choice.",
+                },
+                "confidence": "high",
+            }
+        )
+
+        probe = MagicMock()
+        probe.capabilities.return_value = detect_vision_capability("bedrock", BEDROCK_DEFAULT_MODEL)
+        probe.available.return_value = True
+        probe.analyze_image.return_value = {
+            "success": True,
+            "provider": "bedrock",
+            "analysis": structured_json,
+            "usage": {"input_tokens": 350, "output_tokens": 90, "total_tokens": 440},
+            "estimated_cost_usd": 0.004,
+            "latency_ms": 120.5,
+        }
+
+        with patch.dict(os.environ, {"AI_PROVIDER": "bedrock"}, clear=False), patch(
+            "tools.gui_tools.take_screenshot", return_value={"success": True, "filepath": str(shot)}
+        ), patch("tools.gui_tools.get_screen_dimensions", return_value={"width": 1600, "height": 900}), patch(
+            "tools.gui_tools.get_mouse_position", return_value={"x": 400, "y": 300}
+        ), patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Notepad"}), patch(
+            "core.llm_provider.LLMProvider", return_value=probe
+        ):
+            res = describe_screen("Check if a save dialog appeared", structured=True, vision_provider="bedrock")
+
+        self.assertTrue(res["success"])
+        self.assertTrue(res["vision_used"])
+        self.assertEqual(res["vision_provider"], "bedrock")
+        self.assertEqual(res["description"], "Notepad Save confirmation dialog is focused.")
+        self.assertTrue(res["visual_scene"]["structured"])
+        self.assertEqual(res["visual_scene"]["application_state"], "modal_confirmation")
+        self.assertTrue(res["visual_scene"]["unexpected_screen"])
+        self.assertEqual(res["usage"]["input_tokens"], 350)
+        self.assertEqual(res["estimated_cost_usd"], 0.004)
+        self.assertEqual(res["image"]["width"], 1280)
+        probe.analyze_image.assert_called_once()
+
+    def test_09_multimodal_orchestrator_skips_nested_vision_and_text_fallbacks(self):
+        from core.orchestrator import TaskOrchestrator
+        from core.vision import is_in_multimodal_tool_loop
+        from tools.gui_tools import inspect_screen
+
+        shot = _create_test_png(self.tmp / "loop_shot.png", size=(1024, 768))
+
+        fake_agent = MagicMock()
+        fake_agent.system_prompt = "You are TARS."
+        fake_agent.whatsapp_state = None
+        fake_agent.tool_registry = {"inspect_screen": inspect_screen}
+        fake_agent.memory = MagicMock()
+        fake_agent.memory.get_recent_messages.return_value = []
+        fake_agent.memory.get_all_preferences.return_value = {}
+
+        primary_llm = MagicMock()
+        primary_llm.provider = "bedrock"
+        primary_llm.available.return_value = True
+        primary_llm.supports_vision.return_value = True
+
+        observed_inside_loop: Dict[str, Any] = {}
+
+        def _fake_loop(**kwargs):
+            observed_inside_loop["loop_active"] = is_in_multimodal_tool_loop()
+            observed_inside_loop["image_paths"] = kwargs.get("image_paths")
+            with patch(
+                "tools.gui_tools.take_screenshot", return_value={"success": True, "filepath": str(shot)}
+            ), patch("tools.gui_tools.get_screen_dimensions", return_value={"width": 1024, "height": 768}), patch(
+                "tools.gui_tools.get_mouse_position", return_value={"x": 10, "y": 20}
+            ), patch(
+                "tools.ui_automation.get_active_window", return_value={"success": True, "title": "Calculator"}
+            ), patch(
+                "tools.ui_automation.get_ui_elements", return_value={"success": True, "elements": [{"name": "Equals"}]}
+            ):
+                observed_inside_loop["tool_res"] = inspect_screen()
+            return {"success": True, "response": "Calculator is visible.", "steps": [{"tool": "inspect_screen"}]}
+
+        primary_llm.run_tool_agent_loop.side_effect = _fake_loop
+
+        with patch("core.orchestrator.LLMProvider", return_value=primary_llm):
+            orch = TaskOrchestrator(fake_agent)
+            orch.llm = primary_llm
+        self.assertFalse(is_in_multimodal_tool_loop())
+        out = orch.run_orchestrated_task("Look at the Calculator screen", image_paths=[str(shot)])
+        self.assertFalse(is_in_multimodal_tool_loop())
+
+        self.assertTrue(out["success"])
+        self.assertTrue(observed_inside_loop["loop_active"])
+        self.assertEqual(observed_inside_loop["image_paths"], [str(shot)])
+        self.assertEqual(observed_inside_loop["tool_res"]["vision_mode"], "attached_to_active_llm")
+        self.assertFalse(observed_inside_loop["tool_res"]["vision_used"])
+
+        # Now verify fallback skips text-only providers when image_paths is provided
+        failing_primary = MagicMock()
+        failing_primary.provider = "bedrock"
+        failing_primary.available.return_value = True
+        failing_primary.supports_vision.return_value = True
+        failing_primary.run_tool_agent_loop.return_value = {
+            "success": False,
+            "response": "Bedrock rate limit",
+            "error": "rate_limit",
+            "steps": [],
+        }
+        failing_primary.unavailable_reason.return_value = "rate_limit"
+
+        text_only_fb = MagicMock()
+        text_only_fb.provider = "nvidia"
+        text_only_fb.available.return_value = True
+        text_only_fb.supports_vision.return_value = False
+
+        with patch("core.orchestrator.LLMProvider", return_value=failing_primary):
+            orch2 = TaskOrchestrator(fake_agent)
+            orch2.llm = failing_primary
+        with patch.object(orch2, "_get_fallback_providers", return_value=[text_only_fb]):
+            fail_out = orch2.run_orchestrated_task("Inspect this image", image_paths=[str(shot)])
+
+        self.assertFalse(fail_out["success"])
+        text_only_fb.run_tool_agent_loop.assert_not_called()
+
+    def test_10_invalid_image_preserves_offline_uia_fallback_and_no_omniroute_refs(self):
+        import tools.gui_tools as gui_tools
+        import core.llm_provider as llm_provider
+
+        zero_png = self.tmp / "empty.png"
+        zero_png.write_bytes(b"")
+
+        self.assertFalse(hasattr(gui_tools, "_try_omniroute_vision"))
+        self.assertFalse(hasattr(llm_provider, "get_omniroute_api_key"))
+
+        with patch.dict(
+            os.environ,
+            {
+                "AI_PROVIDER": "bedrock",
+                "GEMINI_API_KEY": "",
+                "OPENROUTER_API_KEY": "",
+                "TARS_ALLOW_BEDROCK_VISION": "1",
+            },
+            clear=False,
+        ), patch("tools.gui_tools.take_screenshot", return_value={"success": True, "filepath": str(zero_png)}), patch(
+            "tools.gui_tools.get_screen_dimensions", return_value={"width": 1920, "height": 1080}
+        ), patch("tools.gui_tools.get_mouse_position", return_value={"x": 0, "y": 0}), patch(
+            "tools.ui_automation.get_active_window", return_value={"success": True, "title": "Desktop"}
+        ), patch(
+            "tools.ui_automation.get_ui_elements", return_value={"success": True, "elements": [{"name": "Taskbar"}]}
+        ), patch("core.llm_provider.LLMProvider") as mock_llm_cls:
+            res = gui_tools.inspect_screen()
+
+        self.assertTrue(res["success"])
+        self.assertFalse(res["vision_used"])
+        self.assertNotIn("image", res)
+        self.assertTrue(res.get("vision_errors"))
+        self.assertIn("empty", res["vision_errors"][0].lower())
+        self.assertIn("Visible controls: Taskbar.", res["description"])
+        mock_llm_cls.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

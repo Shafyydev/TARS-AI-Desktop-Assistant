@@ -356,6 +356,7 @@ class TaskOrchestrator:
         "screen", "screenshot", "capture", "describe screen", "inspect screen",
         "click coordinate", "double click", "right click", "drag", "mouse", "cursor",
         "press key", "hotkey", "keyboard", "ui element", "notepad", "type into",
+        "visible", "popup", "dialog", "modal", "button", "error", "look at", "visual",
     )
     _SYSTEM_CTRL_TRIGGERS = (
         "clipboard", "copy", "paste", "volume", "mute", "bright", "play", "pause",
@@ -892,12 +893,20 @@ class TaskOrchestrator:
                 candidates.append(inst)
         return candidates
 
-    def run_orchestrated_task(self, request: str, on_status: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
+    def run_orchestrated_task(
+        self,
+        request: str,
+        on_status: Optional[Callable[[str], None]] = None,
+        *,
+        image_paths: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
         """
         Main orchestration entry point.
         Checks cancellation, resolves follow-ups, executes deterministic compound flows,
         or delegates to the multi-turn LLM agent loop with automatic provider failover.
         """
+        from core.vision import multimodal_loop_context
+
         reset_cancellation()
         self._active_user_request = request
         wa_state = getattr(self.agent, "whatsapp_state", None)
@@ -940,17 +949,25 @@ class TaskOrchestrator:
             if on_status:
                 on_status(f"Formulating autonomous execution plan ({self.llm.provider})...")
 
-            llm_result = self.llm.run_tool_agent_loop(
-                prompt=request,
-                system_instruction=system_instruction,
-                tools_list=tools_list,
-                tool_executor=self._llm_tool_executor,
-                history=history,
-                user_preferences=user_prefs,
-                on_status=on_status,
-                max_iterations=10,
-                timeout=self._llm_timeout(self.llm.provider)
+            primary_supports_vision = bool(
+                callable(getattr(self.llm, "supports_vision", None)) and self.llm.supports_vision()
             )
+            loop_kwargs: Dict[str, Any] = {
+                "prompt": request,
+                "system_instruction": system_instruction,
+                "tools_list": tools_list,
+                "tool_executor": self._llm_tool_executor,
+                "history": history,
+                "user_preferences": user_prefs,
+                "on_status": on_status,
+                "max_iterations": 10,
+                "timeout": self._llm_timeout(self.llm.provider),
+            }
+            if image_paths is not None:
+                loop_kwargs["image_paths"] = image_paths
+
+            with multimodal_loop_context(primary_supports_vision):
+                llm_result = self.llm.run_tool_agent_loop(**loop_kwargs)
 
             if llm_result:
                 # Return directly if succeeded, cancelled, or already executed tool side effects
@@ -960,6 +977,11 @@ class TaskOrchestrator:
 
         # Fail over across secondary configured providers only when zero tool side effects occurred
         for fallback in self._get_fallback_providers():
+            fb_supports_vision = bool(
+                callable(getattr(fallback, "supports_vision", None)) and fallback.supports_vision()
+            )
+            if image_paths and not fb_supports_vision:
+                continue
             if on_status:
                 on_status(f"Primary LLM unavailable; failing over to {fallback.provider}...")
             fb_tools = self._tools_for_provider(
@@ -969,17 +991,22 @@ class TaskOrchestrator:
                 history=history,
             )
 
-            fb_result = fallback.run_tool_agent_loop(
-                prompt=request,
-                system_instruction=system_instruction,
-                tools_list=fb_tools,
-                tool_executor=self._llm_tool_executor,
-                history=history,
-                user_preferences=user_prefs,
-                on_status=on_status,
-                max_iterations=10,
-                timeout=self._llm_timeout(fallback.provider),
-            )
+            fb_kwargs: Dict[str, Any] = {
+                "prompt": request,
+                "system_instruction": system_instruction,
+                "tools_list": fb_tools,
+                "tool_executor": self._llm_tool_executor,
+                "history": history,
+                "user_preferences": user_prefs,
+                "on_status": on_status,
+                "max_iterations": 10,
+                "timeout": self._llm_timeout(fallback.provider),
+            }
+            if image_paths is not None:
+                fb_kwargs["image_paths"] = image_paths
+
+            with multimodal_loop_context(fb_supports_vision):
+                fb_result = fallback.run_tool_agent_loop(**fb_kwargs)
             if fb_result and (fb_result.get("success") or fb_result.get("cancelled") or fb_result.get("steps")):
                 return self._honest_llm_result(fb_result, request)
 
