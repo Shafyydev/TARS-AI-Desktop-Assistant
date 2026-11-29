@@ -1403,3 +1403,4 @@ Full Desktop Autonomy & Intelligence Assessment:
 - Reasoning.
 - Voice.
 - Security.
+| 2026-11-29 | Stage 2: Desktop & Browser Reliability | Added bounded retry wrappers click_ui_element_resilient/	ype_into_ui_element_resilient (tools/ui_automation.py), rowser_wait_for_selector and eset_browser_session (tools/browser_automation.py). | Improve transient UIA/browser reliability without weakening verification | 	ools/ui_automation.py, 	ools/browser_automation.py, TARS_MASTER_CONTEXT.md | Desktop/browser reliability helpers added | Targeted imports + full suite pending | *Stage 2 commit* | checkpoint/before-stage1-security | Verified (automated only; live desktop/browser acceptance remains sandbox-blocked) |

@@ -366,3 +366,29 @@ def wait_for_condition(condition: str, timeout: int = 10) -> Dict[str, Any]:
         "elapsed_seconds": round(time.time() - start_time, 2),
         "error": f"Timed out after {timeout} seconds waiting for condition: '{condition}'."
     }
+
+
+def _retry_call(fn, *args, retries=3, delay=0.5, **kwargs):
+    import time
+    last = None
+    for attempt in range(max(1, retries)):
+        try:
+            result = fn(*args, **kwargs)
+            if isinstance(result, dict) and result.get('success'):
+                return result
+            last = result
+        except Exception as exc:
+            last = {'success': False, 'error': str(exc)}
+        if attempt < retries - 1:
+            time.sleep(max(0.0, delay))
+    if last is None:
+        return {'success': False, 'error': 'No attempts executed.'}
+    return last
+
+
+def click_ui_element_resilient(name, window_title=None, retries=3):
+    return _retry_call(click_ui_element, name, window_title=window_title, retries=retries)
+
+
+def type_into_ui_element_resilient(name, text, window_title=None, retries=3):
+    return _retry_call(type_into_ui_element, name, text, window_title=window_title, retries=retries)
