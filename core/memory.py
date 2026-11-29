@@ -70,7 +70,7 @@ class MemoryStore:
         self._init_db()
 
     def _init_db(self) -> None:
-        """Initializes SQLite WAL pragmas and idempotent v2 schema tables."""
+        """Initializes SQLite WAL pragmas and applies version-gated migrations."""
         with self._lock:
             try:
                 self._conn.execute("PRAGMA journal_mode=WAL;")
@@ -78,63 +78,66 @@ class MemoryStore:
                 self._conn.execute("PRAGMA busy_timeout=5000;")
             except sqlite3.Error:
                 pass
-            with self._conn:
-                cursor = self._conn.cursor()
-                cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS conversation_history (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        timestamp REAL,
-                        role TEXT,
-                        content TEXT,
-                        tool_calls TEXT
-                    )
-                """)
-                cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS user_memories (
-                        key TEXT PRIMARY KEY,
-                        value TEXT,
-                        updated_at REAL
-                    )
-                """)
-                cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS working_context (
-                        scope TEXT PRIMARY KEY,
-                        payload TEXT,
-                        updated_at REAL
-                    )
-                """)
-                cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS task_snapshots (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        timestamp REAL,
-                        request TEXT,
-                        objective TEXT,
-                        plan_source TEXT,
-                        success INTEGER,
-                        steps_json TEXT,
-                        context_json TEXT
-                    )
-                """)
-                cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS active_task_checkpoints (
-                        task_id TEXT PRIMARY KEY,
-                        updated_at REAL,
-                        request TEXT,
-                        objective TEXT,
-                        state_json TEXT,
-                        status TEXT
-                    )
-                """)
-                cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS schema_meta (
-                        key TEXT PRIMARY KEY,
-                        value TEXT
-                    )
-                """)
-                cursor.execute(
-                    "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, ?)",
-                    ("schema_version", str(self.SCHEMA_VERSION)),
+
+            # Ensure schema_meta exists first (idempotent).
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT)"
+            )
+            self._conn.commit()
+
+            current = self._read_schema_version()
+            if current > self.SCHEMA_VERSION:
+                raise UnsupportedSchemaVersion(
+                    f"Database schema version {current} is newer than supported {self.SCHEMA_VERSION}."
                 )
+
+            # Run migrations inside a single transaction per step.
+            for version in range(current, self.SCHEMA_VERSION):
+                migrator = _MIGRATIONS.get(version)
+                if migrator is None:
+                    raise UnsupportedSchemaVersion(f"No migration path from version {version}.")
+                with self._transaction():
+                    migrator(self._conn)
+                    self._conn.execute(
+                        "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, ?)",
+                        ("schema_version", str(version + 1)),
+                    )
+
+            self._validate_schema()
+
+    def _read_schema_version(self) -> int:
+        try:
+            row = self._conn.execute(
+                "SELECT value FROM schema_meta WHERE key = 'schema_version'"
+            ).fetchone()
+        except sqlite3.Error:
+            row = None
+        if not row:
+            return 0
+        try:
+            return int(row[0])
+        except (TypeError, ValueError):
+            return 0
+
+    def _validate_schema(self) -> None:
+        chk = self._conn.execute("PRAGMA integrity_check;").fetchone()
+        if not chk or str(chk[0]).lower() != "ok":
+            raise RuntimeError(f"SQLite integrity check failed: {chk}")
+        required = {
+            "conversation_history",
+            "user_memories",
+            "working_context",
+            "task_snapshots",
+            "active_task_checkpoints",
+            "schema_meta",
+        }
+        rows = self._conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+        present = {r[0] for r in rows}
+        missing = required - present
+        if missing:
+            raise RuntimeError(f"Missing tables after migration: {sorted(missing)}")
 
     @contextmanager
     def _transaction(self):
@@ -429,6 +432,67 @@ class MemoryStore:
             if self._conn:
                 self._conn.close()
                 self._conn = None
+
+
+class UnsupportedSchemaVersion(Exception):
+    """Raised when a database schema version is newer than this build supports."""
+
+
+def _mig_0_to_1(conn):
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS conversation_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp REAL,
+            role TEXT,
+            content TEXT,
+            tool_calls TEXT
+        )"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS user_memories (
+            key TEXT PRIMARY KEY,
+            value TEXT,
+            updated_at REAL
+        )"""
+    )
+
+
+def _mig_1_to_2(conn):
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS working_context (
+            scope TEXT PRIMARY KEY,
+            payload TEXT,
+            updated_at REAL
+        )"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS task_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp REAL,
+            request TEXT,
+            objective TEXT,
+            plan_source TEXT,
+            success INTEGER,
+            steps_json TEXT,
+            context_json TEXT
+        )"""
+    )
+
+
+def _mig_2_to_3(conn):
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS active_task_checkpoints (
+            task_id TEXT PRIMARY KEY,
+            updated_at REAL,
+            request TEXT,
+            objective TEXT,
+            state_json TEXT,
+            status TEXT
+        )"""
+    )
+
+
+_MIGRATIONS = {0: _mig_0_to_1, 1: _mig_1_to_2, 2: _mig_2_to_3}
 
 
 _default_lock = threading.Lock()
