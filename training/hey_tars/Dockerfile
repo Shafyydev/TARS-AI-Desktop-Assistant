@@ -36,7 +36,7 @@ RUN wget -q -O /opt/openwakeword/openwakeword/resources/models/melspectrogram.tf
     https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/melspectrogram.tflite
 
 COPY training/hey_tars/requirements.txt /tmp/requirements.hey-tars.txt
-RUN pip install --upgrade pip setuptools wheel
+RUN pip install --upgrade "pip" "setuptools==75.8.0" "wheel"
 RUN pip install -r /tmp/requirements.hey-tars.txt
 RUN pip install -e /opt/openwakeword
 RUN if [ -f /opt/piper-sample-generator/requirements.txt ]; then pip install -r /opt/piper-sample-generator/requirements.txt; fi
