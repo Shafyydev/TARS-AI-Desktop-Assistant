@@ -1,14 +1,14 @@
 target_phrase: ["hey tars"]
 model_name: hey_tars
-n_samples: 10
-n_samples_val: 10
-steps: 100
+n_samples: 50
+n_samples_val: 50
+steps: 500
 target_accuracy: 0.5
 target_recall: 0.1
 
 model_type: dnn
 layer_size: 32
-batch_n_per_class: {}
+batch_n_per_class: {"positive": 8, "adversarial_negative": 8}
 max_negative_weight: 10
 target_false_positives_per_hour: 0.5
 

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 import json
-import os
 import subprocess
 import sys
 import uuid
+import wave
 from pathlib import Path
 
 import numpy as np
+import scipy.io.wavfile as wav
 import yaml
 from openwakeword.model import Model
-import scipy.io.wavfile as wav
 
 sys.path.insert(0, "/opt/piper-sample-generator")
 from generate_samples import generate_samples
@@ -29,17 +29,35 @@ def run_stage(flag):
     subprocess.run(cmd, check=True)
 
 
-def read_wav_as_int16(path):
-    sr, audio = wav.read(str(path))
-    if audio.dtype != np.int16:
-        audio = (audio * 32767).astype(np.int16)
-    if audio.ndim > 1:
-        audio = audio[:, 0]
-    if len(audio) < 1280:
-        audio = np.pad(audio, (0, 1280 - len(audio)))
-    else:
-        audio = audio[:1280]
-    return audio
+def score_summary(values):
+    arr = np.asarray(values, dtype=float)
+    if arr.size == 0:
+        return {}
+    return {
+        "count": int(arr.size),
+        "min": float(np.min(arr)),
+        "max": float(np.max(arr)),
+        "mean": float(np.mean(arr)),
+        "median": float(np.median(arr)),
+        "p90": float(np.percentile(arr, 90)),
+        "p95": float(np.percentile(arr, 95)),
+        "p99": float(np.percentile(arr, 99)),
+    }
+
+
+def event_activations(scores, threshold, cooldown_frames):
+    events = 0
+    last_event = -cooldown_frames
+    active = False
+    for index, score in enumerate(scores):
+        if score >= threshold:
+            if not active and index - last_event >= cooldown_frames:
+                events += 1
+                last_event = index
+                active = True
+        else:
+            active = False
+    return events
 
 
 def generate_split(output_dir, text, count, noise_scales):
@@ -59,6 +77,22 @@ def generate_split(output_dir, text, count, noise_scales):
         auto_reduce_batch_size=True,
         file_names=[uuid.uuid4().hex + ".wav" for _ in range(count)],
     )
+
+
+def make_background_noise(path, duration_seconds=60, sample_rate=16000):
+    if path.exists():
+        return
+    rng = np.random.default_rng(12345)
+    n = duration_seconds * sample_rate
+    white = rng.normal(0.0, 0.03, n)
+    brown = np.cumsum(rng.normal(0.0, 0.003, n))
+    brown = brown / max(np.max(np.abs(brown)), 1e-9) * 0.05
+    pink = np.cumsum(rng.normal(0.0, 0.01, n))
+    pink = pink / max(np.max(np.abs(pink)), 1e-9) * 0.04
+    audio = white + brown + pink
+    audio = np.clip(audio, -0.95, 0.95)
+    audio = (audio * 32767).astype(np.int16)
+    wav.write(str(path), sample_rate, audio)
 
 
 def main():
@@ -94,6 +128,9 @@ def main():
     generate_split(negative_train_dir, negative_phrases, n_samples, [0.98])
     generate_split(negative_test_dir, negative_phrases, n_samples_val, [1.0])
 
+    background_noise_path = HERE / "background_noise_60s.wav"
+    make_background_noise(background_noise_path, duration_seconds=60)
+
     run_stage("--augment_clips")
     run_stage("--train_model")
 
@@ -104,49 +141,87 @@ def main():
     loaded_model_name = list(model.models.keys())[0]
     print(f"Loaded exported model: {loaded_model_name}", flush=True)
 
-    positive_files = sorted(positive_test_dir.glob("*.wav"))[:20]
-    negative_files = sorted(negative_test_dir.glob("*.wav"))[:20]
+    thresholds = [0.1, 0.25, 0.5]
+    cooldown_frames = 13  # 1.04 seconds at 80 ms per frame
 
-    positive_scores = []
-    for path in positive_files:
-        prediction = model.predict(read_wav_as_int16(path))
-        score = prediction.get(loaded_model_name, 0.0)
-        if isinstance(score, (list, tuple, np.ndarray)):
-            score = float(np.asarray(score).reshape(-1)[-1])
-        positive_scores.append(float(score))
+    positive_clip_scores = []
+    positive_frame_scores = []
+    for path in sorted(positive_test_dir.glob("*.wav")):
+        frame_predictions = model.predict_clip(str(path), padding=1)
+        frame_scores = [float(pred.get(loaded_model_name, 0.0)) for pred in frame_predictions]
+        positive_frame_scores.extend(frame_scores)
+        positive_clip_scores.append(float(np.max(frame_scores)) if frame_scores else 0.0)
 
-    negative_frames = 0
-    negative_hits = 0
-    for path in negative_files:
-        sr, audio = wav.read(str(path))
-        if audio.dtype != np.int16:
-            audio = (audio * 32767).astype(np.int16)
-        if audio.ndim > 1:
-            audio = audio[:, 0]
-        for i in range(0, max(0, len(audio) - 1280), 1280):
-            frame = audio[i:i + 1280]
-            if len(frame) < 1280:
-                frame = np.pad(frame, (0, 1280 - len(frame)))
-            prediction = model.predict(frame.astype(np.int16))
-            score = prediction.get(loaded_model_name, 0.0)
-            if isinstance(score, (list, tuple, np.ndarray)):
-                score = float(np.asarray(score).reshape(-1)[-1])
-            negative_frames += 1
-            if float(score) >= 0.5:
-                negative_hits += 1
+    negative_phrase_frame_scores = []
+    for path in sorted(negative_test_dir.glob("*.wav")):
+        frame_predictions = model.predict_clip(str(path), padding=1)
+        negative_phrase_frame_scores.extend(
+            float(pred.get(loaded_model_name, 0.0)) for pred in frame_predictions
+        )
 
-    recall = (sum(1 for score in positive_scores if score >= 0.5) / len(positive_scores)) if positive_scores else 0.0
-    fp_rate = (negative_hits / negative_frames) if negative_frames else 0.0
-    estimated_fp_per_hour = fp_rate * (3600 * 16000 / 1280)
+    background_frame_predictions = model.predict_clip(str(background_noise_path), padding=1)
+    background_frame_scores = [
+        float(pred.get(loaded_model_name, 0.0)) for pred in background_frame_predictions
+    ]
+    background_duration_seconds = 60.0
+
+    threshold_results = {}
+    for threshold in thresholds:
+        positive_detected = sum(1 for score in positive_clip_scores if score >= threshold)
+        phrase_events = event_activations(negative_phrase_frame_scores, threshold, cooldown_frames)
+        background_events = event_activations(background_frame_scores, threshold, cooldown_frames)
+        phrase_duration_seconds = sum(
+            wav.read(str(path))[1].shape[0] / wav.read(str(path))[0]
+            for path in negative_test_dir.glob("*.wav")
+        )
+        precision = (
+            positive_detected / (positive_detected + background_events + phrase_events)
+            if (positive_detected + background_events + phrase_events) > 0
+            else 0.0
+        )
+        recall = positive_detected / len(positive_clip_scores) if positive_clip_scores else 0.0
+        f1 = (
+            2 * precision * recall / (precision + recall)
+            if (precision + recall) > 0
+            else 0.0
+        )
+        threshold_results[str(threshold)] = {
+            "positive_clips_detected": positive_detected,
+            "positive_recall": recall,
+            "negative_phrase_frames": len(negative_phrase_frame_scores),
+            "negative_phrase_frame_fpr": float(
+                np.mean(np.asarray(negative_phrase_frame_scores) >= threshold)
+            ) if negative_phrase_frame_scores else 0.0,
+            "negative_phrase_events": phrase_events,
+            "negative_phrase_duration_seconds": phrase_duration_seconds,
+            "negative_phrase_events_per_hour": (
+                phrase_events / (phrase_duration_seconds / 3600.0)
+                if phrase_duration_seconds > 0
+                else 0.0
+            ),
+            "background_frames": len(background_frame_scores),
+            "background_frame_fpr": float(
+                np.mean(np.asarray(background_frame_scores) >= threshold)
+            ) if background_frame_scores else 0.0,
+            "background_events": background_events,
+            "background_events_per_hour": (
+                background_events / (background_duration_seconds / 3600.0)
+            ),
+            "precision_event_level": precision,
+            "f1_event_level": f1,
+        }
 
     metrics = {
         "model_path": str(model_path),
-        "positive_samples": len(positive_scores),
-        "negative_frames": negative_frames,
-        "positive_mean_score": float(np.mean(positive_scores)) if positive_scores else 0.0,
-        "recall_at_0.5": recall,
-        "false_positive_rate_at_0.5": fp_rate,
-        "estimated_false_positives_per_hour": estimated_fp_per_hour,
+        "inference_framework": "onnx",
+        "positive_clips": len(positive_clip_scores),
+        "positive_clip_score_summary": score_summary(positive_clip_scores),
+        "positive_frame_score_summary": score_summary(positive_frame_scores),
+        "negative_phrase_frame_score_summary": score_summary(negative_phrase_frame_scores),
+        "background_frame_score_summary": score_summary(background_frame_scores),
+        "background_audio_path": str(background_noise_path),
+        "background_audio_duration_seconds": background_duration_seconds,
+        "thresholds": threshold_results,
     }
 
     metrics_path = HERE / "smoke_metrics.json"
