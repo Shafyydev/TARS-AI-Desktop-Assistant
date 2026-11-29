@@ -280,6 +280,12 @@ def main() -> None:
                 # Retry once if STT returned nothing (short utterance / mic lag).
                 speaker.speak("I did not catch that. Say yes or no.", blocking=True)
                 speech, _ = listener.listen_once(timeout=6, phrase_time_limit=4)
+            # If the first capture is ambiguous or transcribed as a denial, retry once.
+            if (speech or "").strip() and not is_affirmative(speech or ""):
+                speaker.speak("Please say yes or no clearly.", blocking=True)
+                speech2, _ = listener.listen_once(timeout=6, phrase_time_limit=4)
+                if (speech2 or "").strip():
+                    speech = speech2
             print(f"[confirm] heard: {speech!r}")
             return is_affirmative(speech or "")
         else:

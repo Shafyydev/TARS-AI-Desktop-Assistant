@@ -995,6 +995,40 @@ def _match_math_wiki_spotify_tail(agent: Any, p_clean: str) -> Optional[Dict[str
             return {"response": f"I sent '{message}' to {contact}{extra}.", "steps": [], "success": True}
         return {"response": "I don't have a record of a recently sent WhatsApp message.", "steps": [], "success": True}
 
+    if any("whatsapp" in str(t).lower() for t in tools.get_running_windows()) and p_clean in {
+        "open the first one", "first one", "open first", "open first chat",
+        "first chat", "open first result", "first result", "open first one chat",
+    }:
+        res = tools.press_keys(["enter"])
+        if not (isinstance(res, dict) and res.get("success")):
+            return {
+                "response": (res.get("error") if isinstance(res, dict) else None) or "Could not open the first chat.",
+                "steps": [{"tool": "press_keys", "args": {"keys": ["enter"]}, "result": res}],
+                "success": False,
+            }
+        time.sleep(0.5)
+        verified = tools.get_active_chat()
+        if isinstance(verified, dict) and verified.get("success") and verified.get("verified"):
+            contact = verified.get("active_chat") or "the first chat"
+            if hasattr(agent, "last_whatsapp_contact"):
+                agent.last_whatsapp_contact = contact
+            return {
+                "response": f"Opened WhatsApp chat with {contact}.",
+                "steps": [
+                    {"tool": "press_keys", "args": {"keys": ["enter"]}, "result": res},
+                    {"tool": "get_active_chat", "args": {}, "result": verified},
+                ],
+                "success": True,
+            }
+        return {
+            "response": "Pressed Enter, but the opened chat could not be verified. Please specify the contact name.",
+            "steps": [
+                {"tool": "press_keys", "args": {"keys": ["enter"]}, "result": res},
+                {"tool": "get_active_chat", "args": {}, "result": verified},
+            ],
+            "success": False,
+        }
+
     if any("whatsapp" in str(t).lower() for t in tools.get_running_windows()):
         contact_cand = re.sub(r"\s+chat$", "", p_clean).strip()
         if (
