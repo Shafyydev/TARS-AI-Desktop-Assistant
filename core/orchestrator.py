@@ -8,6 +8,7 @@ from typing import Dict, Any, List, Optional, Callable
 
 from core.task_state import TaskState, TaskStep
 from core.provider_router import ProviderRouter
+from core.cost_guard import CostGuard
 from core.planner import (
     PLANNER_SYSTEM_PROMPT,
     assess_request_ambiguity,
@@ -153,6 +154,15 @@ class TaskOrchestrator:
         self.provider_router = ProviderRouter()
         self.last_provider_route: Dict[str, Any] = {}
         self._fallback_providers: Dict[str, LLMProvider] = {}
+        self.cost_guard = CostGuard(limit_usd=0.0)
+        try:
+            from core.config_loader import get_llm_settings as _gls
+            _routing = (_gls().get("routing") or {})
+            self.cost_guard = CostGuard(limit_usd=float(_routing.get("max_budget_usd", 0.0) or 0.0))
+        except Exception:
+            pass
+        self._cost_reservation_id: Optional[str] = None
+        self._last_llm_result: Optional[Dict[str, Any]] = None
         self.current_task: Optional[TaskState] = None
         self.task_history: List[TaskState] = []
         self.context: Dict[str, Any] = {
@@ -1474,10 +1484,56 @@ class TaskOrchestrator:
         logger = __import__("logging").getLogger("TARS.Orchestrator")
         logger.info("Provider route selected: %s (%s)", route.provider, route.reason)
 
+        # Pre-dispatch cost hard-cap (reserve budget before any provider call).
+        try:
+            from core.config_loader import get_llm_settings as _gls
+            _llm_cfg = _gls()
+            _routing_cfg = _llm_cfg.get("routing") if isinstance(_llm_cfg.get("routing"), dict) else {}
+            _bedrock_cfg = _llm_cfg.get("bedrock") if isinstance(_llm_cfg.get("bedrock"), dict) else {}
+            _max_tokens = int(_llm_cfg.get("max_output_tokens", 2048) or 2048)
+            _per_task_cap = float(_routing_cfg.get("max_cost_per_task_usd", 0.0) or 0.0)
+            _estimated = self.cost_guard.estimate_cost(
+                provider=str(route.provider or ""),
+                model=str(getattr(self.llm, "model", "") or ""),
+                prompt=request,
+                max_output_tokens=_max_tokens,
+                input_price_per_1m=float(_bedrock_cfg.get("cost_per_1m_input_usd", 0.0) or 0.0),
+                output_price_per_1m=float(_bedrock_cfg.get("cost_per_1m_output_usd", 0.0) or 0.0),
+            )
+            if route.provider == "bedrock" and _per_task_cap > 0 and _estimated > _per_task_cap:
+                return self._finalize_task(
+                    task_state,
+                    {
+                        "success": False,
+                        "response": "Cost limit exceeded before dispatch.",
+                        "steps": [],
+                        "provider_route": route.to_dict(),
+                        "estimated_cost_usd": _estimated,
+                    },
+                    plan_source="cost_guard",
+                )
+            _ok, _rid = self.cost_guard.reserve(_estimated)
+            if not _ok:
+                return self._finalize_task(
+                    task_state,
+                    {
+                        "success": False,
+                        "response": "Operational budget exhausted; request not dispatched.",
+                        "steps": [],
+                        "provider_route": route.to_dict(),
+                    },
+                    plan_source="cost_guard",
+                )
+            self._cost_reservation_id = _rid
+        except Exception:
+            self._cost_reservation_id = None
+        self._last_llm_result = None
+
         try:
             # 4. Multi-turn LLM ReAct Tool-Calling Agent Loop with seamless provider failover
 
             primary_error_result: Optional[Dict[str, Any]] = None
+            fb_result = None
             if self.llm.available():
                 if on_status:
                     on_status(f"Formulating autonomous execution plan ({self.llm.provider})...")
@@ -1499,18 +1555,19 @@ class TaskOrchestrator:
                 if image_paths is not None:
                     loop_kwargs["image_paths"] = image_paths
 
-                with multimodal_loop_context(primary_supports_vision):
-                    llm_result = self.llm.run_tool_agent_loop(**loop_kwargs)
+            with multimodal_loop_context(primary_supports_vision):
+                llm_result = self.llm.run_tool_agent_loop(**loop_kwargs)
+            self._last_llm_result = llm_result
 
-                if llm_result:
-                    # Return directly if succeeded, cancelled, or already executed tool side effects
-                    if llm_result.get("success") or llm_result.get("cancelled") or llm_result.get("steps"):
-                        return self._finalize_task(
-                            task_state,
-                            self._honest_llm_result(llm_result, request),
-                            plan_source=f"llm:{self.llm.provider}",
-                        )
-                    primary_error_result = llm_result
+            if llm_result:
+                # Return directly if succeeded, cancelled, or already executed tool side effects
+                if llm_result.get("success") or llm_result.get("cancelled") or llm_result.get("steps"):
+                    return self._finalize_task(
+                        task_state,
+                        self._honest_llm_result(llm_result, request),
+                        plan_source=f"llm:{self.llm.provider}",
+                    )
+                primary_error_result = llm_result
 
             # Fail over across secondary configured providers only when zero tool side effects occurred
             for fallback in self._get_fallback_providers():
@@ -1544,8 +1601,9 @@ class TaskOrchestrator:
 
                 with multimodal_loop_context(fb_supports_vision):
                     fb_result = fallback.run_tool_agent_loop(**fb_kwargs)
-                if fb_result and (fb_result.get("success") or fb_result.get("cancelled") or fb_result.get("steps")):
-                    return self._finalize_task(
+            if fb_result and (fb_result.get("success") or fb_result.get("cancelled") or fb_result.get("steps")):
+                self._last_llm_result = fb_result
+                return self._finalize_task(
                         task_state,
                         self._honest_llm_result(fb_result, request),
                         plan_source=f"fallback:{fallback.provider}",
@@ -1560,6 +1618,26 @@ class TaskOrchestrator:
 
         finally:
             self.llm = previous_llm
+            rid = getattr(self, "_cost_reservation_id", None)
+            if rid:
+                try:
+                    result = getattr(self, "_last_llm_result", None)
+                    actual = 0.0
+                    if isinstance(result, dict):
+                        usage = result.get("usage") or {}
+                        in_tok = int(usage.get("input_tokens", 0) or 0)
+                        out_tok = int(usage.get("output_tokens", 0) or 0)
+                        from core.config_loader import get_llm_settings as _gls
+                        _cfg = _gls()
+                        _b = _cfg.get("bedrock") if isinstance(_cfg.get("bedrock"), dict) else {}
+                        actual = (
+                            in_tok * float(_b.get("cost_per_1m_input_usd", 0.0) or 0.0)
+                            + out_tok * float(_b.get("cost_per_1m_output_usd", 0.0) or 0.0)
+                        ) / 1_000_000.0
+                    self.cost_guard.reconcile(rid, actual)
+                except Exception:
+                    self.cost_guard.release(rid)
+                self._cost_reservation_id = None
 
         # 5. Fallback: report why the model is offline, or ask for a clearer command
         reason = self.llm.unavailable_reason()
