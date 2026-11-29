@@ -110,6 +110,17 @@ class MemoryStore:
                         ("schema_version", str(version + 1)),
                     )
 
+            try:
+                self._conn.execute("PRAGMA foreign_keys=ON;")
+            except sqlite3.Error:
+                pass
+
+            # Idempotent indexes.
+            with self._transaction():
+                self._conn.execute("CREATE INDEX IF NOT EXISTS idx_conv_ts ON conversation_history(timestamp);")
+                self._conn.execute("CREATE INDEX IF NOT EXISTS idx_task_ts ON task_snapshots(timestamp);")
+                self._conn.execute("CREATE INDEX IF NOT EXISTS idx_ckpt_updated ON active_task_checkpoints(updated_at);")
+
             self._validate_schema()
 
     def _read_schema_version(self) -> int:
@@ -162,6 +173,15 @@ class MemoryStore:
 
     def add_message(self, role: str, content: str, tool_calls: Optional[List[Dict[str, Any]]] = None) -> None:
         """Appends a message to the conversation history thread-safely."""
+        if not isinstance(role, str) or not role.strip():
+            raise ValueError("role must be a non-empty string.")
+        allowed_roles = {"user", "assistant", "system", "tool"}
+        if role not in allowed_roles:
+            raise ValueError(f"role must be one of {sorted(allowed_roles)}.")
+        if content is None:
+            raise ValueError("content must not be None.")
+        if not isinstance(content, str):
+            content = str(content)
         self._ensure_open()
         with self._lock, self._transaction():
             cursor = self._conn.cursor()
@@ -183,15 +203,25 @@ class MemoryStore:
 
         messages = []
         for role, content, tool_calls_json in reversed(rows):
+            try:
+                tool_calls = json.loads(tool_calls_json or "[]")
+                if not isinstance(tool_calls, list):
+                    tool_calls = []
+            except (json.JSONDecodeError, ValueError, TypeError):
+                tool_calls = []
             messages.append({
                 "role": role,
                 "content": content,
-                "tool_calls": json.loads(tool_calls_json or "[]"),
+                "tool_calls": tool_calls,
             })
         return messages
 
     def set_user_preference(self, key: str, value: Any) -> None:
         """Stores a persistent user preference or learned fact thread-safely."""
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("key must be a non-empty string.")
+        if value is None:
+            raise ValueError("value must not be None.")
         self._ensure_open()
         with self._lock, self._transaction():
             cursor = self._conn.cursor()
@@ -250,8 +280,10 @@ class MemoryStore:
         scored.sort(key=lambda item: item[0], reverse=True)
         return [{"key": k, "value": v, "score": sc} for sc, k, v in scored[: max(1, int(limit))]]
 
-    def clear_history(self) -> None:
+    def clear_history(self, confirm: bool = False) -> None:
         """Clears short-term conversation history while keeping preferences."""
+        if not confirm:
+            raise ValueError("clear_history requires confirm=True.")
         self._ensure_open()
         with self._lock, self._transaction():
             cursor = self._conn.cursor()
@@ -265,7 +297,7 @@ class MemoryStore:
             cursor.execute("DELETE FROM user_memories WHERE key = ?", (key,))
             return cursor.rowcount > 0
 
-    def search_history(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
+    def search_history(self, query: str, limit: int = 10, offset: int = 0) -> List[Dict[str, Any]]:
         """Searches recent history messages using both SQLite substring and token overlap ranking."""
         clean_q = (query or "").strip()
         if not clean_q:
@@ -274,7 +306,8 @@ class MemoryStore:
         with self._lock:
             cursor = self._conn.cursor()
             cursor.execute(
-                "SELECT timestamp, role, content FROM conversation_history ORDER BY id DESC LIMIT 250"
+                "SELECT timestamp, role, content FROM conversation_history ORDER BY id DESC LIMIT ? OFFSET ?",
+                (250, max(0, int(offset))),
             )
             rows = cursor.fetchall()
 
@@ -347,6 +380,18 @@ class MemoryStore:
             rows = cursor.fetchall()
         out: List[Dict[str, Any]] = []
         for row_id, ts, req, obj, src, ok, s_json, c_json in rows:
+            try:
+                steps = json.loads(s_json or "[]")
+                if not isinstance(steps, list):
+                    steps = []
+            except (json.JSONDecodeError, ValueError, TypeError):
+                steps = []
+            try:
+                context = json.loads(c_json or "{}")
+                if not isinstance(context, dict):
+                    context = {}
+            except (json.JSONDecodeError, ValueError, TypeError):
+                context = {}
             out.append({
                 "id": row_id,
                 "timestamp": ts,
@@ -354,8 +399,8 @@ class MemoryStore:
                 "objective": obj,
                 "plan_source": src,
                 "success": bool(ok),
-                "steps": json.loads(s_json or "[]"),
-                "context": json.loads(c_json or "{}"),
+                "steps": steps,
+                "context": context,
             })
         return out
 
@@ -494,6 +539,43 @@ class MemoryStore:
             return os.path.getsize(wal) if os.path.exists(wal) else 0
         except Exception:
             return -1
+
+    def integrity_report(self) -> Dict[str, Any]:
+        self._ensure_open()
+        with self._lock:
+            ic = self._conn.execute("PRAGMA integrity_check;").fetchone()
+            fk = self._conn.execute("PRAGMA foreign_key_check;").fetchall()
+        return {
+            "integrity_check": (ic[0] if ic else None),
+            "foreign_key_violations": len(fk),
+            "ok": (ic is not None and str(ic[0]).lower() == "ok" and len(fk) == 0),
+        }
+
+    def export_backup(self, path: str) -> None:
+        self._ensure_open()
+        import json as _json
+        data = {
+            "conversation_history": [],
+            "user_memories": [],
+            "working_context": [],
+            "task_snapshots": [],
+            "active_task_checkpoints": [],
+        }
+        with self._lock:
+            for ts, role, content, tc in self._conn.execute(
+                "SELECT timestamp, role, content, tool_calls FROM conversation_history"
+            ).fetchall():
+                data["conversation_history"].append({"timestamp": ts, "role": role, "content": content, "tool_calls": tc})
+            for key, value, updated_at in self._conn.execute(
+                "SELECT key, value, updated_at FROM user_memories"
+            ).fetchall():
+                data["user_memories"].append({"key": key, "value": value, "updated_at": updated_at})
+            for scope, payload, updated_at in self._conn.execute(
+                "SELECT scope, payload, updated_at FROM working_context"
+            ).fetchall():
+                data["working_context"].append({"scope": scope, "payload": payload, "updated_at": updated_at})
+        with open(path, "w", encoding="utf-8") as f:
+            _json.dump(data, f, default=str, indent=2)
 
 
 class UnsupportedSchemaVersion(Exception):
