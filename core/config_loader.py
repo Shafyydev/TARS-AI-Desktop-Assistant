@@ -100,6 +100,28 @@ def validate_startup_config(
     if not model:
         warnings.append("llm.model is empty in settings.yaml; backend default will apply.")
 
+    routing_cfg = llm_cfg.get("routing") if isinstance(llm_cfg.get("routing"), dict) else {}
+    if isinstance(routing_cfg, dict):
+        for key in ("default_provider", "complex_provider", "vision_provider"):
+            val = str(routing_cfg.get(key) or "").strip().lower()
+            if val and val not in {"groq", "nvidia", "bedrock"}:
+                errors.append(f"Unsupported llm.routing.{key} '{val}'.")
+        try:
+            threshold = int(routing_cfg.get("complexity_threshold", 60))
+            if threshold < 0 or threshold > 100:
+                warnings.append("llm.routing.complexity_threshold should be between 0 and 100.")
+        except (TypeError, ValueError):
+            warnings.append("llm.routing.complexity_threshold must be an integer.")
+        try:
+            max_cost = float(routing_cfg.get("max_cost_per_task_usd", 0.0))
+            if max_cost < 0:
+                warnings.append("llm.routing.max_cost_per_task_usd must be non-negative.")
+        except (TypeError, ValueError):
+            warnings.append("llm.routing.max_cost_per_task_usd must be numeric.")
+        policy = str(routing_cfg.get("fallback_policy") or "configured").strip().lower()
+        if policy not in {"none", "configured"}:
+            errors.append(f"Unsupported llm.routing.fallback_policy '{policy}'.")
+
     if not rules_target.exists():
         errors.append(f"Missing safety rules file: {rules_target}")
     else:

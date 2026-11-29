@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Callable
 
 from core.task_state import TaskState, TaskStep
+from core.provider_router import ProviderRouter
 from core.planner import (
     PLANNER_SYSTEM_PROMPT,
     assess_request_ambiguity,
@@ -148,6 +149,9 @@ class TaskOrchestrator:
     def __init__(self, agent: Any):
         self.agent = agent
         self.llm = LLMProvider()
+        self._default_llm = self.llm
+        self.provider_router = ProviderRouter()
+        self.last_provider_route: Dict[str, Any] = {}
         self._fallback_providers: Dict[str, LLMProvider] = {}
         self.current_task: Optional[TaskState] = None
         self.task_history: List[TaskState] = []
@@ -902,6 +906,13 @@ class TaskOrchestrator:
         """
         if not isinstance(self.llm, LLMProvider) or os.getenv("TARS_DISABLE_PROVIDER_FAILOVER") == "1":
             return []
+        try:
+            from core.config_loader import get_llm_settings as _gls
+            _routing = (_gls().get("routing") or {})
+            if isinstance(_routing, dict) and str(_routing.get("fallback_policy") or "configured").strip().lower() == "none":
+                return []
+        except Exception:
+            pass
 
         from core.llm_provider import _load_llm_settings
         settings_llm = _load_llm_settings()
@@ -1422,7 +1433,6 @@ class TaskOrchestrator:
                 plan_source="clarification_gate",
             )
 
-        # 4. Multi-turn LLM ReAct Tool-Calling Agent Loop with seamless provider failover
         history = self.agent.memory.get_recent_messages(limit=10) if hasattr(self.agent, "memory") else None
         user_prefs = self.agent.memory.get_all_preferences() if hasattr(self.agent, "memory") else None
         tools_list = self._tools_for_provider(request=request, wa_state=wa_state, history=history)
@@ -1435,86 +1445,121 @@ class TaskOrchestrator:
             except Exception:
                 pass
 
-        primary_error_result: Optional[Dict[str, Any]] = None
-        if self.llm.available():
-            if on_status:
-                on_status(f"Formulating autonomous execution plan ({self.llm.provider})...")
-
-            primary_supports_vision = bool(
-                callable(getattr(self.llm, "supports_vision", None)) and self.llm.supports_vision()
-            )
-            loop_kwargs: Dict[str, Any] = {
-                "prompt": request,
-                "system_instruction": system_instruction,
-                "tools_list": tools_list,
-                "tool_executor": self._llm_tool_executor,
-                "history": history,
-                "user_preferences": user_prefs,
-                "on_status": on_status,
-                "max_iterations": 10,
-                "timeout": self._llm_timeout(self.llm.provider),
-            }
-            if image_paths is not None:
-                loop_kwargs["image_paths"] = image_paths
-
-            with multimodal_loop_context(primary_supports_vision):
-                llm_result = self.llm.run_tool_agent_loop(**loop_kwargs)
-
-            if llm_result:
-                # Return directly if succeeded, cancelled, or already executed tool side effects
-                if llm_result.get("success") or llm_result.get("cancelled") or llm_result.get("steps"):
-                    return self._finalize_task(
-                        task_state,
-                        self._honest_llm_result(llm_result, request),
-                        plan_source=f"llm:{self.llm.provider}",
-                    )
-                primary_error_result = llm_result
-
-        # Fail over across secondary configured providers only when zero tool side effects occurred
-        for fallback in self._get_fallback_providers():
-            fb_supports_vision = bool(
-                callable(getattr(fallback, "supports_vision", None)) and fallback.supports_vision()
-            )
-            if image_paths and not fb_supports_vision:
-                continue
-            if on_status:
-                on_status(f"Primary LLM unavailable; failing over to {fallback.provider}...")
-            fb_tools = self._tools_for_provider(
-                provider_name=fallback.provider,
-                request=request,
-                wa_state=wa_state,
-                history=history,
-            )
-
-            fb_kwargs: Dict[str, Any] = {
-                "prompt": request,
-                "system_instruction": system_instruction,
-                "tools_list": fb_tools,
-                "tool_executor": self._llm_tool_executor,
-                "history": history,
-                "user_preferences": user_prefs,
-                "on_status": on_status,
-                "max_iterations": 10,
-                "timeout": self._llm_timeout(fallback.provider),
-            }
-            if image_paths is not None:
-                fb_kwargs["image_paths"] = image_paths
-
-            with multimodal_loop_context(fb_supports_vision):
-                fb_result = fallback.run_tool_agent_loop(**fb_kwargs)
-            if fb_result and (fb_result.get("success") or fb_result.get("cancelled") or fb_result.get("steps")):
-                return self._finalize_task(
-                    task_state,
-                    self._honest_llm_result(fb_result, request),
-                    plan_source=f"fallback:{fallback.provider}",
-                )
-
-        if primary_error_result:
+        # 3c. Controlled provider routing (opt-in; no silent switching)
+        route = self.provider_router.select(
+            request,
+            image_paths=image_paths,
+            history=history,
+            context_size=len(system_instruction or ""),
+            current_llm=self.llm,
+        )
+        # Preserve injected/mocked primary LLMs used by tests and runtime state.
+        if route.provider == getattr(self.llm, "provider", None):
+            route.llm = self.llm
+            route.available = bool(getattr(self.llm, "available", lambda: False)())
+        self.last_provider_route = route.to_dict()
+        if route.llm is None:
             return self._finalize_task(
                 task_state,
-                self._honest_llm_result(primary_error_result, request),
-                plan_source=f"llm_error:{self.llm.provider}",
+                {
+                    "success": False,
+                    "response": f"Provider routing failed: {route.reason}.",
+                    "steps": [],
+                    "provider_route": route.to_dict(),
+                },
+                plan_source="provider_routing",
             )
+        previous_llm = self.llm
+        self.llm = route.llm
+        logger = __import__("logging").getLogger("TARS.Orchestrator")
+        logger.info("Provider route selected: %s (%s)", route.provider, route.reason)
+
+        try:
+            # 4. Multi-turn LLM ReAct Tool-Calling Agent Loop with seamless provider failover
+
+            primary_error_result: Optional[Dict[str, Any]] = None
+            if self.llm.available():
+                if on_status:
+                    on_status(f"Formulating autonomous execution plan ({self.llm.provider})...")
+
+                primary_supports_vision = bool(
+                    callable(getattr(self.llm, "supports_vision", None)) and self.llm.supports_vision()
+                )
+                loop_kwargs: Dict[str, Any] = {
+                    "prompt": request,
+                    "system_instruction": system_instruction,
+                    "tools_list": tools_list,
+                    "tool_executor": self._llm_tool_executor,
+                    "history": history,
+                    "user_preferences": user_prefs,
+                    "on_status": on_status,
+                    "max_iterations": 10,
+                    "timeout": self._llm_timeout(self.llm.provider),
+                }
+                if image_paths is not None:
+                    loop_kwargs["image_paths"] = image_paths
+
+                with multimodal_loop_context(primary_supports_vision):
+                    llm_result = self.llm.run_tool_agent_loop(**loop_kwargs)
+
+                if llm_result:
+                    # Return directly if succeeded, cancelled, or already executed tool side effects
+                    if llm_result.get("success") or llm_result.get("cancelled") or llm_result.get("steps"):
+                        return self._finalize_task(
+                            task_state,
+                            self._honest_llm_result(llm_result, request),
+                            plan_source=f"llm:{self.llm.provider}",
+                        )
+                    primary_error_result = llm_result
+
+            # Fail over across secondary configured providers only when zero tool side effects occurred
+            for fallback in self._get_fallback_providers():
+                fb_supports_vision = bool(
+                    callable(getattr(fallback, "supports_vision", None)) and fallback.supports_vision()
+                )
+                if image_paths and not fb_supports_vision:
+                    continue
+                if on_status:
+                    on_status(f"Primary LLM unavailable; failing over to {fallback.provider}...")
+                fb_tools = self._tools_for_provider(
+                    provider_name=fallback.provider,
+                    request=request,
+                    wa_state=wa_state,
+                    history=history,
+                )
+
+                fb_kwargs: Dict[str, Any] = {
+                    "prompt": request,
+                    "system_instruction": system_instruction,
+                    "tools_list": fb_tools,
+                    "tool_executor": self._llm_tool_executor,
+                    "history": history,
+                    "user_preferences": user_prefs,
+                    "on_status": on_status,
+                    "max_iterations": 10,
+                    "timeout": self._llm_timeout(fallback.provider),
+                }
+                if image_paths is not None:
+                    fb_kwargs["image_paths"] = image_paths
+
+                with multimodal_loop_context(fb_supports_vision):
+                    fb_result = fallback.run_tool_agent_loop(**fb_kwargs)
+                if fb_result and (fb_result.get("success") or fb_result.get("cancelled") or fb_result.get("steps")):
+                    return self._finalize_task(
+                        task_state,
+                        self._honest_llm_result(fb_result, request),
+                        plan_source=f"fallback:{fallback.provider}",
+                    )
+
+            if primary_error_result:
+                return self._finalize_task(
+                    task_state,
+                    self._honest_llm_result(primary_error_result, request),
+                    plan_source=f"llm_error:{self.llm.provider}",
+                )
+
+        finally:
+            self.llm = previous_llm
 
         # 5. Fallback: report why the model is offline, or ask for a clearer command
         reason = self.llm.unavailable_reason()

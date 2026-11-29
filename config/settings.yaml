@@ -16,6 +16,16 @@ llm:
   model: "openai/gpt-oss-20b"  # Groq
   fallback_providers: ["nvidia"]  # Keep Groq->NVIDIA only; do not auto-switch to Bedrock Opus yet
   fallback_models: ["nvidia/nemotron-3.5-lightning-30b-a3b"]
+  routing:
+    enabled: true
+    default_provider: "groq"
+    complex_provider: "bedrock"
+    complex_task_routing: false   # Opt-in only; Bedrock remains non-default
+    vision_provider: "bedrock"
+    vision_routing: false         # Enable only after dedicated vision validation
+    complexity_threshold: 60
+    max_cost_per_task_usd: 0.10
+    fallback_policy: "configured" # none | configured
   temperature: 0.3
   max_output_tokens: 2048
   bedrock:
