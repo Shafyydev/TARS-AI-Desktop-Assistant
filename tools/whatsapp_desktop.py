@@ -205,8 +205,18 @@ def _ocr_find_element(window: Any, keyword: str) -> Any:
     try:
         import pytesseract
         import shutil
-        if not shutil.which("tesseract"):
+        tesseract_cmd = shutil.which("tesseract")
+        if not tesseract_cmd:
+            for candidate in (
+                r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+            ):
+                if os.path.exists(candidate):
+                    tesseract_cmd = candidate
+                    break
+        if not tesseract_cmd:
             return None
+        pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
         from PIL import ImageGrab
         win_rect = window.rectangle()
         img = ImageGrab.grab(bbox=(win_rect.left, win_rect.top, win_rect.right, win_rect.bottom))
