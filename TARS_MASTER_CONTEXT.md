@@ -1113,3 +1113,35 @@ Reason: environment and live end-to-end blockers remain. Engineering readiness i
 **NO-GO remains in effect.**
 
 Engineering implementation improved, but production promotion still requires live desktop, vision, and failure-recovery evidence that cannot be produced in the current sandbox.
+---
+
+## 18. Final External-Environment Acceptance Status (2026-11-29)
+
+### 18.1 Environment Assessment
+
+The current execution environment is a non-interactive sandbox (`exebox-*`). It cannot access the host `WinSta0\Default` desktop. Therefore, true interactive desktop acceptance, physical voice acceptance, and live vision acceptance cannot be completed here.
+
+Required external dependencies:
+- Unlocked Windows desktop session on `WinSta0\Default`.
+- Interactive user session with permission to run `python tests\interactive_phase6_vision_acceptance.py --with-bedrock`.
+- AWS credentials/profile `tars` with Bedrock InvokeModel/Converse permissions in `ap-south-1`.
+- Physical microphone and speaker for voice acceptance.
+- Optional Google Calendar API enablement on GCP project `811131216494`.
+
+### 18.2 Blocker Classification
+
+| Requirement | Status | Reason |
+|---|---|---|
+| Interactive desktop acceptance | BLOCKED | Sandbox cannot access physical desktop |
+| Live vision validation | BLOCKED | Requires unlocked desktop and live image workload |
+| Live Bedrock failure simulations | BLOCKED | Requires controlled live AWS fault injection |
+| Live multi-step workflow validation | BLOCKED | Requires unlocked desktop and live application interaction |
+| Cost hard-cap | PASS | Implemented and unit-tested |
+| Groq rollback (in-process) | PASS | Verified by sequential provider execution |
+| Full regression suite | PASS | 270 tests OK |
+
+### 18.3 Final Decision
+
+**NO-GO remains in effect.**
+
+The implementation is substantially complete and internally validated, but the four remaining acceptance categories require a real interactive Windows desktop and live AWS execution environment. No fabricated evidence has been recorded.
