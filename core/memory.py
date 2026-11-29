@@ -323,7 +323,7 @@ class MemoryStore:
         seen = set()
         out = []
         for _, entry in scored[start:end]:
-            key = (entry.get("role"), entry.get("content"))
+            key = (entry.get("timestamp"), entry.get("role"), entry.get("content"))
             if key in seen:
                 continue
             seen.add(key)
@@ -564,9 +564,18 @@ class MemoryStore:
 
     def export_backup(self, path: str, confirm: bool = False) -> None:
         self._ensure_open()
-        # Path validation
         p = Path(path)
-        if ".." in p.parts:
+        # Reject symlinks
+        if p.exists() and p.is_symlink():
+            raise ValueError("Symlink backup paths are not allowed.")
+        if p.is_symlink():
+            raise ValueError("Symlink backup paths are not allowed.")
+        # Resolve and reject traversal
+        try:
+            resolved = p.resolve()
+        except Exception as e:
+            raise ValueError(f"Invalid backup path: {e}")
+        if ".." in p.parts or ".." in resolved.parts:
             raise ValueError("Path traversal not allowed in backup path.")
         if p.exists() and not confirm:
             raise ValueError("Backup file exists; pass confirm=True to overwrite.")
@@ -581,13 +590,20 @@ class MemoryStore:
                 "integrity_check": self._conn.execute("PRAGMA integrity_check;").fetchone()[0],
                 "tables": {},
             }
+            expected_cols = {
+                "conversation_history": ["id", "timestamp", "role", "content", "tool_calls"],
+                "user_memories": ["key", "value", "updated_at"],
+                "working_context": ["scope", "payload", "updated_at"],
+                "task_snapshots": ["id", "timestamp", "request", "objective", "plan_source", "success", "steps_json", "context_json"],
+                "active_task_checkpoints": ["task_id", "updated_at", "request", "objective", "state_json", "status"],
+            }
             for table in ("conversation_history", "user_memories", "working_context", "task_snapshots", "active_task_checkpoints"):
                 cols = [r[1] for r in self._conn.execute(f"PRAGMA table_info({table});").fetchall()]
                 rows = self._conn.execute(f"SELECT * FROM {table}").fetchall()
                 data["tables"][table] = {"columns": cols, "rows": [list(r) for r in rows]}
 
         # Atomic write
-        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp = p.with_name(p.name + ".tmp")
         try:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f, default=str)
@@ -607,8 +623,14 @@ class MemoryStore:
         if not confirm:
             raise ValueError("restore_backup requires confirm=True.")
         p = Path(path)
+        if p.exists() and p.is_symlink():
+            raise ValueError("Symlink backup paths are not allowed.")
         if ".." in p.parts:
             raise ValueError("Path traversal not allowed in backup path.")
+        try:
+            p.resolve()
+        except Exception as e:
+            raise ValueError(f"Invalid backup path: {e}")
         if not p.exists():
             raise ValueError("Backup file does not exist.")
         with open(p, "r", encoding="utf-8") as f:
@@ -625,16 +647,28 @@ class MemoryStore:
         if not required.issubset(set(data["tables"].keys())):
             raise ValueError("Backup missing required tables.")
 
+        expected_cols = {
+            "conversation_history": ["id", "timestamp", "role", "content", "tool_calls"],
+            "user_memories": ["key", "value", "updated_at"],
+            "working_context": ["scope", "payload", "updated_at"],
+            "task_snapshots": ["id", "timestamp", "request", "objective", "plan_source", "success", "steps_json", "context_json"],
+            "active_task_checkpoints": ["task_id", "updated_at", "request", "objective", "state_json", "status"],
+        }
+        for table in required:
+            info = data["tables"].get(table, {})
+            cols = info.get("columns", [])
+            if cols and cols != expected_cols[table]:
+                raise ValueError(f"Incompatible schema for table {table}.")
+
         # Transactional restore
         with self._lock, self._transaction():
             for table in required:
                 self._conn.execute(f"DELETE FROM {table}")
-            # Insert rows back (best-effort by column order)
             for table in required:
                 info = data["tables"].get(table, {})
-                cols = info.get("columns", [])
+                cols = info.get("columns", []) or expected_cols[table]
                 rows = info.get("rows", [])
-                if not cols or not rows:
+                if not rows:
                     continue
                 placeholders = ",".join("?" for _ in cols)
                 colnames = ",".join(cols)
