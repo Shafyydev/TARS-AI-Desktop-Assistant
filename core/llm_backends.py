@@ -12,6 +12,12 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core.vision import (
+    PreparedImage,
+    detect_vision_capability,
+    prepare_image_payload,
+)
+
 logger = logging.getLogger("TARS.LLM")
 
 BEDROCK_DEFAULT_REGION = "ap-south-1"
@@ -324,10 +330,65 @@ def _has_local_aws_credential_source(profile_name: Optional[str] = None) -> bool
     return False
 
 
+def to_bedrock_image_block(
+    image_path: str | Path,
+    *,
+    max_edge: int = 1280,
+    max_bytes: int = 400_000,
+    use_cache: bool = True,
+) -> Tuple[Optional[Dict[str, Any]], Optional[PreparedImage], Optional[str]]:
+    """Builds a Bedrock Converse ``image`` content block from a screenshot file."""
+    prepared, err = prepare_image_payload(
+        image_path,
+        max_edge=max_edge,
+        max_bytes=max_bytes,
+        use_cache=use_cache,
+    )
+    if prepared is None:
+        return None, None, err
+    block = {
+        "image": {
+            "format": prepared.fmt,
+            "source": {"bytes": prepared.data},
+        }
+    }
+    return block, prepared, None
+
+
 class BaseLLMBackend(ABC):
     """Consistent backend interface decoupling orchestration/safety from API protocols."""
 
     provider_name: str = ""
+
+    def vision_capabilities(self) -> Dict[str, Any]:
+        """Returns explicit multimodal image capability metadata for this backend/model."""
+        model = getattr(self, "model_id", None) or getattr(self, "model", "")
+        return detect_vision_capability(self.provider_name, model)
+
+    def supports_vision(self) -> bool:
+        """True only when this backend + model is verified to accept image inputs."""
+        return bool(self.vision_capabilities().get("supports_vision", False))
+
+    def analyze_image(
+        self,
+        prompt: str,
+        image_path: str | Path,
+        *,
+        system_instruction: str = "",
+        max_tokens: int = 700,
+        timeout: float = 40.0,
+    ) -> Dict[str, Any]:
+        """Analyzes an image with this backend if vision-capable, else fails honestly."""
+        caps = self.vision_capabilities()
+        reason = caps.get("reason") or f"Provider '{self.provider_name}' does not support image inputs."
+        return {
+            "success": False,
+            "error_type": "vision_unsupported",
+            "provider": self.provider_name,
+            "model": caps.get("model", ""),
+            "error": reason,
+            "response": reason,
+        }
 
     @abstractmethod
     def available(self) -> bool:
@@ -565,17 +626,21 @@ class BedrockClaudeBackend(BaseLLMBackend):
         self,
         *,
         messages: List[Dict[str, Any]],
-        system_blocks: List[Dict[str, str]],
+        system_blocks: List[Dict[str, Any]],
         tool_config: Optional[Dict[str, Any]],
         timeout: float,
+        max_tokens: Optional[int] = None,
     ) -> Tuple[List[Dict[str, Any]], str, Dict[str, int]]:
         """Executes a single Bedrock Converse (or ConverseStream) turn and normalizes blocks."""
+        out_tokens = self.max_output_tokens
+        if max_tokens is not None:
+            out_tokens = max(128, min(int(max_tokens), self.max_output_tokens))
         kwargs: Dict[str, Any] = {
             "modelId": self.model_id,
             "messages": messages,
             "system": system_blocks,
             "inferenceConfig": {
-                "maxTokens": self.max_output_tokens,
+                "maxTokens": out_tokens,
                 "temperature": self.temperature,
             },
         }
@@ -642,6 +707,135 @@ class BedrockClaudeBackend(BaseLLMBackend):
         usage = dict(resp.get("usage") or {})
         return content_blocks, stop_reason, usage
 
+    def analyze_image(
+        self,
+        prompt: str,
+        image_path: str | Path,
+        *,
+        system_instruction: str = "",
+        max_tokens: int = 700,
+        timeout: float = 40.0,
+    ) -> Dict[str, Any]:
+        """Runs a single-turn multimodal image inspection via Bedrock Converse."""
+        caps = self.vision_capabilities()
+        if not caps.get("supports_vision"):
+            reason = caps.get("reason") or f"Model '{self.model_id}' does not support vision."
+            return {
+                "success": False,
+                "error_type": "vision_unsupported",
+                "provider": self.provider_name,
+                "model": self.model_id,
+                "region": self.region,
+                "error": reason,
+                "response": reason,
+            }
+        if not self.available():
+            reason = self.unavailable_reason()
+            return {
+                "success": False,
+                "error_type": "backend_unavailable",
+                "provider": self.provider_name,
+                "model": self.model_id,
+                "region": self.region,
+                "error": reason,
+                "response": f"LLM unavailable: {reason}.",
+            }
+
+        img_blk, prepared, img_err = to_bedrock_image_block(image_path)
+        if img_blk is None or prepared is None:
+            return {
+                "success": False,
+                "error_type": "invalid_image",
+                "provider": self.provider_name,
+                "model": self.model_id,
+                "region": self.region,
+                "error": img_err or "Invalid image file.",
+                "response": img_err or "Invalid image file.",
+            }
+
+        clean_prompt = (prompt or "").strip() or "Describe what is visible on this screen."
+        clean_sys = (system_instruction or "").strip() or (
+            "You are TARS visual desktop inspector. Be accurate, factual, and report only what is clearly visible."
+        )
+        t_start = time.perf_counter()
+        try:
+            content_blocks, _stop_reason, usage = self._call_converse_once(
+                messages=[{
+                    "role": "user",
+                    "content": [img_blk, {"text": clean_prompt}],
+                }],
+                system_blocks=[{"text": clean_sys}],
+                tool_config=None,
+                timeout=timeout,
+                max_tokens=max_tokens,
+            )
+            text_parts = [
+                b["text"]
+                for b in content_blocks
+                if isinstance(b, dict) and isinstance(b.get("text"), str) and b["text"].strip()
+            ]
+            answer = "\n".join(text_parts).strip()
+            in_tok = int(usage.get("inputTokens") or 0)
+            out_tok = int(usage.get("outputTokens") or 0)
+            cr_tok = int(usage.get("cacheReadInputTokens") or 0)
+            cw_tok = int(usage.get("cacheWriteInputTokens") or 0)
+            usage_dict: Dict[str, Any] = {
+                "input_tokens": in_tok,
+                "output_tokens": out_tok,
+                "total_tokens": in_tok + cr_tok + cw_tok + out_tok,
+            }
+            if cr_tok or cw_tok:
+                usage_dict["cache_read_input_tokens"] = cr_tok
+                usage_dict["cache_write_input_tokens"] = cw_tok
+            cost = estimate_cost_usd(
+                in_tok,
+                out_tok,
+                self.input_cost_per_1m_usd,
+                self.output_cost_per_1m_usd,
+                cache_read_input_tokens=cr_tok,
+                cache_write_input_tokens=cw_tok,
+            )
+            latency_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
+            logger.info(
+                "BedrockVision(%s) %dx%d %s in=%d out=%d cost=$%.6f latency=%.1fms",
+                self.model_id,
+                prepared.width,
+                prepared.height,
+                prepared.fmt,
+                in_tok,
+                out_tok,
+                cost,
+                latency_ms,
+            )
+            return {
+                "success": bool(answer),
+                "analysis": answer,
+                "response": answer,
+                "usage": usage_dict,
+                "estimated_cost_usd": cost,
+                "latency_ms": latency_ms,
+                "provider": self.provider_name,
+                "model": self.model_id,
+                "region": self.region,
+                "image": prepared.metadata_dict(),
+                **({} if answer else {"error": "Model returned an empty vision response.", "error_type": "empty_response"}),
+            }
+        except Exception as exc:
+            info = classify_bedrock_exception(exc, self.model_id, self.region)
+            if info["rate_limited"]:
+                self.mark_quota_exhausted(60.0)
+            return {
+                "success": False,
+                "error_type": info["error_type"],
+                "error": info["details"],
+                "response": f"Vision analysis unavailable: {info['short_reason']}.",
+                "latency_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+                "provider": self.provider_name,
+                "model": self.model_id,
+                "region": self.region,
+                "image": prepared.metadata_dict(),
+            }
+
     def run_tool_loop(
         self,
         prompt: str,
@@ -654,6 +848,8 @@ class BedrockClaudeBackend(BaseLLMBackend):
         max_iterations: int = 5,
         timeout: float = 40.0,
         *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
         loop_guard_fn: Optional[Callable[[str, Dict[str, Any], Any, Dict[str, int]], Optional[Dict[str, Any]]]] = None,
         bare_send_stopwords: Optional[Any] = None,
         with_history_summary: Optional[Callable[[str, Dict[str, Any]], str]] = None,
@@ -700,6 +896,29 @@ class BedrockClaudeBackend(BaseLLMBackend):
             tool_config = None
 
         messages = normalize_converse_messages(history, prompt, with_history_summary=with_history_summary)
+        seen_image_hashes: set[str] = set()
+        vision_supported = self.supports_vision()
+        if image_paths and not vision_supported:
+            reason = self.vision_capabilities().get("reason") or f"Model '{self.model_id}' does not support image inputs."
+            return {
+                "success": False,
+                "error_type": "vision_unsupported",
+                "provider": self.provider_name,
+                "model": self.model_id,
+                "region": self.region,
+                "response": reason,
+                "error": reason,
+                "steps": [],
+            }
+        if image_paths and vision_supported and messages and messages[-1].get("role") == "user":
+            img_blocks: List[Dict[str, Any]] = []
+            for img_p in image_paths:
+                img_blk, prep, _ = to_bedrock_image_block(img_p)
+                if img_blk is not None and prep is not None and prep.source_sha256 not in seen_image_hashes:
+                    seen_image_hashes.add(prep.source_sha256)
+                    img_blocks.append(img_blk)
+            if img_blocks:
+                messages[-1]["content"] = img_blocks + list(messages[-1].get("content") or [])
 
         from tools.verification import is_task_cancelled
 
@@ -849,10 +1068,32 @@ class BedrockClaudeBackend(BaseLLMBackend):
                     if not isinstance(safe_json, dict):
                         safe_json = {"result": safe_json}
                     is_err = isinstance(result, dict) and result.get("success") is False
+                    tb_content: List[Dict[str, Any]] = [{"json": safe_json}]
+                    if attach_tool_images and vision_supported and isinstance(result, dict) and not is_err:
+                        shot_candidate = result.get("screenshot_path") or (
+                            result.get("filepath")
+                            if tool_name in {"take_screenshot", "inspect_screen", "describe_screen", "visual_verify"}
+                            else None
+                        )
+                        if isinstance(shot_candidate, str) and shot_candidate.strip():
+                            img_blk, prep, _ = to_bedrock_image_block(shot_candidate)
+                            if img_blk is not None and prep is not None:
+                                if prep.source_sha256 not in seen_image_hashes:
+                                    seen_image_hashes.add(prep.source_sha256)
+                                    safe_json = {
+                                        **safe_json,
+                                        "vision_image_attached": True,
+                                        "image_dimensions": f"{prep.width}x{prep.height}",
+                                        "image_sha256": prep.source_sha256[:12],
+                                    }
+                                    tb_content = [{"json": safe_json}, img_blk]
+                                else:
+                                    safe_json = {**safe_json, "vision_image_unchanged_deduped": True}
+                                    tb_content = [{"json": safe_json}]
                     tool_result_blocks.append({
                         "toolResult": {
                             "toolUseId": tc_id,
-                            "content": [{"json": safe_json}],
+                            "content": tb_content,
                             "status": "error" if is_err else "success",
                         }
                     })
@@ -943,6 +1184,27 @@ class OpenAICompatibleBackend(BaseLLMBackend):
         self._owner = llm_provider
         self.provider_name = str(getattr(llm_provider, "provider", "groq") or "groq")
 
+    def vision_capabilities(self) -> Dict[str, Any]:
+        model = str(getattr(self._owner, "model", "") or "")
+        return detect_vision_capability(self.provider_name, model)
+
+    def analyze_image(
+        self,
+        prompt: str,
+        image_path: str | Path,
+        *,
+        system_instruction: str = "",
+        max_tokens: int = 700,
+        timeout: float = 30.0,
+    ) -> Dict[str, Any]:
+        return self._owner.analyze_image(
+            prompt=prompt,
+            image_path=image_path,
+            system_instruction=system_instruction,
+            max_tokens=max_tokens,
+            timeout=timeout,
+        )
+
     def available(self) -> bool:
         return bool(getattr(self._owner, "client", None)) and time.time() >= float(
             getattr(self._owner, "_quota_exhausted_until", 0.0)
@@ -970,6 +1232,9 @@ class OpenAICompatibleBackend(BaseLLMBackend):
         on_status: Optional[Callable[[str], None]] = None,
         max_iterations: int = 5,
         timeout: float = 30.0,
+        *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
     ) -> Dict[str, Any]:
         return self._owner._run_openai_compatible_loop(
             prompt=prompt,
@@ -982,4 +1247,6 @@ class OpenAICompatibleBackend(BaseLLMBackend):
             max_iterations=max_iterations,
             timeout=timeout,
             provider_name=self.provider_name.upper(),
+            image_paths=image_paths,
+            attach_tool_images=attach_tool_images,
         )

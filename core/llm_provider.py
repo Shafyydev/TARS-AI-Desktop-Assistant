@@ -413,9 +413,149 @@ class LLMProvider:
                 "provider": prov,
                 "model": probe.model,
                 "available": avail,
+                "supports_vision": probe.supports_vision(),
                 "reason": "" if avail else probe.unavailable_reason(),
             })
         return statuses
+
+    def capabilities(self) -> Dict[str, Any]:
+        """Returns explicit multimodal and provider capabilities for the active backend/model."""
+        from core.vision import detect_vision_capability
+
+        if self._backend is not None and self.provider == "bedrock":
+            return self._backend.vision_capabilities()
+        return detect_vision_capability(self.provider, self.model)
+
+    def supports_vision(self) -> bool:
+        """True only when the active provider + model genuinely accepts image inputs."""
+        return bool(self.capabilities().get("supports_vision", False))
+
+    def analyze_image(
+        self,
+        prompt: str,
+        image_path: str | Path,
+        *,
+        system_instruction: str = "",
+        max_tokens: int = 700,
+        timeout: float = 35.0,
+    ) -> Dict[str, Any]:
+        """
+        Analyzes an image using the configured LLM provider when vision-capable.
+        Fails explicitly on text-only models instead of fabricating multimodal understanding.
+        """
+        caps = self.capabilities()
+        if not caps.get("supports_vision"):
+            reason = caps.get("reason") or f"Provider '{self.provider}' model '{self.model}' does not support vision."
+            return {
+                "success": False,
+                "error_type": "vision_unsupported",
+                "provider": self.provider,
+                "model": self.model,
+                "error": reason,
+                "response": reason,
+            }
+
+        if not self.available():
+            reason = self.unavailable_reason() or "API key or credentials not configured"
+            return {
+                "success": False,
+                "error_type": "provider_unavailable",
+                "provider": self.provider,
+                "model": self.model,
+                "error": reason,
+                "response": f"LLM unavailable: {reason}.",
+            }
+
+        if self.provider == "bedrock":
+            if self._backend is None:
+                self._init_client()
+            if self.client is not None and self._backend is not None and self._backend.client is None:
+                self._backend.client = self.client
+            assert self._backend is not None
+            return self._backend.analyze_image(
+                prompt=prompt,
+                image_path=image_path,
+                system_instruction=system_instruction,
+                max_tokens=max_tokens,
+                timeout=timeout,
+            )
+
+        from core.vision import prepare_image_payload
+
+        prepared, img_err = prepare_image_payload(image_path)
+        if prepared is None:
+            return {
+                "success": False,
+                "error_type": "invalid_image",
+                "provider": self.provider,
+                "model": self.model,
+                "error": img_err or "Invalid image file.",
+                "response": img_err or "Invalid image file.",
+            }
+
+        clean_sys = (system_instruction or "").strip() or (
+            "You are TARS visual desktop inspector. Describe only what is factually visible."
+        )
+        t_start = time.perf_counter()
+        try:
+            resp = self.client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": clean_sys},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "image_url", "image_url": {"url": prepared.to_data_uri()}},
+                            {"type": "text", "text": (prompt or "").strip() or "Describe this screen."},
+                        ],
+                    },
+                ],
+                max_tokens=max(128, min(int(max_tokens), 2048)),
+                timeout=timeout,
+            )
+            if not resp.choices or not resp.choices[0].message.content:
+                return {
+                    "success": False,
+                    "error_type": "empty_response",
+                    "provider": self.provider,
+                    "model": self.model,
+                    "error": f"{self.provider} returned an empty vision response.",
+                    "latency_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+                    "image": prepared.metadata_dict(),
+                }
+            text = str(resp.choices[0].message.content).strip()
+            usage_obj = getattr(resp, "usage", None)
+            in_tok = int(getattr(usage_obj, "prompt_tokens", 0) or 0) if usage_obj is not None else 0
+            out_tok = int(getattr(usage_obj, "completion_tokens", 0) or 0) if usage_obj is not None else 0
+            return {
+                "success": True,
+                "analysis": text,
+                "response": text,
+                "usage": {
+                    "input_tokens": in_tok,
+                    "output_tokens": out_tok,
+                    "total_tokens": in_tok + out_tok,
+                },
+                "latency_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+                "provider": self.provider,
+                "model": self.model,
+                "image": prepared.metadata_dict(),
+            }
+        except Exception as exc:
+            err_msg = str(exc)
+            _log_provider_exception(f"{self.provider} vision execution failed with '{self.model}'", exc)
+            if "429" in err_msg or "rate limit" in err_msg.lower():
+                self.mark_quota_exhausted(60.0)
+            return {
+                "success": False,
+                "error_type": "vision_request_failed",
+                "provider": self.provider,
+                "model": self.model,
+                "error": err_msg,
+                "response": f"Vision analysis unavailable: {err_msg.splitlines()[0][:90]}.",
+                "latency_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+                "image": prepared.metadata_dict(),
+            }
 
     @staticmethod
     def _finalize_loop_reply(
@@ -456,12 +596,14 @@ class LLMProvider:
         user_preferences: Optional[Dict[str, Any]] = None,
         on_status: Optional[Callable[[str], None]] = None,
         max_iterations: int = 5,
-        timeout: float = 25.0
+        timeout: float = 25.0,
+        *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
     ) -> Optional[Dict[str, Any]]:
         """
-        Executes a closed-loop multi-step ReAct agent using Gemini's native tool calling.
-        Executes tools iteratively, feeds outcomes back into the model, and extracts
-        the final synthesized answer and executed steps.
+        Executes a closed-loop multi-step ReAct agent using native tool calling.
+        Supports multimodal image inputs when the active provider/model allows them.
         """
         if not self.available():
             if self._backend is not None and self.provider == "bedrock":
@@ -483,17 +625,20 @@ class LLMProvider:
         if self.provider == "bedrock":
             return self._run_bedrock_tool_agent_loop(
                 prompt, system_instruction, tools_list, tool_executor,
-                history, user_preferences, on_status, max_iterations, timeout
+                history, user_preferences, on_status, max_iterations, timeout,
+                image_paths=image_paths, attach_tool_images=attach_tool_images,
             )
         elif self.provider == "nvidia":
             return self._run_nvidia_tool_agent_loop(
                 prompt, system_instruction, tools_list, tool_executor,
-                history, user_preferences, on_status, max_iterations, timeout
+                history, user_preferences, on_status, max_iterations, timeout,
+                image_paths=image_paths, attach_tool_images=attach_tool_images,
             )
         elif self.provider == "groq":
             return self._run_groq_tool_agent_loop(
                 prompt, system_instruction, tools_list, tool_executor,
-                history, user_preferences, on_status, max_iterations, timeout
+                history, user_preferences, on_status, max_iterations, timeout,
+                image_paths=image_paths, attach_tool_images=attach_tool_images,
             )
 
         return {
@@ -514,6 +659,9 @@ class LLMProvider:
         on_status: Optional[Callable[[str], None]] = None,
         max_iterations: int = 5,
         timeout: float = 40.0,
+        *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
     ) -> Dict[str, Any]:
         """Runs multi-turn ReAct tool calling loop via Amazon Bedrock Converse API."""
         if self._backend is None:
@@ -531,6 +679,8 @@ class LLMProvider:
             on_status=on_status,
             max_iterations=max_iterations,
             timeout=timeout,
+            image_paths=image_paths,
+            attach_tool_images=attach_tool_images,
             loop_guard_fn=_loop_guard,
             bare_send_stopwords=_BARE_SEND_STOPWORDS,
             with_history_summary=self._with_history_summary,
@@ -606,8 +756,27 @@ class LLMProvider:
         max_iterations: int = 5,
         timeout: float = 30.0,
         provider_name: str = "OpenRouter",
+        *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
     ) -> Dict[str, Any]:
-        """Runs multi-turn ReAct tool calling loop using OpenAI-compatible API (OpenRouter/OmniRoute)."""
+        """Runs multi-turn ReAct tool calling loop using OpenAI-compatible API (Groq/NVIDIA/OpenRouter)."""
+        from core.vision import detect_vision_capability, prepare_image_payload
+
+        vision_caps = detect_vision_capability(provider_name.lower(), self.model)
+        vision_supported = bool(vision_caps.get("supports_vision"))
+        if image_paths and not vision_supported:
+            reason = vision_caps.get("reason") or f"Model '{self.model}' on {provider_name} does not support image inputs."
+            return {
+                "success": False,
+                "error_type": "vision_unsupported",
+                "provider": provider_name.lower(),
+                "model": self.model,
+                "response": reason,
+                "error": reason,
+                "steps": [],
+            }
+
         if user_preferences:
             facts = "\n".join(f"- {key}: {value}" for key, value in user_preferences.items())
             system_instruction = f"{system_instruction}\n\n[USER PREFERENCES & STORED FACTS]\n{facts}"
@@ -628,7 +797,19 @@ class LLMProvider:
 
         if len(messages) > 1 and messages[-1].get("role") == "user" and messages[-1].get("content") == prompt:
             messages.pop()
-        messages.append({"role": "user", "content": prompt})
+
+        seen_image_hashes: set[str] = set()
+        if image_paths and vision_supported:
+            user_parts: List[Dict[str, Any]] = []
+            for img_p in image_paths:
+                prep, _ = prepare_image_payload(img_p)
+                if prep is not None and prep.source_sha256 not in seen_image_hashes:
+                    seen_image_hashes.add(prep.source_sha256)
+                    user_parts.append({"type": "image_url", "image_url": {"url": prep.to_data_uri()}})
+            user_parts.append({"type": "text", "text": prompt})
+            messages.append({"role": "user", "content": user_parts if len(user_parts) > 1 else prompt})
+        else:
+            messages.append({"role": "user", "content": prompt})
 
         tool_schemas = [self._openai_tool_schema(function) for function in tools_list] if tools_list else []
         steps: List[Dict[str, Any]] = []
@@ -741,6 +922,7 @@ class LLMProvider:
                     res_obj.update(_usage_meta())
                     return res_obj
 
+                pending_tool_images: List[Dict[str, Any]] = []
                 for tc_idx, tc in enumerate(tool_calls):
                     tc_id = getattr(tc, "id", None) or f"call_{tc_idx}"
                     tool_name = tc.function.name
@@ -792,6 +974,20 @@ class LLMProvider:
 
                     result = tool_executor(tool_name, tool_args)
                     steps.append({"tool": tool_name, "args": tool_args, "result": result})
+                    if attach_tool_images and vision_supported and isinstance(result, dict) and result.get("success") is not False:
+                        shot_cand = result.get("screenshot_path") or (
+                            result.get("filepath")
+                            if tool_name in {"take_screenshot", "inspect_screen", "describe_screen", "visual_verify"}
+                            else None
+                        )
+                        if isinstance(shot_cand, str) and shot_cand.strip():
+                            prep, _ = prepare_image_payload(shot_cand)
+                            if prep is not None and prep.source_sha256 not in seen_image_hashes:
+                                seen_image_hashes.add(prep.source_sha256)
+                                pending_tool_images.append({
+                                    "type": "image_url",
+                                    "image_url": {"url": prep.to_data_uri()},
+                                })
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tc_id,
@@ -816,6 +1012,12 @@ class LLMProvider:
                             }
                     else:
                         failed_calls.pop(call_key, None)
+
+                if pending_tool_images:
+                    messages.append({
+                        "role": "user",
+                        "content": pending_tool_images + [{"type": "text", "text": "Latest desktop screenshot(s) attached for visual inspection."}],
+                    })
 
             # Fast exit: if a single tool succeeded with a useful message, avoid
             # an extra LLM round-trip whose only job is to rephrase it.
@@ -910,12 +1112,17 @@ class LLMProvider:
         on_status: Optional[Callable[[str], None]] = None,
         max_iterations: int = 5,
         timeout: float = 30.0,
+        *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
     ) -> Dict[str, Any]:
         """Runs multi-turn ReAct tool calling loop using the NVIDIA NIM API."""
         return self._run_openai_compatible_loop(
             prompt, system_instruction, tools_list, tool_executor,
             history, user_preferences, on_status, max_iterations, timeout,
-            provider_name="NVIDIA"
+            provider_name="NVIDIA",
+            image_paths=image_paths,
+            attach_tool_images=attach_tool_images,
         )
 
     def _run_groq_tool_agent_loop(
@@ -929,11 +1136,16 @@ class LLMProvider:
         on_status: Optional[Callable[[str], None]] = None,
         max_iterations: int = 5,
         timeout: float = 30.0,
+        *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
     ) -> Dict[str, Any]:
         """Runs multi-turn ReAct tool calling loop using the Groq API."""
         return self._run_openai_compatible_loop(
             prompt, system_instruction, tools_list, tool_executor,
             history, user_preferences, on_status, max_iterations, timeout,
-            provider_name="Groq"
+            provider_name="Groq",
+            image_paths=image_paths,
+            attach_tool_images=attach_tool_images,
         )
 
