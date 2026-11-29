@@ -691,8 +691,8 @@ class TestRegressionFixes(unittest.TestCase):
 
             with patch.dict(os.environ, {"AI_PROVIDER": "nvidia", "AI_MODEL": "wrong-model"}, clear=False):
                 default_llm = LLMProvider()
-                self.assertEqual(default_llm.provider, "groq")
-                self.assertEqual(default_llm.model, GROQ_DEFAULT_MODEL)
+                self.assertEqual(default_llm.provider, "bedrock")
+                self.assertEqual(default_llm.model, "global.anthropic.claude-opus-4-5-20251101-v1:0")
 
     def test_bedrock_max_output_tokens_clamped_and_inference_config(self):
         from core.llm_backends import BedrockClaudeBackend

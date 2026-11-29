@@ -1571,6 +1571,8 @@ class TaskOrchestrator:
 
             # Fail over across secondary configured providers only when zero tool side effects occurred
             for fallback in self._get_fallback_providers():
+                if self.cost_guard.limit_usd > 0 and (self.cost_guard.spent() + self.cost_guard.reserved()) >= self.cost_guard.limit_usd:
+                    break
                 fb_supports_vision = bool(
                     callable(getattr(fallback, "supports_vision", None)) and fallback.supports_vision()
                 )
@@ -1609,12 +1611,12 @@ class TaskOrchestrator:
                         plan_source=f"fallback:{fallback.provider}",
                     )
 
-            if primary_error_result:
-                return self._finalize_task(
-                    task_state,
-                    self._honest_llm_result(primary_error_result, request),
-                    plan_source=f"llm_error:{self.llm.provider}",
-                )
+                if primary_error_result:
+                    return self._finalize_task(
+                        task_state,
+                        self._honest_llm_result(primary_error_result, request),
+                        plan_source=f"llm_error:{self.llm.provider}",
+                    )
 
         finally:
             self.llm = previous_llm

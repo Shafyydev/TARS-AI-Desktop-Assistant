@@ -12,19 +12,20 @@ personality:
   conciseness: true    # Keep spoken answers under 2 sentences unless requested
 
 llm:
-  provider: "groq"   # Options: "bedrock" | "groq" | "nvidia" (keep groq default until Bedrock verified)
-  model: "openai/gpt-oss-20b"  # Groq
-  fallback_providers: ["nvidia"]  # Keep Groq->NVIDIA only; do not auto-switch to Bedrock Opus yet
-  fallback_models: ["nvidia/nemotron-3.5-lightning-30b-a3b"]
+  provider: "bedrock"   # Primary: Claude Opus via AWS Bedrock
+  model: "global.anthropic.claude-opus-4-5-20251101-v1:0"  # Bedrock Claude Opus
+  fallback_providers: ["groq"]  # Automatic fallback: Groq
+  fallback_models: ["openai/gpt-oss-20b"]
   routing:
     enabled: true
-    default_provider: "groq"
+    default_provider: "bedrock"
     complex_provider: "bedrock"
-    complex_task_routing: false   # Opt-in only; Bedrock remains non-default
+    complex_task_routing: true
     vision_provider: "bedrock"
-    vision_routing: false         # Enable only after dedicated vision validation
+    vision_routing: true
     complexity_threshold: 60
     max_cost_per_task_usd: 0.10
+    max_budget_usd: 0.0          # 0 = no global hard cap; set >0 to enforce operational budget
     fallback_policy: "configured" # none | configured
   temperature: 0.3
   max_output_tokens: 2048

@@ -103,7 +103,7 @@ class TestPhase9To11Hardening(unittest.TestCase):
 
         ok_res = validate_startup_config()
         self.assertTrue(ok_res["valid"])
-        self.assertEqual(ok_res["summary"]["provider"], "groq")
+        self.assertEqual(ok_res["summary"]["provider"], "bedrock")
 
         bad_cfg = self.tmp / "bad.yaml"
         bad_cfg.write_text("llm:\n  provider: unknown_llm\n  model: ''\n", encoding="utf-8")

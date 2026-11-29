@@ -538,7 +538,7 @@ class TestConfirmationGate(unittest.TestCase):
 
     def test_llm_provider_error_surfacing(self):
         from core.llm_provider import LLMProvider
-        provider = LLMProvider()
+        provider = LLMProvider(provider="groq")
         # Force client to None
         provider.client = None
         res = provider.run_tool_agent_loop(

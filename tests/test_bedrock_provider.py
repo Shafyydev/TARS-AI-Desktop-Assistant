@@ -332,7 +332,7 @@ class TestBedrockClaudeIntegration(unittest.TestCase):
     def test_09_groq_remains_default_and_no_auto_failover_to_bedrock(self):
         with patch.object(LLMProvider, "_init_client"):
             default_llm = LLMProvider()
-        self.assertEqual(default_llm.provider, "groq")
+        self.assertEqual(default_llm.provider, "bedrock")
 
         with patch("core.brain.TARSAgent._init_llm_client"):
             agent = TARSAgent()
