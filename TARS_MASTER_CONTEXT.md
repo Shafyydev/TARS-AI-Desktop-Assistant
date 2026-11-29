@@ -984,3 +984,72 @@ The controlled multi-provider routing architecture is implemented, tested, and l
 7. Routing decisions are observable and testable.
 
 Status: accepted for continued controlled evaluation, not promoted to global production default.
+---
+
+## 15. Claude Opus Production Promotion Decision (2026-11-29)
+
+### 15.1 Decision
+
+**NO-GO for promoting Claude Opus to the primary production provider at this time.**
+
+Groq remains the production default. Bedrock remains available only through explicit opt-in routing.
+
+### 15.2 Evidence Summary
+
+Verified:
+- Bedrock credentials and access checks pass.
+- Claude Opus global inference profile is accessible.
+- Bedrock completed two representative live tool tasks successfully.
+- Bedrock completed safe request and Notepad launch tests successfully.
+- Controlled routing is implemented, tested, and documented.
+- Full regression suite passes: 265 tests OK.
+- No silent fallback occurs under configured policy.
+
+Not verified:
+- Large-sample tool-call reliability.
+- Multi-step desktop automation through Bedrock.
+- WhatsApp contextual workflows through Bedrock.
+- Browser automation through Bedrock.
+- Live Bedrock timeout/throttling/failure recovery.
+- Rollback from a changed production default.
+- Cost behavior under sustained load.
+- Vision workflows through Bedrock.
+
+### 15.3 Exact Blockers
+
+1. **Insufficient live benchmark sample.** Only two representative tool tasks were executed through Bedrock.
+2. **No live multi-step workflow validation.** Desktop, browser, and WhatsApp automation through Bedrock were not exercised end-to-end.
+3. **No live fallback simulation.** Timeouts, throttling, authentication failures, and unavailable models were not tested against Bedrock in a live environment.
+4. **Cost controls are configuration-level only.** `max_cost_per_task_usd` influences routing but actual per-request spend is not hard-enforced.
+5. **Branch divergence.** `master` contains newer WhatsApp stateful work not integrated into `feat/bedrock-claude`.
+6. **Interactive desktop acceptance blocked.** Bedrock vision and desktop acceptance require unlocked `WinSta0\Default`.
+7. **Vision routing unvalidated.** Vision routing remains disabled.
+8. **Heuristic complexity classifier unbenchmarked.** Misclassification risk is not quantified.
+9. **No default-switch rollback test.** Changing and restoring the production default has not been tested.
+
+### 15.4 Required Fixes Before Re-Evaluation
+
+- Expand live Bedrock benchmark to at least 30 representative TARS tasks across conversation, desktop automation, WhatsApp, browser, and failure scenarios.
+- Execute multi-step and contextual workflows through Bedrock with recorded provider/model identifiers.
+- Run live Bedrock failure simulations for timeout, throttling, auth failure, and model unavailability.
+- Implement and test hard cost enforcement or a documented budget gate.
+- Reconcile `master` and `feat/bedrock-claude`.
+- Complete interactive desktop acceptance on unlocked `WinSta0\Default`.
+- Validate vision routing with actual supported vision workloads.
+- Benchmark and tune complexity classification.
+- Test default-provider change and rollback in a controlled environment.
+
+### 15.5 Production Migration Plan (Pending Evidence)
+
+If all blockers are resolved:
+1. Enable Bedrock routing for complex tasks in a staging configuration.
+2. Run full acceptance suite and live benchmarks.
+3. Compare success rate, latency, cost, and failure rate against Groq.
+4. Obtain explicit approval.
+5. Change `llm.provider` to `bedrock` only after documented evidence.
+6. Retain Groq as immediate rollback provider.
+7. Monitor cost and reliability before considering Groq removal.
+
+### 15.6 Final Assessment
+
+Claude Opus through AWS Bedrock is available and promising, but it is not yet proven across the complete TARS execution pipeline. The decision is **NO-GO** until the listed blockers and required fixes are completed and evidenced.
