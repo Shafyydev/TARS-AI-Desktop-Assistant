@@ -599,3 +599,25 @@ def web_search(query: str, max_results: int = 5) -> Dict[str, Any]:
         return _run_with_browser_recovery(_web_search)
     except Exception as exc:
         return {"success": False, "error": f"Web search failed: {exc}"}
+
+
+def browser_wait_for_selector(selector, timeout=10):
+    """Waits for a CSS/XPath selector to appear in the active page."""
+    global _page
+    if _page is None or _page.is_closed():
+        return {"success": False, "error": "No active browser page."}
+    try:
+        _page.wait_for_selector(selector, timeout=max(1, int(timeout)) * 1000)
+        return {"success": True, "message": "Selector ready: " + str(selector)}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+def reset_browser_session():
+    """Closes and fully resets the browser session state."""
+    res = browser_close()
+    global _browser, _context, _page, _playwright, _browser_mode, _active_profile_dir
+    _browser = _context = _page = _playwright = None
+    _browser_mode = "disconnected"
+    _active_profile_dir = None
+    return res

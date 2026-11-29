@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 import threading
+from contextlib import contextmanager
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -65,6 +66,7 @@ class MemoryStore:
         self.db_path = db_path
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
+        self._conn.isolation_level = None
         self._init_db()
 
     def _init_db(self) -> None:
@@ -134,9 +136,23 @@ class MemoryStore:
                     ("schema_version", str(self.SCHEMA_VERSION)),
                 )
 
+    @contextmanager
+    def _transaction(self):
+        """Explicit BEGIN IMMEDIATE transaction with rollback on any exception."""
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self._conn.commit()
+        except Exception:
+            try:
+                self._conn.rollback()
+            except Exception:
+                pass
+            raise
+
     def add_message(self, role: str, content: str, tool_calls: Optional[List[Dict[str, Any]]] = None) -> None:
         """Appends a message to the conversation history thread-safely."""
-        with self._lock, self._conn:
+        with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute(
                 "INSERT INTO conversation_history (timestamp, role, content, tool_calls) VALUES (?, ?, ?, ?)",
@@ -164,7 +180,7 @@ class MemoryStore:
 
     def set_user_preference(self, key: str, value: Any) -> None:
         """Stores a persistent user preference or learned fact thread-safely."""
-        with self._lock, self._conn:
+        with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute(
                 "INSERT OR REPLACE INTO user_memories (key, value, updated_at) VALUES (?, ?, ?)",
@@ -220,13 +236,13 @@ class MemoryStore:
 
     def clear_history(self) -> None:
         """Clears short-term conversation history while keeping preferences."""
-        with self._lock, self._conn:
+        with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute("DELETE FROM conversation_history")
 
     def delete_user_preference(self, key: str) -> bool:
         """Deletes a persistent stored preference/fact by key."""
-        with self._lock, self._conn:
+        with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute("DELETE FROM user_memories WHERE key = ?", (key,))
             return cursor.rowcount > 0
@@ -253,7 +269,7 @@ class MemoryStore:
 
     def set_working_context(self, scope: str, payload: Dict[str, Any]) -> None:
         """Persists scoped working context (e.g. orchestrator directory/URL state) cleanly."""
-        with self._lock, self._conn:
+        with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute(
                 "INSERT OR REPLACE INTO working_context (scope, payload, updated_at) VALUES (?, ?, ?)",
@@ -276,7 +292,7 @@ class MemoryStore:
 
     def record_task_snapshot(self, task_dict: Dict[str, Any]) -> None:
         """Persists a completed/cancelled TaskState snapshot cleanly."""
-        with self._lock, self._conn:
+        with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute(
                 """
@@ -337,7 +353,7 @@ class MemoryStore:
 
     def save_task_checkpoint(self, task_id: str, task_dict: Dict[str, Any], status: str = "in_progress") -> None:
         """Persists live step-by-step TaskState progress for crash/restart recovery."""
-        with self._lock, self._conn:
+        with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute(
                 """
