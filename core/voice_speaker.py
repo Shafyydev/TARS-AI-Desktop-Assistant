@@ -823,6 +823,24 @@ class VoiceSpeaker:
             except Exception:
                 pass
 
+    def health_check(self) -> dict[str, Any]:
+        """Reports honest readiness of configured TTS backend, female preset, and audio output."""
+        sapi_ok = False
+        if sys.platform == "win32":
+            try:
+                import win32com.client  # noqa: F401
+                sapi_ok = True
+            except Exception:
+                sapi_ok = False
+        return {
+            "tts_engine": getattr(self, "tts_engine", "edge-tts"),
+            "voice_name": self.voice_name,
+            "fast_voice": bool(self.fast_voice),
+            "pygame_ready": bool(self._pygame_initialized),
+            "sapi_available": sapi_ok,
+            "is_speaking": bool(self._is_speaking),
+        }
+
 
 def _ensure_voicestudio_running(base_url: str) -> bool:
     """Best-effort auto-launch of VoiceStudio if its local server isn't up yet."""

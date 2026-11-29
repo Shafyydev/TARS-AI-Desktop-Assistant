@@ -121,6 +121,10 @@ class TARSAgent:
         "send_whatsapp_message", "send_message", "reply_to_message",
     })
 
+    GOOGLE_EXTERNAL_WRITE_TOOLS = frozenset({
+        "send_email", "create_calendar_event",
+    })
+
     WHATSAPP_ACTION_PERMISSIONS = WHATSAPP_ACTION_PERMISSIONS
 
     # Leading words that mean "send X Y" is not a WhatsApp message to a person.
@@ -138,6 +142,7 @@ class TARSAgent:
         DESTRUCTIVE_TOOLS
         | frozenset({"remember_fact", "forget_fact"})
         | WHATSAPP_EXTERNAL_WRITE_TOOLS
+        | GOOGLE_EXTERNAL_WRITE_TOOLS
     )
 
     # Tools whose output is text an attacker can control (web pages, email bodies,

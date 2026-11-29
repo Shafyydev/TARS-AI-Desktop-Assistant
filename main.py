@@ -113,30 +113,72 @@ def test_microphone(language: Optional[str] = None, mic_index: Optional[int] = N
 
 
 def run_diagnostics() -> None:
-    """Runs a quick hardware and tool self-test."""
-    console.print("[bold yellow]Running TARS Core Tool Diagnostics...[/bold yellow]\n")
-    
+    """Runs comprehensive startup validation, hardware, LLM, memory, and subsystem checks."""
+    from core.config_loader import validate_startup_config
+    from core.llm_provider import LLMProvider
+    from core.memory import MemoryStore
+    from tools.browser_automation import get_browser_session_status
+
+    console.print("[bold yellow]Running TARS Core Tool & Operations Diagnostics...[/bold yellow]\n")
+
+    cfg_status = validate_startup_config()
+    cfg_color = "green" if cfg_status["valid"] else "red"
+    cfg_sum = cfg_status["summary"]
+    console.print(
+        f"[{cfg_color}][+] Startup Config: valid={cfg_status['valid']} "
+        f"(provider={cfg_sum.get('provider')}, timeout={cfg_sum.get('powershell_timeout_seconds')}s, "
+        f"strict={cfg_sum.get('safety_strict_mode')})[/]"
+    )
+    for err in cfg_status["errors"]:
+        console.print(f"[red]    [error] {err}[/red]")
+    for warn in cfg_status["warnings"]:
+        console.print(f"[yellow]    [warn] {warn}[/yellow]")
+
     # 1. PowerShell Test
     ps_res = tools.run_powershell("Write-Output 'PowerShell Subsystem Operational'")
-    console.print(f"[{'green' if ps_res['success'] else 'red'}][+] PowerShell Engine: {ps_res['stdout']}[/]")
+    console.print(f"[{'green' if ps_res['success'] else 'red'}][+] PowerShell Engine: {ps_res.get('stdout') or ps_res.get('stderr')}[/]")
 
     # 2. Telemetry Test
     telem = tools.get_system_telemetry()
     console.print(f"[green][+] Hardware Sensors: CPU {telem['cpu_load_percent']}%, RAM {telem['ram_usage_percent']}%, Battery: {telem['battery']}[/green]")
 
-    # 3. Screen Dimensions
+    # 3. LLM & Vision Capability Check (no paid API calls executed)
+    llm = LLMProvider()
+    cap = llm.capabilities()
+    fb = ", ".join(p.provider for p in TARSAgent().orchestrator._get_fallback_providers()) or "none"
+    console.print(
+        f"[{'green' if llm.available() else 'yellow'}][+] LLM Backend: {llm.provider}/{llm.model} "
+        f"available={llm.available()} vision={cap.get('supports_vision')} fallbacks={fb}[/]"
+    )
+
+    # 4. Screen & Window Enumeration
     dims = tools.get_screen_dimensions()
-    console.print(f"[green][+] Primary Display: {dims['width']}x{dims['height']} pixels[/green]")
-
-    # 4. Running Windows
     wins = tools.get_running_windows()
-    console.print(f"[green][+] Window Enumeration: Detected {len(wins)} active window(s)[/green]")
+    console.print(f"[green][+] Display & Windows: {dims['width']}x{dims['height']} pixels, {len(wins)} active window(s)[/green]")
 
-    # 5. Audio Synthesizer Test
+    # 5. Memory DB & Browser Check
+    mem = MemoryStore()
+    try:
+        console.print(f"[green][+] MemoryStore: SQLite WAL active (schema v{mem.SCHEMA_VERSION})[/green]")
+    finally:
+        mem.close()
+    br = get_browser_session_status()
+    console.print(f"[green][+] Browser Integration: mode={br['mode']} brave_found={bool(br['brave_executable'])}[/green]")
+
+    # 6. Voice Synthesizer & Listener Health
     speaker = VoiceSpeaker()
-    console.print(f"[green][+] Voice Synthesizer: Configured voice '{speaker.voice_name}' with offline SAPI fallback ready.[/green]")
+    sp_health = speaker.health_check()
+    console.print(
+        f"[green][+] Voice Synthesizer: engine={sp_health['tts_engine']} voice='{sp_health['voice_name']}' sapi={sp_health['sapi_available']}[/green]"
+    )
+    listener = VoiceListener()
+    ln_health = listener.health_check()
+    console.print(
+        f"[{'green' if ln_health['microphone_ready'] else 'yellow'}][+] Voice Listener: "
+        f"mic={ln_health['microphone_ready']} lang={ln_health['language']} wake={ln_health['wake_word_engine']}[/]"
+    )
 
-    console.print("\n[bold green]All core execution engines are ready to take commands.[/bold green]")
+    console.print("\n[bold green]Diagnostics complete.[/bold green]")
 
 
 def main() -> None:

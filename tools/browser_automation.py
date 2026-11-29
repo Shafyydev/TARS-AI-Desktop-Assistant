@@ -9,6 +9,8 @@ _browser = None
 _context = None
 _page = None
 _playwright = None
+_browser_mode = "disconnected"
+_active_profile_dir: Optional[str] = None
 
 # Known Windows Brave browser installation paths
 BRAVE_CANDIDATE_PATHS = [
@@ -36,7 +38,7 @@ def _ensure_browser(prefer_brave: bool = True) -> Any:
     Attaches to a running CDP debug instance on port 9222 if available,
     otherwise prefers Brave browser, falling back to Chrome or Chromium.
     """
-    global _browser, _context, _page, _playwright
+    global _browser, _context, _page, _playwright, _browser_mode, _active_profile_dir
 
     if _page is not None and not _page.is_closed():
         return _page
@@ -46,7 +48,7 @@ def _ensure_browser(prefer_brave: bool = True) -> Any:
     if _playwright is None:
         _playwright = sync_playwright().start()
 
-    # Reuse an already-open Chrome/Brave debug session if port 9222 is listening
+    # 1. Attach to an already-open Chrome/Brave debug session if port 9222 is listening
     cdp_port = int(os.getenv("TARS_BROWSER_CDP_PORT", "9222"))
     try:
         import socket
@@ -56,6 +58,8 @@ def _ensure_browser(prefer_brave: bool = True) -> Any:
             _context = contexts[0] if contexts else _browser.new_context()
             pages = _context.pages
             _page = pages[0] if pages else _context.new_page()
+            _browser_mode = "cdp"
+            _active_profile_dir = None
             return _page
     except Exception:
         pass
@@ -71,6 +75,38 @@ def _ensure_browser(prefer_brave: bool = True) -> Any:
             headless = bool(get_execution_settings().get("enable_browser_headless", False))
         except Exception:
             headless = False
+
+    # 2. Persistent dedicated TARS browser profile if enabled via TARS_BROWSER_PROFILE_DIR or TARS_PERSISTENT_BROWSER=1
+    explicit_profile = (os.getenv("TARS_BROWSER_PROFILE_DIR") or "").strip()
+    persistent_flag = (os.getenv("TARS_PERSISTENT_BROWSER") or "").strip().lower() in {"1", "true", "yes"}
+    profile_dir: Optional[Path] = None
+    if explicit_profile:
+        profile_dir = Path(os.path.expandvars(os.path.expanduser(explicit_profile)))
+    elif persistent_flag:
+        local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        profile_dir = Path(local_app) / "TARS" / "BraveProfile"
+
+    if profile_dir is not None:
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        persist_kwargs: Dict[str, Any] = {
+            "user_data_dir": str(profile_dir),
+            "headless": headless,
+            "viewport": None,
+            "no_viewport": True,
+            "args": ["--start-maximized", "--no-default-browser-check"],
+        }
+        if brave_exe and os.path.exists(brave_exe):
+            persist_kwargs["executable_path"] = brave_exe
+        try:
+            _context = _playwright.chromium.launch_persistent_context(**persist_kwargs)
+            _browser = None
+            pages = _context.pages
+            _page = pages[0] if pages else _context.new_page()
+            _browser_mode = "persistent_profile"
+            _active_profile_dir = str(profile_dir)
+            return _page
+        except Exception:
+            _context = None
 
     if brave_exe and os.path.exists(brave_exe):
         try:
@@ -90,6 +126,8 @@ def _ensure_browser(prefer_brave: bool = True) -> Any:
 
     _context = _browser.new_context(viewport=None, no_viewport=True)
     _page = _context.new_page()
+    _browser_mode = "ephemeral"
+    _active_profile_dir = None
     return _page
 
 
@@ -320,16 +358,37 @@ def browser_close() -> Dict[str, Any]:
     """
     Closes the automated browser session and cleans up resources.
     """
-    global _browser, _context, _page, _playwright
+    global _browser, _context, _page, _playwright, _browser_mode, _active_profile_dir
     try:
         if _browser:
             _browser.close()
+        elif _context:
+            _context.close()
         if _playwright:
             _playwright.stop()
         _browser = _context = _page = _playwright = None
+        _browser_mode = "disconnected"
+        _active_profile_dir = None
         return {"success": True, "message": "Browser session closed."}
     except Exception as e:
         return {"success": False, "error": str(e)}
+
+
+def get_browser_session_status() -> Dict[str, Any]:
+    """Reports browser automation readiness, Brave binary discovery, and active session mode."""
+    tabs_open = 0
+    if _context is not None:
+        try:
+            tabs_open = len([p for p in _context.pages if not p.is_closed()])
+        except Exception:
+            tabs_open = 0
+    return {
+        "connected": bool(_page is not None and not _page.is_closed()),
+        "mode": _browser_mode,
+        "profile_dir": _active_profile_dir,
+        "brave_executable": find_brave_executable(),
+        "open_tabs": tabs_open,
+    }
 
 
 def browser_type(selector: str, text: str, press_enter: bool = False, index: int = 0) -> Dict[str, Any]:
