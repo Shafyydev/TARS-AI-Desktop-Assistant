@@ -8,7 +8,7 @@ target_recall: 0.1
 
 model_type: dnn
 layer_size: 32
-batch_n_per_class: 16
+batch_n_per_class: {}
 max_negative_weight: 10
 target_false_positives_per_hour: 0.5
 
