@@ -206,10 +206,34 @@ def _wrap_detached_start_cmd(cmd: str) -> str:
     return f'start "" {stripped}'
 
 
+# Shell metacharacters that must never appear in a command passed to a shell.
+_LAUNCH_SHELL_METACHARS = frozenset("&|;`$()<>^%\r\n\t")
+
+
+def _validate_launch_command(cmd: Any) -> None:
+    """Rejects launch commands containing shell metacharacters or control chars.
+
+    Raises ValueError if the command is unsafe for shell execution.
+    """
+    if isinstance(cmd, str):
+        if any(ch in cmd for ch in _LAUNCH_SHELL_METACHARS):
+            raise ValueError("Unsafe shell metacharacter in launch command.")
+        if "\x00" in cmd:
+            raise ValueError("Null byte in launch command.")
+    elif isinstance(cmd, (list, tuple)):
+        for part in cmd:
+            if isinstance(part, str) and any(ch in part for ch in _LAUNCH_SHELL_METACHARS):
+                raise ValueError("Unsafe shell metacharacter in launch argument.")
+            if isinstance(part, str) and "\x00" in part:
+                raise ValueError("Null byte in launch argument.")
+
+
 def _spawn_launch_process(cmd: Any, *, shell: bool = True) -> Any:
     """Spawns a detached launch command with stdin/stdout/stderr isolated to DEVNULL."""
+    _validate_launch_command(cmd)
     if shell and isinstance(cmd, str):
         cmd = _wrap_detached_start_cmd(cmd)
+        _validate_launch_command(cmd)
     popen_kwargs: Dict[str, Any] = {
         "shell": shell,
         "stdin": subprocess.DEVNULL,
