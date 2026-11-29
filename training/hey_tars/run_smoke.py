@@ -17,10 +17,14 @@ from generate_samples import generate_samples
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "smoke_config.yaml"
 TRAIN_SCRIPT = Path("/opt/openwakeword/openwakeword/train.py")
+TRAIN_WRAPPER = Path("/workspace/tars/training/hey_tars/run_train.py")
 
 
 def run_stage(flag):
-    cmd = [sys.executable, str(TRAIN_SCRIPT), "--training_config", str(CONFIG_PATH), flag]
+    if flag == "--train_model":
+        cmd = [sys.executable, str(TRAIN_WRAPPER), "--training_config", str(CONFIG_PATH), flag]
+    else:
+        cmd = [sys.executable, str(TRAIN_SCRIPT), "--training_config", str(CONFIG_PATH), flag]
     print(f"\n=== Running {flag} ===", flush=True)
     subprocess.run(cmd, check=True)
 
