@@ -777,3 +777,63 @@ Interpretation:
 ### 11.3 Audit Conclusion
 
 Bedrock/Claude is available and integration-capable, but production remains intentionally Groq-first per ADR-001. No provider switch was performed. The recommended next step is a controlled benchmark/acceptance evaluation of Bedrock for vision and complex reasoning tasks, followed by an evidence-backed decision before any production default change.
+---
+
+## 12. Claude Opus Readiness Validation (2026-11-29)
+
+### 12.1 Live Provider Test Evidence
+
+A controlled live benchmark was run against the actual Groq and AWS Bedrock providers using `TaskOrchestrator.run_orchestrated_task()`.
+
+Representative tasks:
+1. `Get system telemetry.`
+2. `List running applications.`
+
+Observed results:
+
+Groq (`openai/gpt-oss-20b`):
+- `Get system telemetry.`: failed with malformed tool-call JSON (`tool_use_failed`: arguments `{""}`).
+- `List running applications.`: succeeded in 5.36s; 1 step (`list_running_applications`).
+
+Bedrock (`global.anthropic.claude-opus-4-5-20251101-v1:0`):
+- `Get system telemetry.`: succeeded in 5.72s; 1 step (`get_system_telemetry`); estimated cost `$0.046617`.
+- `List running applications.`: succeeded in 4.60s; 1 step (`list_running_applications`); estimated cost `$0.052515`.
+
+Additional safe request tests through `TARSAgent.run_agent_loop()`:
+- `What is the current time?`: Groq 0.26s success; Bedrock 0.0s success.
+- `Open Notepad.`: Groq 1.43s success; Bedrock 1.04s success.
+
+### 12.2 Comparative Assessment
+
+- Tool-call correctness: Bedrock succeeded on both representative tool tasks; Groq produced malformed tool JSON on the telemetry task.
+- Latency: comparable for these tasks (Bedrock 4.6-5.7s vs Groq 5.4s for list; Bedrock slightly faster on Notepad).
+- Cost: Bedrock estimated ~$0.047-$0.053 per representative tool task. Groq cost not measured in this run, but Bedrock is materially more expensive.
+- Reasoning quality: Bedrock produced structured, useful responses; Groq failed one task due to tool JSON parsing.
+- Safety: no production default changed; no safety/confirmation layer bypassed.
+
+### 12.3 Fallback and Recovery
+
+- Existing fallback order remains Groq -> NVIDIA unless `TARS_ALLOW_BEDROCK_FALLBACK=1` or Bedrock is explicitly configured in fallbacks.
+- Bedrock is not in the automatic fallback path by design (ADR-001).
+- No live fallback simulation was executed in this validation; fallback behavior is covered by mocked regression tests.
+- Conversation context and safety constraints are preserved in orchestrator design; no change was made to weaken them.
+
+### 12.4 Fast-Path Correction
+
+During validation, a WhatsApp fast-path false positive was identified: `Get system telemetry.` was being treated as a contact name while WhatsApp was running. This was corrected in `core/fast_paths.py` by excluding common command words from bare-name contact resolution. Committed as `95a0b88`.
+
+### 12.5 Production-Readiness Conclusion
+
+Claude Opus through Bedrock is technically ready and live-validated for reasoning and tool execution, with better tool-call correctness than Groq in this small sample. However, it is not yet recommended as the unconditional production default because:
+- It costs approximately $0.05 per representative task.
+- AWS credits are not permanent funding.
+- The sample size is small.
+- Live multi-step, ambiguous, WhatsApp-context, and failure-recovery tests were not fully executed.
+- One Groq malformed-tool-call failure was observed, but that does not establish Bedrock superiority across all workloads.
+
+Recommended routing strategy:
+- Keep Groq as the default for simple, low-cost, high-throughput requests.
+- Use Bedrock explicitly for complex reasoning, vision, and tasks where tool-call reliability is critical.
+- Evaluate intelligent routing based on task complexity, cost, and required capabilities.
+- Do not enable silent Bedrock auto-failover.
+- Re-run larger live benchmarks before promoting Bedrock to primary.
