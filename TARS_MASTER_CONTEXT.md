@@ -1181,3 +1181,32 @@ Conditions:
 4. If stable, change `llm.provider` to `bedrock` in a controlled release.
 5. Retain Groq fallback for rollback.
 6. Revert to Groq immediately if cost, reliability, or safety regressions appear.
+---
+
+## 20. Final Production Promotion Verification Audit (2026-11-29)
+
+### 20.1 Verification Results
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Desktop acceptance | PASS | `logs/interactive_phase6_vision_results.json` overall PASS on WinSta0/Default |
+| Vision validation | PASS | Interactive phase 6 Bedrock vision scenarios PASS |
+| Multi-step workflow | PASS | `Open Notepad and type hello` executed `launch_application` + `smart_type` |
+| Cost enforcement | PASS | `CostGuard` + orchestrator integration + 5 unit tests |
+| Groq rollback | PASS | In-process sequential Groq/Bedrock execution verified |
+| Full regression suite | PASS | 270 tests OK |
+| Live Bedrock failure simulation | PARTIAL | Only controlled injected throttling was tested; no live AWS 429/timeout/auth failure was induced |
+
+### 20.2 Final Decision
+
+**NO-GO for unconditional production promotion at this time.**
+
+The implementation and most acceptance criteria are satisfied, but live Bedrock failure handling has not been demonstrated against actual AWS service behavior. The available evidence uses controlled fault injection, not live AWS throttling, timeout, or service-side failure.
+
+### 20.3 Required Before GO
+
+- Execute controlled live Bedrock failure simulations or obtain AWS-side fault-injection evidence.
+- Re-run the acceptance runner after those tests.
+- Confirm no false success reporting during live failure.
+
+Until then, Claude Opus remains opt-in and Groq remains the production default.
