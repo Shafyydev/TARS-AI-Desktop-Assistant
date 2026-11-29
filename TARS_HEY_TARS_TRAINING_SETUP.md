@@ -9,12 +9,13 @@
 
 1. Open `hey_tars_training.ipynb` in Google Colab.
 2. Set runtime to GPU: Runtime > Change runtime type > T4 GPU.
-3. Run all cells in order.
-4. Download `hey_tars.onnx` when prompted.
-5. Place the model in `models/hey_tars.onnx` in the TARS project.
-6. Set environment variable: `TARS_WAKE_WORD_MODEL=models/hey_tars.onnx`
-7. Run TARS: `python main.py`
-8. Verify detection by saying "Hey TARS".
+3. Run all cells in order (total ~2-4 hours).
+4. The notebook will: install dependencies, download datasets, generate 1000 synthetic "Hey TARS" clips via Piper TTS, augment, train, and export `my_custom_model/hey_tars.onnx`.
+5. Download `hey_tars.onnx` when training completes.
+6. Place the model in `models/hey_tars.onnx` in the TARS project.
+7. Set environment variable: `TARS_WAKE_WORD_MODEL=models/hey_tars.onnx`
+8. Run TARS: `python main.py`
+9. Verify detection by saying "Hey TARS".
 
 ## Files
 - `hey_tars_training.ipynb` — Colab notebook for training
