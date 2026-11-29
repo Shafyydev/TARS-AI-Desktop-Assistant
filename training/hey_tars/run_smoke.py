@@ -3,12 +3,16 @@ import json
 import os
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 import numpy as np
 import yaml
 from openwakeword.model import Model
 import scipy.io.wavfile as wav
+
+sys.path.insert(0, "/opt/piper-sample-generator")
+from generate_samples import generate_samples
 
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "smoke_config.yaml"
@@ -34,6 +38,25 @@ def read_wav_as_int16(path):
     return audio
 
 
+def generate_split(output_dir, text, count, noise_scales):
+    output_dir.mkdir(parents=True, exist_ok=True)
+    existing = list(output_dir.glob("*.wav"))
+    if len(existing) >= max(1, int(0.95 * count)):
+        print(f"Skipping generation for {output_dir}: {len(existing)} clips already exist", flush=True)
+        return
+    generate_samples(
+        text=text,
+        max_samples=count - len(existing),
+        batch_size=min(4, max(1, count)),
+        noise_scales=noise_scales,
+        noise_scale_ws=[0.98],
+        length_scales=[0.75, 1.0, 1.25],
+        output_dir=str(output_dir),
+        auto_reduce_batch_size=True,
+        file_names=[uuid.uuid4().hex + ".wav" for _ in range(count)],
+    )
+
+
 def main():
     with open(CONFIG_PATH, "r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
@@ -42,7 +65,18 @@ def main():
     model_name = config["model_name"]
     model_path = output_dir / f"{model_name}.onnx"
 
-    for directory in (HERE / "background", HERE / "rir", output_dir):
+    n_samples = int(config["n_samples"])
+    n_samples_val = int(config["n_samples_val"])
+    negative_phrases = config.get("custom_negative_phrases") or ["hey jars", "hey stars"]
+
+    model_output_dir = output_dir / model_name
+    positive_train_dir = model_output_dir / "positive_train"
+    positive_test_dir = model_output_dir / "positive_test"
+    negative_train_dir = model_output_dir / "negative_train"
+    negative_test_dir = model_output_dir / "negative_test"
+
+    for directory in (HERE / "background", HERE / "rir", output_dir, model_output_dir,
+                      positive_train_dir, positive_test_dir, negative_train_dir, negative_test_dir):
         directory.mkdir(parents=True, exist_ok=True)
 
     validation_path = Path(config["false_positive_validation_data_path"])
@@ -50,7 +84,12 @@ def main():
     if not validation_path.exists():
         np.save(validation_path, np.zeros((2000, 96), dtype=np.float32))
 
-    run_stage("--generate_clips")
+    print("\n=== Generating synthetic positive and negative clips ===", flush=True)
+    generate_split(positive_train_dir, config["target_phrase"], n_samples, [0.98])
+    generate_split(positive_test_dir, config["target_phrase"], n_samples_val, [1.0])
+    generate_split(negative_train_dir, negative_phrases, n_samples, [0.98])
+    generate_split(negative_test_dir, negative_phrases, n_samples_val, [1.0])
+
     run_stage("--augment_clips")
     run_stage("--train_model")
 
@@ -61,8 +100,8 @@ def main():
     loaded_model_name = list(model.models.keys())[0]
     print(f"Loaded exported model: {loaded_model_name}", flush=True)
 
-    positive_files = sorted((output_dir / model_name / "positive_test").glob("*.wav"))[:20]
-    negative_files = sorted((output_dir / model_name / "negative_test").glob("*.wav"))[:20]
+    positive_files = sorted(positive_test_dir.glob("*.wav"))[:20]
+    negative_files = sorted(negative_test_dir.glob("*.wav"))[:20]
 
     positive_scores = []
     for path in positive_files:
