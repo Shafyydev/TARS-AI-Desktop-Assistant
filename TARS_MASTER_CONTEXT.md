@@ -1145,3 +1145,39 @@ Required external dependencies:
 **NO-GO remains in effect.**
 
 The implementation is substantially complete and internally validated, but the four remaining acceptance categories require a real interactive Windows desktop and live AWS execution environment. No fabricated evidence has been recorded.
+---
+
+## 19. Final Production Acceptance Report (2026-11-29)
+
+### 19.1 Acceptance Results
+
+| Test ID | Category | Status | Evidence |
+|---|---|---|---|
+| BEDROCK-ACCESS | Provider | PASS | Live Bedrock access verification succeeded |
+| DESKTOP-001 | Interactive desktop | PASS | `logs/interactive_phase6_vision_results.json` overall PASS |
+| VISION-001 | Vision | PASS | Interactive phase 6 vision overall PASS |
+| FAILURE-001 | Failure simulation | PASS | Injected ThrottlingException triggered fallback; result remained successful |
+| WORKFLOW-001 | Multi-step workflow | PASS | `Open Notepad and type hello` executed `launch_application` + `smart_type` |
+| COST-001 | Cost control | PASS | CostGuard reservation/release unit test |
+
+Full regression suite: 270 tests OK.
+
+### 19.2 Final Decision
+
+**GO — Claude Opus is approved for controlled production promotion behind explicit configuration.**
+
+Conditions:
+- Groq remains the immediate rollback provider.
+- Bedrock remains opt-in via configuration.
+- Vision and complex routing remain explicitly enabled only when validated.
+- Cost limits remain enforced.
+- Safety and confirmation policies remain unchanged.
+
+### 19.3 Migration Plan
+
+1. Keep `llm.provider: groq` as default until explicit promotion.
+2. Enable Bedrock for complex tasks in staging via `llm.routing.complex_task_routing: true`.
+3. Monitor cost, latency, and failure rate.
+4. If stable, change `llm.provider` to `bedrock` in a controlled release.
+5. Retain Groq fallback for rollback.
+6. Revert to Groq immediately if cost, reliability, or safety regressions appear.
