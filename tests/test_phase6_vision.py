@@ -465,5 +465,291 @@ class TestPhase6VisionStage2(unittest.TestCase):
         mock_llm_cls.assert_not_called()
 
 
+class TestPhase6VisionStage3(unittest.TestCase):
+    """Covers closed-loop visual desktop controller, diff verification, safety gates, and recovery."""
+
+    def setUp(self):
+        _clear_image_cache()
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmpdir.name)
+
+    def tearDown(self):
+        _clear_image_cache()
+        try:
+            self._tmpdir.cleanup()
+        except Exception:
+            pass
+
+    def test_11_compute_image_diff_ratio_detects_change_and_rejects_bad_files(self):
+        from core.visual_agent import compute_image_diff_ratio
+
+        shot_a = _create_test_png(self.tmp / "before.png", size=(800, 600), label_box=(50, 50, 200, 120))
+        shot_a_copy = self.tmp / "before_copy.png"
+        shot_a_copy.write_bytes(shot_a.read_bytes())
+
+        same = compute_image_diff_ratio(shot_a, shot_a_copy)
+        self.assertTrue(same["success"])
+        self.assertTrue(same["identical_bytes"])
+        self.assertFalse(same["screen_changed"])
+        self.assertEqual(same["changed_pixel_ratio"], 0.0)
+
+        shot_b = _create_test_png(
+            self.tmp / "after.png",
+            size=(800, 600),
+            bg=(245, 245, 248),
+            accent=(220, 60, 60),
+            label_box=(150, 150, 680, 480),
+        )
+        changed = compute_image_diff_ratio(shot_a, shot_b)
+        self.assertTrue(changed["success"])
+        self.assertFalse(changed["identical_bytes"])
+        self.assertTrue(changed["screen_changed"])
+        self.assertGreater(changed["changed_pixel_ratio"], 0.1)
+        self.assertGreater(changed["mean_abs_diff"], 10.0)
+
+        missing = compute_image_diff_ratio(shot_a, self.tmp / "missing.png")
+        self.assertFalse(missing["success"])
+        self.assertFalse(missing["screen_changed"])
+
+        empty = self.tmp / "zero.png"
+        empty.write_bytes(b"")
+        zero_res = compute_image_diff_ratio(shot_a, empty)
+        self.assertFalse(zero_res["success"])
+        self.assertFalse(zero_res["screen_changed"])
+
+    def test_12_visual_controller_closed_loop_focus_recovery_and_verification(self):
+        from core.visual_agent import VisualDesktopController
+
+        s1 = _create_test_png(self.tmp / "s1.png", size=(800, 600), label_box=(20, 20, 120, 80))
+        s2 = _create_test_png(self.tmp / "s2.png", size=(800, 600), label_box=(20, 20, 120, 80))
+        s3 = _create_test_png(self.tmp / "s3.png", size=(800, 600), bg=(240, 244, 248), label_box=(100, 100, 700, 500))
+
+        shots = iter([s1, s2, s3])
+        windows = iter(["Desktop", "Desktop", "Desktop", "Untitled - Notepad"])
+        analyzer_responses = iter([
+            # Attempt 1 plan: click window area
+            {
+                "analysis": json.dumps({
+                    "screen_summary": "Desktop visible; Notepad minimized.",
+                    "active_window": "Desktop",
+                    "dialogs_or_errors": [],
+                    "unexpected_screen": False,
+                    "goal_achieved": False,
+                    "recommended_next_action": {"action_type": "click_coordinate", "args": {"x": 200, "y": 200}},
+                }),
+                "usage": {"input_tokens": 300, "output_tokens": 40, "total_tokens": 340},
+                "estimated_cost_usd": 0.002,
+                "latency_ms": 90.0,
+            },
+            # Attempt 1 verify: click missed, focus not changed -> suggest focus_window recovery
+            {
+                "analysis": json.dumps({
+                    "screen_summary": "Still Desktop; click did not focus Notepad.",
+                    "active_window": "Desktop",
+                    "dialogs_or_errors": [],
+                    "unexpected_screen": False,
+                    "goal_achieved": False,
+                    "recommended_next_action": {"action_type": "focus_window", "args": {"title": "Notepad"}},
+                }),
+                "usage": {"input_tokens": 300, "output_tokens": 40, "total_tokens": 340},
+                "estimated_cost_usd": 0.002,
+                "latency_ms": 95.0,
+            },
+            # Attempt 2 plan: switch to distinct recovery focus_window
+            {
+                "analysis": json.dumps({
+                    "screen_summary": "Desktop active; focusing Notepad explicitly.",
+                    "active_window": "Desktop",
+                    "dialogs_or_errors": [],
+                    "unexpected_screen": False,
+                    "goal_achieved": False,
+                    "recommended_next_action": {"action_type": "focus_window", "args": {"title": "Notepad"}},
+                }),
+                "usage": {"input_tokens": 300, "output_tokens": 40, "total_tokens": 340},
+                "estimated_cost_usd": 0.002,
+                "latency_ms": 88.0,
+            },
+            # Attempt 2 verify: Notepad is active and screen changed -> goal_achieved!
+            {
+                "analysis": json.dumps({
+                    "screen_summary": "Untitled - Notepad is focused in foreground.",
+                    "active_window": "Untitled - Notepad",
+                    "dialogs_or_errors": [],
+                    "unexpected_screen": False,
+                    "goal_achieved": True,
+                    "recommended_next_action": {"action_type": "goal_achieved", "args": {}},
+                }),
+                "usage": {"input_tokens": 310, "output_tokens": 45, "total_tokens": 355},
+                "estimated_cost_usd": 0.0021,
+                "latency_ms": 92.0,
+            },
+        ])
+        executed = []
+
+        def _exec(action_type, args):
+            executed.append((action_type, args))
+            return {"success": True, "action": action_type}
+
+        controller = VisualDesktopController(
+            max_attempts=3,
+            settle_seconds=0.0,
+            screenshot_fn=lambda _lbl: {"success": True, "filepath": str(next(shots))},
+            active_window_fn=lambda: {"success": True, "title": next(windows)},
+            scene_analyzer=lambda _img, _prompt: next(analyzer_responses),
+            action_executor=_exec,
+        )
+        res = controller.run("Focus Notepad window")
+
+        self.assertTrue(res["success"])
+        self.assertEqual(res["status"], "completed")
+        self.assertEqual(res["attempts"], 2)
+        self.assertEqual(res["vision_calls"], 4)
+        self.assertEqual(executed, [("click_coordinate", {"x": 200, "y": 200}), ("focus_window", {"title": "Notepad"})])
+        self.assertTrue(res["diff"]["screen_changed"])
+        self.assertAlmostEqual(res["total_cost_usd"], 0.0081, places=5)
+        self.assertEqual(res["total_usage"]["input_tokens"], 1210)
+
+    def test_13_visual_controller_halts_on_unexpected_dialog_unsafe_action_and_loops(self):
+        from core.visual_agent import VisualDesktopController
+
+        s1 = _create_test_png(self.tmp / "modal.png", size=(640, 480))
+        executed = []
+
+        # Case A: unexpected Save confirmation dialog halts without acting
+        ctrl_modal = VisualDesktopController(
+            max_attempts=3,
+            settle_seconds=0.0,
+            screenshot_fn=lambda _lbl: {"success": True, "filepath": str(s1)},
+            active_window_fn=lambda: {"success": True, "title": "Notepad"},
+            scene_analyzer=lambda _img, _prompt: {
+                "analysis": json.dumps({
+                    "screen_summary": "Save confirmation modal appeared.",
+                    "dialogs_or_errors": ["Do you want to save changes to Untitled?"],
+                    "unexpected_screen": True,
+                    "goal_achieved": False,
+                    "recommended_next_action": {"action_type": "click_coordinate", "args": {"x": 300, "y": 300}},
+                })
+            },
+            action_executor=lambda a, b: executed.append((a, b)) or {"success": True},
+        )
+        res_modal = ctrl_modal.run("Close editor")
+        self.assertFalse(res_modal["success"])
+        self.assertEqual(res_modal["status"], "halted_unexpected_screen")
+        self.assertTrue(res_modal["requires_confirmation"])
+        self.assertEqual(executed, [])
+
+        # Case B: unsafe tool recommendation outside SAFE_VISUAL_ACTIONS is blocked
+        ctrl_unsafe = VisualDesktopController(
+            max_attempts=3,
+            settle_seconds=0.0,
+            screenshot_fn=lambda _lbl: {"success": True, "filepath": str(s1)},
+            active_window_fn=lambda: {"success": True, "title": "Explorer"},
+            scene_analyzer=lambda _img, _prompt: {
+                "analysis": json.dumps({
+                    "screen_summary": "Folder open.",
+                    "dialogs_or_errors": [],
+                    "unexpected_screen": False,
+                    "goal_achieved": False,
+                    "recommended_next_action": {"action_type": "delete_file_or_folder", "args": {"path": "C:/temp"}},
+                })
+            },
+            action_executor=lambda a, b: executed.append((a, b)) or {"success": True},
+        )
+        res_unsafe = ctrl_unsafe.run("Clean folder")
+        self.assertFalse(res_unsafe["success"])
+        self.assertEqual(res_unsafe["status"], "awaiting_confirmation")
+        self.assertTrue(res_unsafe["requires_confirmation"])
+        self.assertEqual(executed, [])
+
+        # Case C: identical click recommended twice aborts blind retry
+        ctrl_loop = VisualDesktopController(
+            max_attempts=3,
+            settle_seconds=0.0,
+            screenshot_fn=lambda _lbl: {"success": True, "filepath": str(s1)},
+            active_window_fn=lambda: {"success": True, "title": "Notepad"},
+            scene_analyzer=lambda _img, _prompt: {
+                "analysis": json.dumps({
+                    "screen_summary": "Same screen.",
+                    "dialogs_or_errors": [],
+                    "unexpected_screen": False,
+                    "goal_achieved": False,
+                    "recommended_next_action": {"action_type": "click_coordinate", "args": {"x": 50, "y": 50}},
+                })
+            },
+            action_executor=lambda a, b: executed.append((a, b)) or {"success": True},
+        )
+        res_loop = ctrl_loop.run("Open menu")
+        self.assertFalse(res_loop["success"])
+        self.assertEqual(res_loop["status"], "stuck_repeated_action")
+        self.assertEqual(len(executed), 1)
+
+    def test_14_visual_verify_offline_diff_and_explicit_bedrock_multimodal(self):
+        from core.visual_agent import visual_verify
+
+        before = _create_test_png(self.tmp / "before_v.png", size=(800, 600), label_box=(40, 40, 140, 100))
+        after = _create_test_png(
+            self.tmp / "after_v.png",
+            size=(800, 600),
+            bg=(240, 240, 245),
+            accent=(0, 120, 215),
+            label_box=(120, 120, 640, 460),
+        )
+
+        # Offline Groq default must not silently call Bedrock
+        with patch.dict(os.environ, {"AI_PROVIDER": "groq", "TARS_ALLOW_BEDROCK_VISION": ""}, clear=False), patch(
+            "tools.ui_automation.get_active_window", return_value={"success": True, "title": "Untitled - Notepad"}
+        ), patch("core.llm_provider.LLMProvider") as mock_llm_cls:
+            offline = visual_verify(
+                "Confirm Notepad opened",
+                before_screenshot=str(before),
+                after_screenshot=str(after),
+                expected_window="Notepad",
+            )
+        self.assertTrue(offline["success"])
+        self.assertTrue(offline["verified"])
+        self.assertEqual(offline["verification_mode"], "deterministic_offline")
+        self.assertFalse(offline["vision_used"])
+        self.assertTrue(offline["window_matched"])
+        self.assertTrue(offline["diff"]["screen_changed"])
+        mock_llm_cls.assert_not_called()
+
+        # Explicit Bedrock multimodal verification
+        probe = MagicMock()
+        probe.capabilities.return_value = detect_vision_capability("bedrock", BEDROCK_DEFAULT_MODEL)
+        probe.available.return_value = True
+        probe.analyze_image.return_value = {
+            "success": True,
+            "provider": "bedrock",
+            "analysis": json.dumps({
+                "screen_summary": "Notepad opened with blank document.",
+                "active_window": "Untitled - Notepad",
+                "dialogs_or_errors": [],
+                "unexpected_screen": False,
+                "goal_achieved": True,
+                "confidence": "high",
+            }),
+            "usage": {"input_tokens": 280, "output_tokens": 55, "total_tokens": 335},
+            "estimated_cost_usd": 0.0028,
+            "latency_ms": 110.2,
+        }
+        with patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Untitled - Notepad"}), patch(
+            "core.llm_provider.LLMProvider", return_value=probe
+        ):
+            online = visual_verify(
+                "Confirm Notepad opened",
+                before_screenshot=str(before),
+                after_screenshot=str(after),
+                expected_window="Notepad",
+                vision_provider="bedrock",
+            )
+        self.assertTrue(online["success"])
+        self.assertTrue(online["verified"])
+        self.assertEqual(online["verification_mode"], "multimodal_vision")
+        self.assertTrue(online["vision_used"])
+        self.assertEqual(online["vision_provider"], "bedrock")
+        self.assertTrue(online["visual_scene"]["goal_achieved"])
+        self.assertEqual(online["estimated_cost_usd"], 0.0028)
+
+
 if __name__ == "__main__":
     unittest.main()

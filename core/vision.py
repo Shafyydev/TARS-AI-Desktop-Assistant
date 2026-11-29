@@ -445,7 +445,7 @@ def parse_visual_scene(raw_text: str) -> Dict[str, Any]:
             "confidence": "low",
         }
 
-    return {
+    out = {
         "structured": True,
         "screen_summary": str(parsed.get("screen_summary") or clean or "Screen analyzed.").strip(),
         "active_window": str(parsed.get("active_window") or "").strip(),
@@ -461,3 +461,6 @@ def parse_visual_scene(raw_text: str) -> Dict[str, Any]:
         ),
         "confidence": str(parsed.get("confidence") or "medium").strip().lower(),
     }
+    if isinstance(parsed.get("goal_achieved"), bool):
+        out["goal_achieved"] = parsed["goal_achieved"]
+    return out

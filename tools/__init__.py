@@ -120,6 +120,7 @@ from tools.interaction_tools import (
 )
 from core.memory import remember_fact, forget_fact
 from core.scheduler import set_reminder, list_active_reminders, cancel_active_reminder
+from core.visual_agent import visual_verify
 from tools.google_workspace_tools import (
     list_unread_emails,
     search_emails,
@@ -138,6 +139,7 @@ __all__ = [
     "list_active_reminders",
     "cancel_active_reminder",
     "describe_screen",
+    "visual_verify",
     "list_unread_emails",
     "search_emails",
     "read_email",

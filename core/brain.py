@@ -295,6 +295,7 @@ class TARSAgent:
             "reply_to_message": tools.reply_to_message,
             # Vision & Multimodal
             "describe_screen": tools.describe_screen,
+            "visual_verify": tools.visual_verify,
             # Reminders & Task Scheduling
             "set_reminder": set_reminder,
             "list_active_reminders": list_active_reminders,

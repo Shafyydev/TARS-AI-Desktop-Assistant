@@ -195,7 +195,7 @@ class TaskOrchestrator:
         "get_file_metadata", "create_file_or_folder", "write_or_append_file",
         "copy_or_move_item", "zip_or_unzip", "delete_file_or_folder",
         # Screen, vision & input
-        "take_screenshot", "inspect_screen", "describe_screen", "click_coordinate",
+        "take_screenshot", "inspect_screen", "describe_screen", "visual_verify", "click_coordinate",
         "double_click", "right_click", "drag_mouse", "type_text", "press_keys",
         "scroll_screen", "switch_window", "focus_window", "close_active_window",
         "maximize_active_window", "minimize_active_window",
@@ -321,7 +321,7 @@ class TaskOrchestrator:
     })
 
     INPUT_SCREEN_TOOL_NAMES = frozenset({
-        "take_screenshot", "inspect_screen", "describe_screen",
+        "take_screenshot", "inspect_screen", "describe_screen", "visual_verify",
         "click_coordinate", "double_click", "right_click", "drag_mouse",
         "type_text", "press_keys", "scroll_screen",
         "get_ui_elements", "click_ui_element", "type_into_ui_element",
