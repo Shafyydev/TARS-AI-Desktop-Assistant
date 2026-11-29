@@ -1336,3 +1336,67 @@ Claude Opus is now the primary provider. Groq is the automatic fallback.
 ### 25.3 Remaining Limitation
 
 Genuine AWS service-failure behavior remains NOT TESTED/BLOCKED. Controlled fault injection and normal live Bedrock requests are verified.
+---
+
+## 26. Current Verified State Summary (2026-11-29)
+
+### 26.1 Project Identity
+
+TARS is a Windows desktop AI assistant with voice/text control, tool orchestration, memory, desktop automation, browser automation, WhatsApp Desktop automation, vision, and provider routing.
+
+### 26.2 Current Provider Architecture
+
+- Primary provider: AWS Bedrock Claude Opus (`global.anthropic.claude-opus-4-5-20251101-v1:0`).
+- Automatic fallback: Groq (`openai/gpt-oss-20b`).
+- Routing: controlled policy-based multi-provider routing.
+- Cost controls: pre-dispatch reservation, thread-safe budget guard, per-task cap.
+- Safety: confirmation gates, destructive-tool controls, no silent provider switching.
+
+### 26.3 Verified Capabilities
+
+- WhatsApp Desktop open/search/contact resolution/chat verification/message send.
+- Voice confirmation with retry for ambiguous speech.
+- Recipient context preserved only after verified chat open.
+- Desktop automation and vision acceptance passed on interactive Windows.
+- Multi-step workflow execution verified.
+- Cost enforcement and concurrency unit-tested.
+- Groq rollback available.
+
+### 26.4 Test Status
+
+- Full regression suite: 270 tests passing.
+- WhatsApp interaction tests: 58/58 passing.
+- Provider routing adversarial tests: 12 passing.
+- Cost guard tests: 5 passing.
+
+### 26.5 Recent Key Commits
+
+- `a213de9` — feat(provider): promote Claude Opus to primary with Groq automatic fallback
+- `ff58de9` — docs: record Claude Opus production promotion
+- `f5e2c83` — docs: add final production readiness report
+- `945d1ce` — fix: verify first WhatsApp chat and improve voice confirmation
+
+### 26.6 Current Branch and State
+
+- Branch: `feat/bedrock-claude`
+- Latest documented checkpoint: `945d1ce`
+- Production default: Claude Opus via AWS Bedrock
+- Groq remains automatic fallback
+
+### 26.7 Known Limitations
+
+- Genuine AWS service-side failure behavior remains NOT TESTED/BLOCKED.
+- Complexity classifier is heuristic and unbenchmarked at scale.
+- WhatsApp multi-contact ambiguity still requires user clarification.
+- Voice wake word unavailable without Porcupine key.
+
+### 26.8 Next Development Phase
+
+Full Desktop Autonomy & Intelligence Assessment:
+- Desktop control.
+- Browser intelligence.
+- Memory.
+- Vision.
+- Reasoning.
+- Voice.
+- Security.
