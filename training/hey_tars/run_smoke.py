@@ -100,7 +100,7 @@ def main():
     if not model_path.exists():
         raise RuntimeError(f"ONNX export failed; model not found: {model_path}")
 
-    model = Model(wakeword_models=[str(model_path)])
+    model = Model(wakeword_models=[str(model_path)], inference_framework="onnx")
     loaded_model_name = list(model.models.keys())[0]
     print(f"Loaded exported model: {loaded_model_name}", flush=True)
 
