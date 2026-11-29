@@ -562,21 +562,34 @@ class MemoryStore:
             "ok": (ic is not None and str(ic[0]).lower() == "ok" and len(fk) == 0),
         }
 
-    def export_backup(self, path: str, confirm: bool = False) -> None:
+    def export_backup(self, path: str, confirm: bool = False, allowed_root: Optional[str] = None) -> None:
         self._ensure_open()
         p = Path(path)
-        # Reject symlinks
         if p.exists() and p.is_symlink():
             raise ValueError("Symlink backup paths are not allowed.")
         if p.is_symlink():
             raise ValueError("Symlink backup paths are not allowed.")
-        # Resolve and reject traversal
+        if ".." in p.parts:
+            raise ValueError("Path traversal not allowed in backup path.")
         try:
             resolved = p.resolve()
         except Exception as e:
             raise ValueError(f"Invalid backup path: {e}")
-        if ".." in p.parts or ".." in resolved.parts:
+        if ".." in resolved.parts:
             raise ValueError("Path traversal not allowed in backup path.")
+        # Allowed root containment
+        root = Path(allowed_root).resolve() if allowed_root else Path(self.db_path).parent.resolve()
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            raise ValueError(f"Backup path must be within allowed root: {root}")
+        # Intermediate symlink escape check
+        if p.exists():
+            try:
+                if p.resolve().parent != p.parent.resolve():
+                    raise ValueError("Symlink escape detected in backup path.")
+            except Exception:
+                pass
         if p.exists() and not confirm:
             raise ValueError("Backup file exists; pass confirm=True to overwrite.")
         parent = p.parent
@@ -618,19 +631,28 @@ class MemoryStore:
                 pass
             raise
 
-    def restore_backup(self, path: str, confirm: bool = False) -> None:
+    def restore_backup(self, path: str, confirm: bool = False, allowed_root: Optional[str] = None) -> None:
         self._ensure_open()
         if not confirm:
             raise ValueError("restore_backup requires confirm=True.")
         p = Path(path)
         if p.exists() and p.is_symlink():
             raise ValueError("Symlink backup paths are not allowed.")
+        if p.is_symlink():
+            raise ValueError("Symlink backup paths are not allowed.")
         if ".." in p.parts:
             raise ValueError("Path traversal not allowed in backup path.")
         try:
-            p.resolve()
+            resolved = p.resolve()
         except Exception as e:
             raise ValueError(f"Invalid backup path: {e}")
+        if ".." in resolved.parts:
+            raise ValueError("Path traversal not allowed in backup path.")
+        root = Path(allowed_root).resolve() if allowed_root else Path(self.db_path).parent.resolve()
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            raise ValueError(f"Backup path must be within allowed root: {root}")
         if not p.exists():
             raise ValueError("Backup file does not exist.")
         with open(p, "r", encoding="utf-8") as f:
