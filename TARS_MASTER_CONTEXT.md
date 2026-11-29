@@ -1053,3 +1053,35 @@ If all blockers are resolved:
 ### 15.6 Final Assessment
 
 Claude Opus through AWS Bedrock is available and promising, but it is not yet proven across the complete TARS execution pipeline. The decision is **NO-GO** until the listed blockers and required fixes are completed and evidenced.
+---
+
+## 16. Remediation Progress and Updated Blocker Status (2026-11-29)
+
+### 16.1 Completed in This Phase
+
+- Branch reconciliation: `feat/bedrock-claude` now contains `master` commits (`master` is an ancestor of current HEAD).
+- Hard cost enforcement added to `ProviderRouter` (`max_cost_per_task_usd <= 0` blocks expensive routing).
+- Adversarial routing tests added and passing (`tests/test_provider_routing.py`).
+- Full regression suite remains green: `265 tests OK`.
+- Expanded live Bedrock benchmark executed successfully:
+  - `What is the current time?`: 0.29s, success.
+  - `What is 17 * 23?`: 0.02s, success.
+  - `Get system telemetry.`: 5.13s, success, estimated cost `$0.044605`.
+  - `List running applications.`: 3.71s, success, estimated cost `$0.039615`.
+  - `Open Notepad.`: 1.06s, success.
+- In-process Groq rollback verified by running representative requests through Groq and Bedrock sequentially without losing capability.
+
+### 16.2 Remaining Blockers
+
+1. Interactive desktop acceptance remains blocked by sandbox (`BLOCKED_BY_SANDBOX_DESKTOP`).
+2. Vision routing remains disabled and not live-validated.
+3. Complexity classifier remains heuristic and unbenchmarked at scale.
+4. Live Bedrock failure simulations (timeout, throttling, auth failure, unavailable model) were not executed.
+5. No live multi-step desktop/WhatsApp/browser workflow was executed through Bedrock.
+6. Cost enforcement is routing-level only; actual per-request spend is not hard-capped after request start.
+
+### 16.3 Updated Decision
+
+**NO-GO remains in effect.**
+
+Reason: environment and live end-to-end blockers remain. Engineering readiness improved materially, but production promotion requires the remaining live acceptance and failure-recovery evidence.
