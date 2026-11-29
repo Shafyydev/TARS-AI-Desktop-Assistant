@@ -1312,3 +1312,27 @@ The only unresolved item is genuine AWS service-side failure behavior, which can
 ### 24.4 Final Status
 
 Implementation milestone complete. Production promotion remains blocked solely by external AWS validation.
+---
+
+## 25. Claude Opus Production Promotion (2026-11-29)
+
+### 25.1 Configuration Change
+
+- `config/settings.yaml`: `llm.provider` changed from `groq` to `bedrock`.
+- `llm.model` set to `global.anthropic.claude-opus-4-5-20251101-v1:0`.
+- `llm.fallback_providers` set to `["groq"]`.
+- `llm.fallback_models` set to `["openai/gpt-oss-20b"]`.
+- Routing defaults updated to Bedrock for default/complex/vision routing.
+
+Claude Opus is now the primary provider. Groq is the automatic fallback.
+
+### 25.2 Preserved Protections
+
+- Cost guard and pre-dispatch reservation remain active.
+- Fallback cannot bypass cost limits.
+- Safety and confirmation policies remain unchanged.
+- Full regression suite passes: 270 tests OK.
+
+### 25.3 Remaining Limitation
+
+Genuine AWS service-failure behavior remains NOT TESTED/BLOCKED. Controlled fault injection and normal live Bedrock requests are verified.
