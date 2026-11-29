@@ -118,8 +118,8 @@ class TestMemoryM4DataIntegrity(unittest.TestCase):
         import json as j
         with open(path, encoding="utf-8") as f:
             data = j.load(f)
-        self.assertEqual(len(data["conversation_history"]), 1)
-        self.assertEqual(len(data["user_memories"]), 1)
+        self.assertEqual(len(data["tables"]["conversation_history"]["rows"]), 1)
+        self.assertEqual(len(data["tables"]["user_memories"]["rows"]), 1)
 
     def test_foreign_keys_enabled(self):
         store = MemoryStore(db_path=self.db)
