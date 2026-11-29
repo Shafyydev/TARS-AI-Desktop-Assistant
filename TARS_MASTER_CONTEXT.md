@@ -1234,3 +1234,24 @@ Observed result:
 **NO-GO remains in effect.**
 
 The implementation remains sound and all local/controlled evidence passes, but live AWS service-failure behavior has not been demonstrated. Claude Opus remains opt-in; Groq remains the production default.
+---
+
+## 22. Final AWS Failure Evidence Status (2026-11-29)
+
+### 22.1 Evidence Categories
+
+| Category | Status | Evidence |
+|---|---|---|
+| Normal live AWS requests | PASS | 10 sequential Bedrock Converse requests succeeded |
+| Controlled fault injection | PASS | Injected ThrottlingException triggered fallback; result remained successful |
+| Genuine AWS service failures | NOT TESTED / BLOCKED | No safe, authorized mechanism was available to induce real AWS throttling, timeout, auth failure, or service-side 5xx in this environment |
+
+### 22.2 Assessment
+
+The TARS Bedrock integration and recovery implementation are sound and locally validated. However, genuine AWS service-failure behavior has not been observed. Therefore, production readiness cannot be claimed for that category.
+
+### 22.3 Final Decision
+
+**NO-GO remains in effect.**
+
+Claude Opus remains opt-in. Groq remains the production default. The residual uncertainty is explicitly limited to unobserved genuine AWS service-side failure behavior.
