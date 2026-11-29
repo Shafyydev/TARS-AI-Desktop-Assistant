@@ -1057,6 +1057,7 @@ class TaskOrchestrator:
             for s in task_state.steps
             if s.status in {"done", "failed"}
         }
+        sig_counts: Dict[tuple[str, str], int] = {s: 1 for s in tried_sigs}
         last_summary = ""
         replans_used = 0
         wa_state = getattr(self.agent, "whatsapp_state", None)
@@ -1078,7 +1079,7 @@ class TaskOrchestrator:
                 )
 
             sig = (str(step.tool or ""), _json.dumps(step.args or {}, sort_keys=True))
-            if sig in tried_sigs and step.attempts > 0:
+            if (sig in tried_sigs and step.attempts > 0) or sig_counts.get(sig, 0) >= 2:
                 err_dup = f"Aborted repeated identical action '{step.tool}' to avoid infinite loop."
                 task_state.mark_failed(idx, err_dup)
                 return self._finalize_task(
@@ -1092,6 +1093,7 @@ class TaskOrchestrator:
                     plan_source=task_state.plan_source or "structured_plan",
                 )
             tried_sigs.add(sig)
+            sig_counts[sig] = sig_counts.get(sig, 0) + 1
 
             step.status = "running"
             step.attempts += 1
@@ -1129,9 +1131,13 @@ class TaskOrchestrator:
                     step_ok = False
 
             if not step_ok:
+                raw_shell_err = ""
+                if isinstance(res, dict):
+                    raw_shell_err = (res.get("stderr") or res.get("stdout") or "").strip()[:800]
                 err_txt = (
                     (ver_res.get("message") if isinstance(ver_res, dict) else None)
                     or (res.get("error") if isinstance(res, dict) else None)
+                    or raw_shell_err
                     or f"Step '{step.description}' failed."
                 )
                 task_state.mark_failed(idx, str(err_txt))
@@ -1171,7 +1177,8 @@ class TaskOrchestrator:
                         base_idx = idx + 1
                         for off, spec in enumerate(adapted["steps"][: max(1, max_steps - len(task_state.steps[: idx + 1]))]):
                             cand_sig = (str(spec.get("tool") or ""), _json.dumps(spec.get("args") or {}, sort_keys=True))
-                            if cand_sig in tried_sigs:
+                            # Skip already-tried action if it is first (no intervening state change) or hit repeat cap
+                            if (cand_sig in tried_sigs and not tail_steps) or sig_counts.get(cand_sig, 0) >= 2:
                                 continue
                             tail_steps.append(
                                 TaskStep(
