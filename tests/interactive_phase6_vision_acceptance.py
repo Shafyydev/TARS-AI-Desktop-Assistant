@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from core.vision import prepare_image_payload
-from core.visual_agent import compute_image_diff_ratio, visual_verify
+from core.visual_agent import VisualDesktopController, compute_image_diff_ratio, visual_verify
 from tests.interactive_desktop_acceptance import (
     _snapshot_pids,
     _terminate_new_pids,
@@ -47,6 +47,7 @@ def run_acceptance(*, with_bedrock: bool = False) -> Dict[str, Any]:
             "V1_real_screenshot_and_preprocess",
             "V2_notepad_launch_and_pixel_diff_verify",
             "V3_structured_visual_scene_analysis",
+            "V4_closed_loop_visual_controller",
         ):
             report["scenarios"][key] = {
                 "status": "BLOCKED_BY_SANDBOX_DESKTOP",
@@ -128,6 +129,41 @@ def run_acceptance(*, with_bedrock: bool = False) -> Dict[str, Any]:
         report["scenarios"]["V3_structured_visual_scene_analysis"] = {
             "status": "PASS" if v3_ok else "FAIL",
             "result": scene_res,
+        }
+
+    # V4: End-to-end closed-loop VisualDesktopController on interactive desktop
+    if not with_bedrock:
+        report["scenarios"]["V4_closed_loop_visual_controller"] = {
+            "status": "SKIPPED_NO_CLOUD_FLAG",
+            "reason": "Pass --with-bedrock to execute closed-loop Bedrock Opus 4.5 visual controller on desktop.",
+        }
+    else:
+        before_pids = _snapshot_pids({"notepad.exe"})
+        v4_res: Dict[str, Any] = {}
+        try:
+            os_tools.launch_application("notepad")
+            time.sleep(1.0)
+            gui.focus_window("Notepad")
+            time.sleep(0.3)
+            ctrl = VisualDesktopController(vision_provider="bedrock", max_attempts=3, settle_seconds=0.4)
+            v4_res = ctrl.run(
+                "Type 'TARS_VISUAL_LOOP_OK' into the open Notepad editor so the text is visible on screen."
+            )
+            # Clear text cleanly before close so no Save prompt hangs cleanup
+            gui.press_keys(["ctrl", "a"])
+            time.sleep(0.1)
+            gui.press_keys(["backspace"])
+            time.sleep(0.1)
+        except Exception as exc:
+            v4_res = {"success": False, "error": str(exc)}
+        finally:
+            gui.close_active_window()
+            time.sleep(0.3)
+            _terminate_new_pids(before_pids, {"notepad.exe"})
+
+        report["scenarios"]["V4_closed_loop_visual_controller"] = {
+            "status": "PASS" if v4_res.get("success") else "FAIL",
+            "result": v4_res,
         }
 
     statuses = [s["status"] for s in report["scenarios"].values()]

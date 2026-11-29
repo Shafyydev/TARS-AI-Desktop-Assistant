@@ -750,6 +750,34 @@ class TestPhase6VisionStage3(unittest.TestCase):
         self.assertTrue(online["visual_scene"]["goal_achieved"])
         self.assertEqual(online["estimated_cost_usd"], 0.0028)
 
+    def test_15_run_visual_task_wired_and_gemini_adapter_dispatches_natively(self):
+        from core.brain import TARSAgent
+        from core.visual_agent import _analyze_with_vision_provider, run_visual_task
+
+        with patch("core.brain.TARSAgent._init_llm_client"):
+            agent = TARSAgent()
+        self.assertIn("run_visual_task", agent.tool_registry)
+        self.assertIn("run_visual_task", agent.orchestrator.MODEL_TOOL_NAMES)
+        self.assertIn("run_visual_task", agent.orchestrator.INPUT_SCREEN_TOOL_NAMES)
+
+        shot = _create_test_png(self.tmp / "gem.png", size=(800, 600))
+        fake_resp = MagicMock(text='{"screen_summary": "Calculator active", "goal_achieved": true}')
+        fake_client = MagicMock()
+        fake_client.models.generate_content.return_value = fake_resp
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test_gem_key"}, clear=False), patch(
+            "google.genai.Client", return_value=fake_client
+        ):
+            out = _analyze_with_vision_provider("gemini", str(shot), "Inspect screen")
+        self.assertTrue(out["success"])
+        self.assertTrue(out["provider"].startswith("gemini:"))
+        self.assertIn("Calculator active", out["analysis"])
+
+        with patch("core.visual_agent.VisualDesktopController.run", return_value={"success": True, "status": "completed"}) as mock_run:
+            vr = run_visual_task("Click Save", max_attempts=2, vision_provider="bedrock")
+        self.assertTrue(vr["success"])
+        mock_run.assert_called_once_with("Click Save")
+
 
 if __name__ == "__main__":
     unittest.main()

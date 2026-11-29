@@ -270,6 +270,139 @@ def _resolve_active_vision_provider(explicit_provider: Optional[str] = None) -> 
     return None
 
 
+def _analyze_with_vision_provider(
+    provider: str,
+    image_path: str,
+    prompt: str,
+    *,
+    max_tokens: int = 750,
+    timeout: float = 35.0,
+) -> Dict[str, Any]:
+    """Dispatches single-image multimodal analysis across Bedrock, OpenAI-compatible VL, Gemini, or OpenRouter."""
+    if provider == "gemini":
+        api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+        if not api_key or api_key == "your_gemini_api_key_here":
+            return {"success": False, "error_type": "provider_unavailable", "error": "GEMINI_API_KEY not configured."}
+        prepared, prep_err = prepare_image_payload(image_path)
+        if prepared is None:
+            return {"success": False, "error_type": "invalid_image", "error": prep_err or "Invalid image file."}
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=api_key)
+            cfg = None
+            try:
+                cfg = types.GenerateContentConfig(http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+            except Exception:
+                pass
+            for m in (
+                os.getenv("GEMINI_VISION_MODEL"),
+                "gemini-2.5-flash",
+                "gemini-2.5-flash-lite",
+                "gemini-3-flash-preview",
+            ):
+                if not m or not detect_vision_capability("gemini", m)["supports_vision"]:
+                    continue
+                t0 = time.perf_counter()
+                try:
+                    resp = client.models.generate_content(
+                        model=m,
+                        contents=[types.Part.from_bytes(data=prepared.data, mime_type=prepared.mime_type), prompt],
+                        config=cfg,
+                    )
+                    if resp and getattr(resp, "text", None):
+                        return {
+                            "success": True,
+                            "provider": f"gemini:{m}",
+                            "analysis": resp.text.strip(),
+                            "usage": {},
+                            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                        }
+                except Exception:
+                    continue
+            return {"success": False, "error_type": "vision_failed", "error": "All Gemini vision candidates failed."}
+        except Exception as exc:
+            return {"success": False, "error_type": "vision_failed", "error": f"gemini: {str(exc)[:100]}"}
+
+    if provider == "openrouter":
+        or_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
+        if not or_key or or_key == "your_openrouter_api_key_here":
+            return {"success": False, "error_type": "provider_unavailable", "error": "OPENROUTER_API_KEY not configured."}
+        model = os.getenv("OPENROUTER_MODEL") or "google/gemini-2.5-flash"
+        cap = detect_vision_capability("openrouter", model)
+        if not cap.get("supports_vision"):
+            return {"success": False, "error_type": "vision_unsupported", "error": cap.get("reason") or "Model not multimodal."}
+        prepared, prep_err = prepare_image_payload(image_path)
+        if prepared is None:
+            return {"success": False, "error_type": "invalid_image", "error": prep_err or "Invalid image file."}
+        t0 = time.perf_counter()
+        try:
+            from openai import OpenAI
+
+            client = OpenAI(
+                base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/"),
+                api_key=or_key,
+            )
+            resp = client.chat.completions.create(
+                model=model,
+                messages=[{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": prepared.to_data_uri()}},
+                    ],
+                }],
+                max_tokens=max_tokens,
+                timeout=timeout,
+            )
+            if resp.choices and resp.choices[0].message.content:
+                return {
+                    "success": True,
+                    "provider": f"openrouter:{model}",
+                    "analysis": resp.choices[0].message.content.strip(),
+                    "usage": {},
+                    "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                }
+            return {"success": False, "error_type": "empty_response", "error": "OpenRouter returned empty vision output."}
+        except Exception as exc:
+            return {"success": False, "error_type": "vision_failed", "error": f"openrouter: {str(exc)[:100]}"}
+
+    from core.llm_provider import LLMProvider
+
+    llm = LLMProvider(provider=provider)
+    cap = llm.capabilities()
+    if not cap.get("supports_vision"):
+        return {
+            "success": False,
+            "error_type": "vision_unsupported",
+            "error": cap.get("reason") or f"Provider '{provider}' cannot inspect screenshots.",
+        }
+    if not llm.available():
+        return {
+            "success": False,
+            "error_type": "provider_unavailable",
+            "error": llm.unavailable_reason() or f"Provider '{provider}' unavailable.",
+        }
+    out = llm.analyze_image(prompt=prompt, image_path=image_path, max_tokens=max_tokens, timeout=timeout)
+    if not out.get("success"):
+        return {
+            "success": False,
+            "error_type": out.get("error_type") or "vision_failed",
+            "error": out.get("error") or out.get("response") or "Vision analysis failed.",
+            "latency_ms": out.get("latency_ms"),
+            "provider": provider,
+        }
+    return {
+        "success": True,
+        "analysis": str(out.get("analysis") or ""),
+        "usage": dict(out.get("usage") or {}),
+        "estimated_cost_usd": out.get("estimated_cost_usd"),
+        "latency_ms": out.get("latency_ms"),
+        "provider": str(out.get("provider") or provider),
+    }
+
+
 class VisualDesktopController:
     """
     Executes bounded closed-loop visual automation:
@@ -349,32 +482,9 @@ class VisualDesktopController:
                 ),
             }
 
-        from core.llm_provider import LLMProvider
-
-        llm = LLMProvider(provider=provider)
-        cap = llm.capabilities()
-        if not cap.get("supports_vision"):
-            return {
-                "success": False,
-                "error_type": "vision_unsupported",
-                "error": cap.get("reason") or f"Provider '{provider}' cannot inspect screenshots.",
-            }
-        if not llm.available():
-            return {
-                "success": False,
-                "error_type": "provider_unavailable",
-                "error": llm.unavailable_reason() or f"Provider '{provider}' unavailable.",
-            }
-
-        out = llm.analyze_image(prompt=prompt, image_path=image_path, max_tokens=750, timeout=35.0)
+        out = _analyze_with_vision_provider(provider, image_path, prompt, max_tokens=750, timeout=35.0)
         if not out.get("success"):
-            return {
-                "success": False,
-                "error_type": out.get("error_type") or "vision_failed",
-                "error": out.get("error") or out.get("response") or "Vision analysis failed.",
-                "latency_ms": out.get("latency_ms"),
-                "provider": provider,
-            }
+            return out
         scene = parse_visual_scene(str(out.get("analysis") or ""))
         return {
             "success": True,
@@ -777,39 +887,32 @@ def visual_verify(
 
     if provider:
         try:
-            from core.llm_provider import LLMProvider
-
-            llm = LLMProvider(provider=provider)
-            cap = llm.capabilities()
-            if cap.get("supports_vision") and llm.available():
-                v_prompt = (
-                    f"{STRUCTURED_SCREEN_PROMPT}\n\n"
-                    f"Verification goal: {clean_goal}\n"
-                    f"Expected window: {expected_window or 'any'}\n"
-                    f"Observed active window: {active_win}\n"
-                    'Include "goal_achieved": true/false and explain clearly.'
-                )
-                out = llm.analyze_image(prompt=v_prompt, image_path=shot_path, max_tokens=600, timeout=30.0)
-                if out.get("success") and out.get("analysis"):
-                    visual_scene = parse_visual_scene(str(out["analysis"]))
-                    vision_used = True
-                    vision_used_provider = str(out.get("provider") or provider)
-                    usage = dict(out.get("usage") or {})
-                    cost_usd = out.get("estimated_cost_usd")
-                    latency_ms = out.get("latency_ms")
-                    raw_lower = str(out["analysis"]).lower()
-                    goal_flag = visual_scene.get("goal_achieved")
-                    if isinstance(goal_flag, bool):
-                        verified = goal_flag
-                    else:
-                        verified = ('"goal_achieved": true' in raw_lower) or (
-                            not visual_scene.get("unexpected_screen")
-                            and bool(window_matched is not False)
-                        )
+            v_prompt = (
+                f"{STRUCTURED_SCREEN_PROMPT}\n\n"
+                f"Verification goal: {clean_goal}\n"
+                f"Expected window: {expected_window or 'any'}\n"
+                f"Observed active window: {active_win}\n"
+                'Include "goal_achieved": true/false and explain clearly.'
+            )
+            out = _analyze_with_vision_provider(provider, shot_path, v_prompt, max_tokens=600, timeout=30.0)
+            if out.get("success") and out.get("analysis"):
+                visual_scene = parse_visual_scene(str(out["analysis"]))
+                vision_used = True
+                vision_used_provider = str(out.get("provider") or provider)
+                usage = dict(out.get("usage") or {})
+                cost_usd = out.get("estimated_cost_usd")
+                latency_ms = out.get("latency_ms")
+                raw_lower = str(out["analysis"]).lower()
+                goal_flag = visual_scene.get("goal_achieved")
+                if isinstance(goal_flag, bool):
+                    verified = goal_flag
                 else:
-                    vision_error = out.get("error") or out.get("response")
+                    verified = ('"goal_achieved": true' in raw_lower) or (
+                        not visual_scene.get("unexpected_screen")
+                        and bool(window_matched is not False)
+                    )
             else:
-                vision_error = cap.get("reason") or llm.unavailable_reason()
+                vision_error = out.get("error")
         except Exception as exc:
             vision_error = str(exc)[:120]
 
@@ -849,3 +952,20 @@ def visual_verify(
     if vision_error:
         res["vision_error"] = vision_error
     return res
+
+
+def run_visual_task(
+    goal: str,
+    max_attempts: int = 3,
+    vision_provider: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Runs a bounded closed-loop visual desktop task end-to-end:
+    Screenshot -> Visual analysis -> Safe action -> Fresh screenshot -> Pixel + visual verify.
+    """
+    ctrl = VisualDesktopController(
+        vision_provider=vision_provider,
+        max_attempts=max_attempts,
+        settle_seconds=0.35,
+    )
+    return ctrl.run(goal)

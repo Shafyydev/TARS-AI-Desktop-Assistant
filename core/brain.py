@@ -301,6 +301,7 @@ class TARSAgent:
             # Vision & Multimodal
             "describe_screen": tools.describe_screen,
             "visual_verify": tools.visual_verify,
+            "run_visual_task": tools.run_visual_task,
             # Reminders & Task Scheduling
             "set_reminder": set_reminder,
             "list_active_reminders": list_active_reminders,
