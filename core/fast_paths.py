@@ -1003,6 +1003,12 @@ def _match_math_wiki_spotify_tail(agent: Any, p_clean: str) -> Optional[Dict[str
             and contact_cand not in agent.WHATSAPP_SEND_STOPWORDS
             and not agent._has_contextual_whatsapp_token(contact_cand)
             and not agent._should_defer_for_pending_whatsapp_selection(contact_cand)
+            and not any(word in {
+                "get", "list", "open", "close", "launch", "start", "stop", "send",
+                "search", "find", "click", "press", "type", "read", "show", "go",
+                "system", "telemetry", "application", "applications", "window",
+                "file", "folder", "drive", "brave", "chrome", "notepad",
+            } for word in contact_cand.split())
         ):
             res = agent.execute_tool("open_whatsapp_chat", {"contact_name": contact_cand})
             if isinstance(res, dict) and res.get("success"):
