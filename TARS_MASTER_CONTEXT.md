@@ -1210,3 +1210,27 @@ The implementation and most acceptance criteria are satisfied, but live Bedrock 
 - Confirm no false success reporting during live failure.
 
 Until then, Claude Opus remains opt-in and Groq remains the production default.
+---
+
+## 21. Live AWS Bedrock Failure Validation Attempt (2026-11-29)
+
+### 21.1 Test Performed
+
+Executed 10 sequential, bounded Bedrock Converse requests through `LLMProvider(provider="bedrock")`.
+
+Observed result:
+- All 10 requests succeeded.
+- No HTTP 429 throttling was observed.
+- No timeout or connection failure occurred.
+- No malformed tool response was produced by AWS.
+
+### 21.2 Classification
+
+- Live Bedrock failure behavior: **NOT TESTED / BLOCKED**
+- Reason: AWS did not produce throttling, timeout, or service-side failure during the controlled burst. No genuine AWS failure evidence was obtained.
+
+### 21.3 Final Decision
+
+**NO-GO remains in effect.**
+
+The implementation remains sound and all local/controlled evidence passes, but live AWS service-failure behavior has not been demonstrated. Claude Opus remains opt-in; Groq remains the production default.
