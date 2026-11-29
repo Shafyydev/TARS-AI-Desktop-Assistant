@@ -7,6 +7,12 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Callable
 
 from core.task_state import TaskState, TaskStep
+from core.planner import (
+    PLANNER_SYSTEM_PROMPT,
+    assess_request_ambiguity,
+    build_planning_prompt,
+    parse_task_plan,
+)
 from core.llm_provider import LLMProvider
 from core.personality import build_runtime_context
 from tools.verification import is_task_cancelled, reset_cancellation
@@ -899,6 +905,223 @@ class TaskOrchestrator:
                 candidates.append(inst)
         return candidates
 
+    def _finalize_task(
+        self,
+        task_state: TaskState,
+        result: Dict[str, Any],
+        *,
+        plan_source: str = "direct",
+    ) -> Dict[str, Any]:
+        """Synchronizes executed step traces into ``TaskState`` and records history."""
+        task_state.plan_source = plan_source
+        task_state.context = dict(self.context)
+        raw_steps = result.get("steps") or []
+        if not task_state.steps and isinstance(raw_steps, list):
+            for idx, entry in enumerate(raw_steps):
+                if not isinstance(entry, dict):
+                    continue
+                t_name = str(entry.get("tool") or entry.get("description") or f"step_{idx + 1}")
+                t_args = entry.get("args") if isinstance(entry.get("args"), dict) else {}
+                t_res = entry.get("result")
+                step_ok = not (isinstance(t_res, dict) and t_res.get("success") is False)
+                step = TaskStep(
+                    index=idx,
+                    description=str(entry.get("description") or f"Execute {t_name}"),
+                    tool=t_name,
+                    args=dict(t_args),
+                    status="done" if step_ok else "failed",
+                    result=t_res,
+                    error=(t_res.get("error") if isinstance(t_res, dict) and not step_ok else None),
+                    attempts=1,
+                )
+                task_state.steps.append(step)
+                if step_ok:
+                    task_state.completed.append(idx)
+                else:
+                    task_state.failed.append(idx)
+        task_state.current_index = len(task_state.steps)
+        task_state.cancelled = bool(result.get("cancelled", False))
+        task_state.clarification_needed = bool(result.get("needs_clarification", task_state.clarification_needed))
+        task_state.finish(str(result.get("response") or ""), success=bool(result.get("success", False)))
+        self.current_task = task_state
+        self.task_history.append(task_state)
+        if len(self.task_history) > 50:
+            self.task_history = self.task_history[-50:]
+        return result
+
+    def plan_and_execute_task(
+        self,
+        request: str,
+        on_status: Optional[Callable[[str], None]] = None,
+        *,
+        verify_each_step: bool = True,
+        max_steps: int = 8,
+    ) -> Dict[str, Any]:
+        """
+        Explicit structured TaskPlan decomposition -> sequential safety-gated
+        step execution -> per-step verification -> bounded fallback recovery.
+        """
+        reset_cancellation()
+        task_state = TaskState(request=request, objective=request, plan_source="llm_plan")
+        self.current_task = task_state
+        wa_state = getattr(self.agent, "whatsapp_state", None)
+
+        amb = assess_request_ambiguity(request, self.context, wa_state)
+        if amb:
+            task_state.clarification_needed = True
+            task_state.clarification_question = amb["question"]
+            return self._finalize_task(
+                task_state,
+                {
+                    "success": False,
+                    "needs_clarification": True,
+                    "clarification_reason": amb["reason"],
+                    "response": amb["question"],
+                    "steps": [],
+                },
+                plan_source="clarification_gate",
+            )
+
+        if not self.llm.available():
+            return self.run_orchestrated_task(request, on_status=on_status)
+
+        history = self.agent.memory.get_recent_messages(limit=10) if hasattr(self.agent, "memory") else None
+        user_prefs = self.agent.memory.get_all_preferences() if hasattr(self.agent, "memory") else None
+        tools_list = self._tools_for_provider(request=request, wa_state=wa_state, history=history)
+        allowed_names = {
+            getattr(fn, "_canonical_tool_name", None) or getattr(fn, "__name__", "")
+            for fn in tools_list
+        }
+        plan_prompt = build_planning_prompt(request, tools_list, self.context)
+        if on_status:
+            on_status(f"Creating structured execution plan ({self.llm.provider})...")
+
+        raw_plan = self.llm.run_tool_agent_loop(
+            prompt=plan_prompt,
+            system_instruction=PLANNER_SYSTEM_PROMPT,
+            tools_list=[],
+            tool_executor=self._llm_tool_executor,
+            history=history,
+            user_preferences=user_prefs,
+            on_status=on_status,
+            max_iterations=1,
+            timeout=self._llm_timeout(self.llm.provider),
+        )
+        if not raw_plan or raw_plan.get("success") is False:
+            return self.run_orchestrated_task(request, on_status=on_status)
+
+        plan = parse_task_plan(
+            str(raw_plan.get("response") or ""),
+            request,
+            allowed_tools=allowed_names,
+            max_steps=max_steps,
+        )
+        if plan["needs_clarification"] and plan["clarification_question"]:
+            task_state.clarification_needed = True
+            task_state.clarification_question = plan["clarification_question"]
+            return self._finalize_task(
+                task_state,
+                {
+                    "success": False,
+                    "needs_clarification": True,
+                    "response": plan["clarification_question"],
+                    "steps": [],
+                },
+                plan_source="llm_clarification",
+            )
+
+        if not plan["structured"] or not plan["steps"]:
+            # Model didn't emit executable JSON plan; fall back to standard ReAct loop cleanly
+            return self.run_orchestrated_task(request, on_status=on_status)
+
+        task_state = TaskState.from_plan(
+            request=request,
+            objective=plan["objective"],
+            steps_spec=plan["steps"],
+            plan_source="structured_plan",
+            context=self.context,
+        )
+        self.current_task = task_state
+
+        executed_steps: List[Dict[str, Any]] = []
+        last_summary = ""
+        for idx, step in enumerate(task_state.steps):
+            if is_task_cancelled():
+                task_state.cancelled = True
+                return self._finalize_task(
+                    task_state,
+                    {"success": False, "cancelled": True, "response": "Task cancelled.", "steps": executed_steps},
+                    plan_source="structured_plan",
+                )
+
+            step.status = "running"
+            step.attempts += 1
+            if on_status:
+                on_status(f"Plan step {idx + 1}/{len(task_state.steps)}: {step.description}")
+
+            res = self._llm_tool_executor(step.tool or "", step.args)
+            executed_steps.append({
+                "description": step.description,
+                "tool": step.tool,
+                "args": step.args,
+                "result": res,
+            })
+
+            if isinstance(res, dict) and res.get("requires_confirmation"):
+                task_state.mark_failed(idx, str(res.get("error") or "Confirmation required"))
+                return self._finalize_task(
+                    task_state,
+                    {
+                        "success": False,
+                        "requires_confirmation": True,
+                        "response": res.get("error") or f"Action '{step.tool}' requires user confirmation.",
+                        "steps": executed_steps,
+                    },
+                    plan_source="structured_plan",
+                )
+
+            step_ok = not (isinstance(res, dict) and res.get("success") is False)
+            ver_res: Optional[Dict[str, Any]] = None
+            if step_ok and verify_each_step and step.verify_check:
+                ver_res = self._llm_tool_executor("verify_action", {"check": step.verify_check})
+                if isinstance(ver_res, dict) and ver_res.get("verified") is False:
+                    step_ok = False
+
+            if not step_ok:
+                err_txt = (
+                    (ver_res.get("message") if isinstance(ver_res, dict) else None)
+                    or (res.get("error") if isinstance(res, dict) else None)
+                    or f"Step '{step.description}' failed."
+                )
+                task_state.mark_failed(idx, str(err_txt))
+                return self._finalize_task(
+                    task_state,
+                    {
+                        "success": False,
+                        "response": f"Stopped at step {idx + 1} ({step.description}): {err_txt}",
+                        "steps": executed_steps,
+                        "task_state": task_state.to_dict(),
+                    },
+                    plan_source="structured_plan",
+                )
+
+            task_state.mark_done(idx, res, verification=ver_res)
+            task_state.advance()
+            if isinstance(res, dict):
+                last_summary = str(res.get("message") or res.get("summary") or last_summary)
+
+        done_msg = last_summary or f"Completed {len(task_state.steps)} planned steps for '{task_state.objective}'."
+        return self._finalize_task(
+            task_state,
+            {
+                "success": True,
+                "response": done_msg,
+                "steps": executed_steps,
+                "task_state": task_state.to_dict(),
+            },
+            plan_source="structured_plan",
+        )
+
     def run_orchestrated_task(
         self,
         request: str,
@@ -909,12 +1132,15 @@ class TaskOrchestrator:
         """
         Main orchestration entry point.
         Checks cancellation, resolves follow-ups, executes deterministic compound flows,
+        detects genuine ambiguity before guessing, tracks structured ``TaskState``,
         or delegates to the multi-turn LLM agent loop with automatic provider failover.
         """
         from core.vision import multimodal_loop_context
 
         reset_cancellation()
         self._active_user_request = request
+        task_state = TaskState(request=request, objective=request)
+        self.current_task = task_state
         wa_state = getattr(self.agent, "whatsapp_state", None)
         if wa_state is not None:
             try:
@@ -925,17 +1151,34 @@ class TaskOrchestrator:
         # 1. Check contextual follow-up
         follow_up_res = self.resolve_follow_up(request)
         if follow_up_res:
-            return follow_up_res
+            return self._finalize_task(task_state, follow_up_res, plan_source="follow_up")
 
         # 2. Check compound filesystem task pattern
         fs_res = self.execute_compound_filesystem_task(request, on_status=on_status)
         if fs_res:
-            return fs_res
+            return self._finalize_task(task_state, fs_res, plan_source="compound_filesystem")
 
         # 3. Check compound browser task pattern
         browser_res = self.execute_compound_browser_task(request, on_status=on_status)
         if browser_res:
-            return browser_res
+            return self._finalize_task(task_state, browser_res, plan_source="compound_browser")
+
+        # 3b. Ambiguity & prerequisite gate (clarify instead of guessing blindly)
+        amb = assess_request_ambiguity(request, self.context, wa_state)
+        if amb:
+            task_state.clarification_needed = True
+            task_state.clarification_question = amb["question"]
+            return self._finalize_task(
+                task_state,
+                {
+                    "success": False,
+                    "needs_clarification": True,
+                    "clarification_reason": amb["reason"],
+                    "response": amb["question"],
+                    "steps": [],
+                },
+                plan_source="clarification_gate",
+            )
 
         # 4. Multi-turn LLM ReAct Tool-Calling Agent Loop with seamless provider failover
         history = self.agent.memory.get_recent_messages(limit=10) if hasattr(self.agent, "memory") else None
@@ -978,7 +1221,11 @@ class TaskOrchestrator:
             if llm_result:
                 # Return directly if succeeded, cancelled, or already executed tool side effects
                 if llm_result.get("success") or llm_result.get("cancelled") or llm_result.get("steps"):
-                    return self._honest_llm_result(llm_result, request)
+                    return self._finalize_task(
+                        task_state,
+                        self._honest_llm_result(llm_result, request),
+                        plan_source=f"llm:{self.llm.provider}",
+                    )
                 primary_error_result = llm_result
 
         # Fail over across secondary configured providers only when zero tool side effects occurred
@@ -1014,10 +1261,18 @@ class TaskOrchestrator:
             with multimodal_loop_context(fb_supports_vision):
                 fb_result = fallback.run_tool_agent_loop(**fb_kwargs)
             if fb_result and (fb_result.get("success") or fb_result.get("cancelled") or fb_result.get("steps")):
-                return self._honest_llm_result(fb_result, request)
+                return self._finalize_task(
+                    task_state,
+                    self._honest_llm_result(fb_result, request),
+                    plan_source=f"fallback:{fallback.provider}",
+                )
 
         if primary_error_result:
-            return self._honest_llm_result(primary_error_result, request)
+            return self._finalize_task(
+                task_state,
+                self._honest_llm_result(primary_error_result, request),
+                plan_source=f"llm_error:{self.llm.provider}",
+            )
 
         # 5. Fallback: report why the model is offline, or ask for a clearer command
         reason = self.llm.unavailable_reason()
@@ -1025,8 +1280,12 @@ class TaskOrchestrator:
             fallback_msg = f"My language model is offline: {reason}."
         else:
             fallback_msg = f"Standing by. I received '{request}'. Specify an action or application."
-        return {
-            "success": False,
-            "response": fallback_msg,
-            "steps": []
-        }
+        return self._finalize_task(
+            task_state,
+            {
+                "success": False,
+                "response": fallback_msg,
+                "steps": [],
+            },
+            plan_source="offline_fallback",
+        )

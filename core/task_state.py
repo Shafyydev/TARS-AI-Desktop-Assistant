@@ -15,6 +15,7 @@ class TaskStep:
     error: Optional[str] = None
     attempts: int = 0
     verification: Optional[Dict[str, Any]] = None
+    verify_check: Optional[str] = None
 
 
 @dataclass
@@ -32,6 +33,41 @@ class TaskState:
     started_at: float = field(default_factory=time.time)
     finished_at: Optional[float] = None
     final_response: str = ""
+    plan_source: str = "direct"
+    clarification_needed: bool = False
+    clarification_question: str = ""
+
+    @classmethod
+    def from_plan(
+        cls,
+        request: str,
+        objective: str,
+        steps_spec: List[Dict[str, Any]],
+        *,
+        plan_source: str = "llm",
+        context: Optional[Dict[str, Any]] = None,
+    ) -> "TaskState":
+        """Builds an initialized TaskState from a parsed structured step list."""
+        steps: List[TaskStep] = []
+        for idx, spec in enumerate(steps_spec or []):
+            if not isinstance(spec, dict):
+                continue
+            steps.append(
+                TaskStep(
+                    index=idx,
+                    description=str(spec.get("description") or f"Step {idx + 1}"),
+                    tool=str(spec.get("tool") or "").strip() or None,
+                    args=dict(spec.get("args") or {}) if isinstance(spec.get("args"), dict) else {},
+                    verify_check=str(spec.get("verify_check") or "").strip() or None,
+                )
+            )
+        return cls(
+            request=request,
+            objective=objective or request,
+            steps=steps,
+            context=dict(context or {}),
+            plan_source=plan_source,
+        )
 
     def current_step(self) -> Optional[TaskStep]:
         if 0 <= self.current_index < len(self.steps):
@@ -80,5 +116,8 @@ class TaskState:
             "verified": self.verified,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
-            "final_response": self.final_response
+            "final_response": self.final_response,
+            "plan_source": self.plan_source,
+            "clarification_needed": self.clarification_needed,
+            "clarification_question": self.clarification_question,
         }
