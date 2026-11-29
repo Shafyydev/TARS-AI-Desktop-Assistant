@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -317,7 +318,17 @@ class MemoryStore:
             if sc > 0.0:
                 scored.append((sc, {"timestamp": ts, "role": role, "content": content, "score": sc}))
         scored.sort(key=lambda item: (item[0], item[1]["timestamp"] or 0.0), reverse=True)
-        return [entry for _, entry in scored[: max(1, int(limit))]]
+        start = max(0, int(offset))
+        end = start + max(1, int(limit))
+        seen = set()
+        out = []
+        for _, entry in scored[start:end]:
+            key = (entry.get("role"), entry.get("content"))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(entry)
+        return out
 
     def set_working_context(self, scope: str, payload: Dict[str, Any]) -> None:
         """Persists scoped working context (e.g. orchestrator directory/URL state) cleanly."""
@@ -551,31 +562,118 @@ class MemoryStore:
             "ok": (ic is not None and str(ic[0]).lower() == "ok" and len(fk) == 0),
         }
 
-    def export_backup(self, path: str) -> None:
+    def export_backup(self, path: str, confirm: bool = False) -> None:
         self._ensure_open()
-        import json as _json
-        data = {
-            "conversation_history": [],
-            "user_memories": [],
-            "working_context": [],
-            "task_snapshots": [],
-            "active_task_checkpoints": [],
-        }
+        # Path validation
+        p = Path(path)
+        if ".." in p.parts:
+            raise ValueError("Path traversal not allowed in backup path.")
+        if p.exists() and not confirm:
+            raise ValueError("Backup file exists; pass confirm=True to overwrite.")
+        parent = p.parent
+        if not parent.exists():
+            raise ValueError("Backup parent directory does not exist.")
+        # Build snapshot under lock
         with self._lock:
-            for ts, role, content, tc in self._conn.execute(
-                "SELECT timestamp, role, content, tool_calls FROM conversation_history"
-            ).fetchall():
-                data["conversation_history"].append({"timestamp": ts, "role": role, "content": content, "tool_calls": tc})
-            for key, value, updated_at in self._conn.execute(
-                "SELECT key, value, updated_at FROM user_memories"
-            ).fetchall():
-                data["user_memories"].append({"key": key, "value": value, "updated_at": updated_at})
-            for scope, payload, updated_at in self._conn.execute(
-                "SELECT scope, payload, updated_at FROM working_context"
-            ).fetchall():
-                data["working_context"].append({"scope": scope, "payload": payload, "updated_at": updated_at})
-        with open(path, "w", encoding="utf-8") as f:
-            _json.dump(data, f, default=str, indent=2)
+            data = {
+                "schema_version": self._read_schema_version(),
+                "created_at": time.time(),
+                "integrity_check": self._conn.execute("PRAGMA integrity_check;").fetchone()[0],
+                "tables": {},
+            }
+            for table in ("conversation_history", "user_memories", "working_context", "task_snapshots", "active_task_checkpoints"):
+                cols = [r[1] for r in self._conn.execute(f"PRAGMA table_info({table});").fetchall()]
+                rows = self._conn.execute(f"SELECT * FROM {table}").fetchall()
+                data["tables"][table] = {"columns": cols, "rows": [list(r) for r in rows]}
+
+        # Atomic write
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, default=str)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, p)
+        except Exception:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except Exception:
+                pass
+            raise
+
+    def restore_backup(self, path: str, confirm: bool = False) -> None:
+        self._ensure_open()
+        if not confirm:
+            raise ValueError("restore_backup requires confirm=True.")
+        p = Path(path)
+        if ".." in p.parts:
+            raise ValueError("Path traversal not allowed in backup path.")
+        if not p.exists():
+            raise ValueError("Backup file does not exist.")
+        with open(p, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        # Validate structure
+        if not isinstance(data, dict):
+            raise ValueError("Invalid backup format.")
+        if "tables" not in data or not isinstance(data["tables"], dict):
+            raise ValueError("Backup missing tables.")
+        backup_version = data.get("schema_version")
+        if backup_version is not None and int(backup_version) > self.SCHEMA_VERSION:
+            raise ValueError("Backup schema version is newer than supported.")
+        required = {"conversation_history", "user_memories", "working_context", "task_snapshots", "active_task_checkpoints"}
+        if not required.issubset(set(data["tables"].keys())):
+            raise ValueError("Backup missing required tables.")
+
+        # Transactional restore
+        with self._lock, self._transaction():
+            for table in required:
+                self._conn.execute(f"DELETE FROM {table}")
+            # Insert rows back (best-effort by column order)
+            for table in required:
+                info = data["tables"].get(table, {})
+                cols = info.get("columns", [])
+                rows = info.get("rows", [])
+                if not cols or not rows:
+                    continue
+                placeholders = ",".join("?" for _ in cols)
+                colnames = ",".join(cols)
+                for row in rows:
+                    self._conn.execute(f"INSERT INTO {table} ({colnames}) VALUES ({placeholders})", tuple(row))
+
+    def detect_corrupt_records(self) -> Dict[str, Any]:
+        self._ensure_open()
+        issues = []
+        with self._lock:
+            # conversation_history
+            for (rid, tc) in self._conn.execute("SELECT id, tool_calls FROM conversation_history").fetchall():
+                try:
+                    v = json.loads(tc or "[]")
+                    if not isinstance(v, list):
+                        issues.append({"table": "conversation_history", "id": rid, "issue": "tool_calls not a list"})
+                except Exception:
+                    issues.append({"table": "conversation_history", "id": rid, "issue": "invalid tool_calls JSON"})
+            # task_snapshots
+            for (rid, s, c) in self._conn.execute("SELECT id, steps_json, context_json FROM task_snapshots").fetchall():
+                try:
+                    v = json.loads(s or "[]")
+                    if not isinstance(v, list):
+                        issues.append({"table": "task_snapshots", "id": rid, "issue": "steps_json not a list"})
+                except Exception:
+                    issues.append({"table": "task_snapshots", "id": rid, "issue": "invalid steps_json"})
+                try:
+                    v = json.loads(c or "{}")
+                    if not isinstance(v, dict):
+                        issues.append({"table": "task_snapshots", "id": rid, "issue": "context_json not a dict"})
+                except Exception:
+                    issues.append({"table": "task_snapshots", "id": rid, "issue": "invalid context_json"})
+            # user_memories
+            for (key, val) in self._conn.execute("SELECT key, value FROM user_memories").fetchall():
+                try:
+                    json.loads(val)
+                except Exception:
+                    issues.append({"table": "user_memories", "key": key, "issue": "invalid value JSON"})
+        return {"issues": issues, "count": len(issues)}
 
 
 class UnsupportedSchemaVersion(Exception):
