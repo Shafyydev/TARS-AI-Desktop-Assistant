@@ -67,10 +67,17 @@ class MemoryStore:
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
         self._conn.isolation_level = None
+        self._closed = False
         self._init_db()
+        try:
+            import atexit
+            atexit.register(self.close)
+        except Exception:
+            pass
 
     def _init_db(self) -> None:
         """Initializes SQLite WAL pragmas and applies version-gated migrations."""
+        self._ensure_open()
         with self._lock:
             try:
                 self._conn.execute("PRAGMA journal_mode=WAL;")
@@ -155,6 +162,7 @@ class MemoryStore:
 
     def add_message(self, role: str, content: str, tool_calls: Optional[List[Dict[str, Any]]] = None) -> None:
         """Appends a message to the conversation history thread-safely."""
+        self._ensure_open()
         with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute(
@@ -164,6 +172,7 @@ class MemoryStore:
 
     def get_recent_messages(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Retrieves the most recent messages for LLM context."""
+        self._ensure_open()
         with self._lock:
             cursor = self._conn.cursor()
             cursor.execute(
@@ -183,6 +192,7 @@ class MemoryStore:
 
     def set_user_preference(self, key: str, value: Any) -> None:
         """Stores a persistent user preference or learned fact thread-safely."""
+        self._ensure_open()
         with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute(
@@ -192,6 +202,7 @@ class MemoryStore:
 
     def get_user_preference(self, key: str, default: Any = None) -> Any:
         """Retrieves a persistent user preference."""
+        self._ensure_open()
         with self._lock:
             cursor = self._conn.cursor()
             cursor.execute("SELECT value FROM user_memories WHERE key = ?", (key,))
@@ -205,6 +216,7 @@ class MemoryStore:
 
     def get_all_preferences(self) -> Dict[str, Any]:
         """Returns all persistent memories."""
+        self._ensure_open()
         with self._lock:
             cursor = self._conn.cursor()
             cursor.execute("SELECT key, value FROM user_memories")
@@ -219,6 +231,7 @@ class MemoryStore:
 
     def get_preferences_ranked(self, query: str, limit: int = 8) -> List[Dict[str, Any]]:
         """Scores and returns matching preferences via phrase + token overlap."""
+        self._ensure_open()
         with self._lock:
             cursor = self._conn.cursor()
             cursor.execute("SELECT key, value, updated_at FROM user_memories")
@@ -239,12 +252,14 @@ class MemoryStore:
 
     def clear_history(self) -> None:
         """Clears short-term conversation history while keeping preferences."""
+        self._ensure_open()
         with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute("DELETE FROM conversation_history")
 
     def delete_user_preference(self, key: str) -> bool:
         """Deletes a persistent stored preference/fact by key."""
+        self._ensure_open()
         with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute("DELETE FROM user_memories WHERE key = ?", (key,))
@@ -255,6 +270,7 @@ class MemoryStore:
         clean_q = (query or "").strip()
         if not clean_q:
             return []
+        self._ensure_open()
         with self._lock:
             cursor = self._conn.cursor()
             cursor.execute(
@@ -272,6 +288,7 @@ class MemoryStore:
 
     def set_working_context(self, scope: str, payload: Dict[str, Any]) -> None:
         """Persists scoped working context (e.g. orchestrator directory/URL state) cleanly."""
+        self._ensure_open()
         with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute(
@@ -281,6 +298,7 @@ class MemoryStore:
 
     def get_working_context(self, scope: str) -> Dict[str, Any]:
         """Restores persisted working context for ``scope`` or returns ``{}``."""
+        self._ensure_open()
         with self._lock:
             cursor = self._conn.cursor()
             cursor.execute("SELECT payload FROM working_context WHERE scope = ?", (scope,))
@@ -295,6 +313,7 @@ class MemoryStore:
 
     def record_task_snapshot(self, task_dict: Dict[str, Any]) -> None:
         """Persists a completed/cancelled TaskState snapshot cleanly."""
+        self._ensure_open()
         with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute(
@@ -315,6 +334,7 @@ class MemoryStore:
 
     def get_recent_task_snapshots(self, limit: int = 20) -> List[Dict[str, Any]]:
         """Returns recent persisted task snapshots newest first."""
+        self._ensure_open()
         with self._lock:
             cursor = self._conn.cursor()
             cursor.execute(
@@ -356,6 +376,7 @@ class MemoryStore:
 
     def save_task_checkpoint(self, task_id: str, task_dict: Dict[str, Any], status: str = "in_progress") -> None:
         """Persists live step-by-step TaskState progress for crash/restart recovery."""
+        self._ensure_open()
         with self._lock, self._transaction():
             cursor = self._conn.cursor()
             cursor.execute(
@@ -376,6 +397,7 @@ class MemoryStore:
 
     def get_task_checkpoint(self, task_id: str) -> Optional[Dict[str, Any]]:
         """Loads a specific task checkpoint by ID if present."""
+        self._ensure_open()
         with self._lock:
             cursor = self._conn.cursor()
             cursor.execute(
@@ -393,6 +415,7 @@ class MemoryStore:
 
     def get_interrupted_tasks(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Returns interrupted/in-progress task checkpoints newest first."""
+        self._ensure_open()
         with self._lock:
             cursor = self._conn.cursor()
             cursor.execute(
@@ -428,10 +451,49 @@ class MemoryStore:
 
     def close(self) -> None:
         """Closes the database connection safely under lock."""
+        if self._closed:
+            return
         with self._lock:
-            if self._conn:
-                self._conn.close()
+            if self._conn is not None:
+                try:
+                    self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                except Exception:
+                    pass
+                try:
+                    self._conn.close()
+                except Exception:
+                    pass
                 self._conn = None
+            self._closed = True
+
+    def _ensure_open(self) -> None:
+        if self._closed or self._conn is None:
+            raise RuntimeError("MemoryStore is closed.")
+
+    def reopen(self) -> None:
+        if not self._closed and self._conn is not None:
+            return
+        self._conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
+        self._conn.isolation_level = None
+        self._closed = False
+        self._init_db()
+
+    def checkpoint(self, mode: str = "PASSIVE") -> None:
+        self._ensure_open()
+        mode = (mode or "PASSIVE").upper()
+        if mode not in {"PASSIVE", "FULL", "RESTART", "TRUNCATE"}:
+            mode = "PASSIVE"
+        with self._lock:
+            self._conn.execute(f"PRAGMA wal_checkpoint({mode});")
+
+    def wal_size(self) -> int:
+        self._ensure_open()
+        try:
+            import os
+            wal = self.db_path + "-wal"
+            return os.path.getsize(wal) if os.path.exists(wal) else 0
+        except Exception:
+            return -1
 
 
 class UnsupportedSchemaVersion(Exception):
