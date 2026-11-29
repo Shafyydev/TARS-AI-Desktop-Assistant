@@ -136,14 +136,28 @@ def _load_llm_settings() -> Dict[str, Any]:
     The file is authoritative for provider and model selection; a missing or
     unreadable file yields an empty mapping so environment defaults apply.
     """
-    try:
-        import yaml
-        with open(SETTINGS_PATH, "r", encoding="utf-8") as handle:
-            data = yaml.safe_load(handle) or {}
-        block = data.get("llm") if isinstance(data, dict) else None
-        return block if isinstance(block, dict) else {}
-    except Exception:
-        return {}
+    from core.config_loader import get_llm_settings
+
+    return get_llm_settings(SETTINGS_PATH)
+
+
+def _bedrock_pricing_for_model(model_id: str, bedrock_cfg: Dict[str, Any]) -> tuple[float, float]:
+    """Returns per-1M USD (input, output) pricing for known Claude tiers on Bedrock."""
+    cfg_model = str(bedrock_cfg.get("model_id") or "").strip()
+    if cfg_model and model_id == cfg_model:
+        return (
+            float(bedrock_cfg.get("cost_per_1m_input_usd", BEDROCK_OPUS_45_INPUT_COST_PER_1M)),
+            float(bedrock_cfg.get("cost_per_1m_output_usd", BEDROCK_OPUS_45_OUTPUT_COST_PER_1M)),
+        )
+    low = (model_id or "").lower()
+    if "haiku" in low:
+        return (1.00, 5.00)
+    if "sonnet" in low:
+        return (3.00, 15.00)
+    return (
+        float(bedrock_cfg.get("cost_per_1m_input_usd", BEDROCK_OPUS_45_INPUT_COST_PER_1M)),
+        float(bedrock_cfg.get("cost_per_1m_output_usd", BEDROCK_OPUS_45_OUTPUT_COST_PER_1M)),
+    )
 
 
 def is_gateway_notice(text: str) -> bool:
@@ -196,6 +210,7 @@ class LLMProvider:
                 or (os.getenv("AI_MODEL") if os.getenv("AI_PROVIDER", "").lower() == "bedrock" else None)
                 or BEDROCK_DEFAULT_MODEL
             )
+            in_cost_1m, out_cost_1m = _bedrock_pricing_for_model(chosen_model, bedrock_cfg)
             self._backend = BedrockClaudeBackend(
                 model_id=chosen_model,
                 region=str(bedrock_cfg.get("region") or "").strip() or None,
@@ -204,8 +219,8 @@ class LLMProvider:
                 max_output_tokens=int(settings_llm.get("max_output_tokens", 2048)),
                 streaming=str(os.getenv("BEDROCK_STREAMING", bedrock_cfg.get("streaming", False))).lower() in {"1", "true", "yes"},
                 max_retries=int(bedrock_cfg.get("max_retries", 2)),
-                input_cost_per_1m_usd=float(bedrock_cfg.get("cost_per_1m_input_usd", BEDROCK_OPUS_45_INPUT_COST_PER_1M)),
-                output_cost_per_1m_usd=float(bedrock_cfg.get("cost_per_1m_output_usd", BEDROCK_OPUS_45_OUTPUT_COST_PER_1M)),
+                input_cost_per_1m_usd=in_cost_1m,
+                output_cost_per_1m_usd=out_cost_1m,
             )
             self.model = self._backend.model_id
             self.region = self._backend.region

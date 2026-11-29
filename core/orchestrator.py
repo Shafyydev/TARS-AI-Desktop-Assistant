@@ -870,6 +870,7 @@ class TaskOrchestrator:
         from core.llm_provider import _load_llm_settings
         settings_llm = _load_llm_settings()
         cfg_fallbacks = settings_llm.get("fallback_providers")
+        cfg_models = settings_llm.get("fallback_models")
         if isinstance(cfg_fallbacks, list) and cfg_fallbacks:
             order = tuple(str(p).strip().lower() for p in cfg_fallbacks if p)
         else:
@@ -878,16 +879,21 @@ class TaskOrchestrator:
 
         allow_bedrock_fallback = os.getenv("TARS_ALLOW_BEDROCK_FALLBACK") == "1"
         candidates: List[LLMProvider] = []
-        for prov_name in order:
+        for idx, prov_name in enumerate(order):
             if prov_name == self.llm.provider:
                 continue
             if prov_name == "bedrock" and not allow_bedrock_fallback and not (
                 isinstance(cfg_fallbacks, list) and "bedrock" in [str(x).lower() for x in cfg_fallbacks]
             ):
                 continue
+            fb_model: Optional[str] = None
+            if isinstance(cfg_models, list) and idx < len(cfg_models):
+                raw_m = str(cfg_models[idx] or "").strip()
+                if raw_m:
+                    fb_model = raw_m
             inst = self._fallback_providers.get(prov_name)
-            if inst is None:
-                inst = LLMProvider(provider=prov_name)
+            if inst is None or (fb_model and getattr(inst, "model", None) != fb_model):
+                inst = LLMProvider(provider=prov_name, model=fb_model) if fb_model else LLMProvider(provider=prov_name)
                 self._fallback_providers[prov_name] = inst
             if inst.available():
                 candidates.append(inst)

@@ -329,16 +329,8 @@ class TARSAgent:
         return {}
 
     def _init_llm_client(self) -> None:
-        """Initializes Google GenAI Client if GEMINI_API_KEY is configured."""
-        api_key = os.getenv("GEMINI_API_KEY")
-        if api_key and api_key != "your_gemini_api_key_here":
-            try:
-                from google import genai
-                self.client = genai.Client(api_key=api_key)
-            except Exception:
-                self.client = None
-        else:
-            self.client = None
+        """Retains backward-compatible test patch hook; LLM connections are managed by LLMProvider."""
+        self.client = None
 
     def get_tool_declarations(self) -> List[Any]:
         """Exposes tool functions to the LLM."""

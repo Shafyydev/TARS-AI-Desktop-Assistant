@@ -832,11 +832,25 @@ def _apply_window_show_state(window_name: Optional[str], show_cmd: int, verb: st
     target_title = "active window"
     target_hwnd = 0
     if window_name:
-        focused = focus_window(window_name)
-        if not focused.get("success"):
-            return focused
-        target_title = focused.get("window") or window_name
-        target_hwnd = int(focused.get("hwnd") or 0)
+        auto_focus = True
+        try:
+            from core.config_loader import get_execution_settings
+
+            auto_focus = bool(get_execution_settings().get("auto_focus_window", True))
+        except Exception:
+            auto_focus = True
+        if auto_focus:
+            focused = focus_window(window_name)
+            if not focused.get("success"):
+                return focused
+            target_title = focused.get("window") or window_name
+            target_hwnd = int(focused.get("hwnd") or 0)
+        else:
+            hwnd_match = _find_window_handle(window_name)
+            if not hwnd_match:
+                return {"success": False, "error": f"No visible window matching '{window_name}'."}
+            target_hwnd = int(hwnd_match)
+            target_title = window_name
 
     try:
         import win32con

@@ -61,7 +61,16 @@ def _ensure_browser(prefer_brave: bool = True) -> Any:
         pass
 
     brave_exe = find_brave_executable() if prefer_brave else None
-    headless = os.getenv("TARS_BROWSER_HEADLESS", "0") in ["1", "true", "True"]
+    env_headless = os.getenv("TARS_BROWSER_HEADLESS")
+    if env_headless is not None and env_headless.strip() != "":
+        headless = env_headless.strip().lower() in ("1", "true", "yes")
+    else:
+        try:
+            from core.config_loader import get_execution_settings
+
+            headless = bool(get_execution_settings().get("enable_browser_headless", False))
+        except Exception:
+            headless = False
 
     if brave_exe and os.path.exists(brave_exe):
         try:
