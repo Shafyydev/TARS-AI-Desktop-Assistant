@@ -1,5 +1,3 @@
-_EL_EXHAUSTED_KEYS = set()
-ELEVENLABS_QUOTA_EXHAUSTED = False
 """High-accuracy, locale-aware voice capture and speech recognition listener for TARS."""
 import io
 import os
@@ -9,8 +7,9 @@ import locale
 import threading
 import struct
 import math
+import warnings
 import wave
-from typing import Optional, Tuple, Callable, Any
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from core.wake_word import WakeWordDetector
 
@@ -174,28 +173,51 @@ class VoiceListener:
         self._init_audio()
 
     def _init_audio(self) -> None:
-        """Initializes speech_recognition with tuned low-latency acoustic VAD parameters."""
+        """Initializes speech_recognition cleanly, suppressing Python 3.13 stdlib warnings."""
         try:
-            import speech_recognition as sr
-            self._recognizer = sr.Recognizer()
-            self._recognizer.energy_threshold = self.energy_threshold
-            # Keep enough silence for natural pauses between clauses and words
-            self._recognizer.pause_threshold = self.pause_threshold
-            # Short non-speaking duration so end-of-speech is detected quickly
-            self._recognizer.non_speaking_duration = min(0.15, max(0.05, self.pause_threshold * 0.5))
-            self._recognizer.phrase_threshold = min(0.12, max(0.05, self.pause_threshold * 0.4))
-            # Prevent network timeouts on longer spoken sentences
-            self._recognizer.operation_timeout = 3.0
-            # Smooth dynamic adaptation to ambient room sound
-            self._recognizer.dynamic_energy_threshold = True
-            self._recognizer.dynamic_energy_adjustment_damping = 0.2
-            self._recognizer.dynamic_energy_ratio = 1.6
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=DeprecationWarning)
+                import speech_recognition as sr
+                self._recognizer = sr.Recognizer()
+                self._recognizer.energy_threshold = self.energy_threshold
+                # Keep enough silence for natural pauses between clauses and words
+                self._recognizer.pause_threshold = self.pause_threshold
+                # Short non-speaking duration so end-of-speech is detected quickly
+                self._recognizer.non_speaking_duration = min(0.15, max(0.05, self.pause_threshold * 0.5))
+                self._recognizer.phrase_threshold = min(0.12, max(0.05, self.pause_threshold * 0.4))
+                # Prevent network timeouts on longer spoken sentences
+                self._recognizer.operation_timeout = 3.0
+                # Smooth dynamic adaptation to ambient room sound
+                self._recognizer.dynamic_energy_threshold = True
+                self._recognizer.dynamic_energy_adjustment_damping = 0.2
+                self._recognizer.dynamic_energy_ratio = 1.6
 
-            self._microphone = sr.Microphone(device_index=self.mic_index)
+                self._microphone = sr.Microphone(device_index=self.mic_index)
         except Exception as e:
             print(f"[Listener] Warning: Microphone init failed: {e}")
             self._recognizer = None
             self._microphone = None
+
+    def reinit_microphone(self) -> bool:
+        """Attempts safe audio stream teardown and re-initialization after device disconnects."""
+        self.close_stream()
+        self._init_audio()
+        return self._microphone is not None and self._recognizer is not None
+
+    def health_check(self) -> Dict[str, Any]:
+        """Reports honest readiness of microphone, recognizer, STT engine, and wake-word detector."""
+        wake_engine = getattr(self.wake_detector, "engine_name", "unavailable") if self.wake_detector else "unavailable"
+        return {
+            "recognizer_ready": self._recognizer is not None,
+            "microphone_ready": self._microphone is not None,
+            "real_microphone": self._is_real_mic(),
+            "stream_open": bool(self._stream_open),
+            "mic_index": self.mic_index,
+            "stt_engine": self.stt_engine,
+            "language": self.language,
+            "wake_word_engine": wake_engine,
+            "porcupine_active": bool(self.wake_detector and self.wake_detector.is_porcupine_active()),
+        }
 
     def _is_real_mic(self) -> bool:
         """True when self._microphone is a real SpeechRecognition Microphone instance."""

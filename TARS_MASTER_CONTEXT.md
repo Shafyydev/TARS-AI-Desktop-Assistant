@@ -1,0 +1,1404 @@
+# TARS — Master Project Context, Architecture & Permanent Engineering Record
+
+> **Document Purpose:** Permanent, canonical technical source of truth for **TARS** (*Tactical Autonomous Robotic System*). Written for developers and brand-new ChatGPT / AI agent handoffs so any reader gains complete project context—architecture, history, verified state, design decisions, and blockers—from this single document.
+> **Governance Rule:** **Append-only history.** Every phase, module change, routing edit, tool addition, or verification milestone must update this document concurrently. Never overwrite historical changelog rows or fabricate unverified execution results.
+
+---
+
+## 1. Executive Handoff Brief (12 Immediate Onboarding Answers)
+
+| # | Handoff Question | Ground-Truth Answer (Verified `2026-11-29`) |
+|---|---|---|
+| 1 | **What is TARS?** | A Windows-native, voice- and text-driven autonomous desktop AI agent built in Python 3.12 (`27,073` Python LOC across `51` files; `118` registered tools) combining `<1 ms` declarative local fast paths, multi-turn cloud LLM tool-use reasoning, structured planning, Windows UIA/Win32 GUI control, Playwright browser automation, SQLite persistent memory, and offline safety gates. |
+| 2 | **What are we ultimately trying to build?** | A genuinely autonomous Windows desktop AI assistant that understands natural language, perceives desktop UIs visually, operates native apps and authenticated browsers reliably, writes/debugs code, remembers context across restarts, recovers from unexpected states, speaks naturally with voice barge-in, and integrates safely with Gmail, Calendar, and WhatsApp Desktop. |
+| 3 | **What has been developed from the beginning?** | **8 development eras (Oct 24 – Nov 29, 2026):** Core OS/GUI/Voice MVP -> Autonomous Orchestrator, UIA, Smart Interaction, Scheduler, Google Workspace, FastAPI Dashboard -> Ollama/OpenRouter/OmniRoute gateway experiments -> WhatsApp Desktop UIA stateful verifier -> Amazon Bedrock Claude Converse backend + `14`-commit desktop hardening -> Phase 6 Multimodal Vision -> `AGENT_BRIEF` fast-path/config refactor -> Phases 7–11 (Structured Planner, WAL Memory, Voice/Ops/CI) -> Autonomy Validation Priorities 1–6 (Crash Checkpoints, Adaptive Replan, Hung App & Playwright Recovery). |
+| 4 | **What is the current architecture?** | Layered hybrid agent: `main.py` / `dashboard/server.py` (I/O & WebSocket UI) -> `core/brain.py:TARSAgent` (confirmation gate, audit log, `<1 ms` dispatch via `core/fast_paths.py`) -> `core/orchestrator.py:TaskOrchestrator` (context, domain-filtered tools, structured `core/planner.py` + `core/task_state.py`, failover, checkpoint/resume) -> `core/llm_provider.py` + `core/llm_backends.py` (`groq` primary, `nvidia` fallback, optional `bedrock` Converse) + `core/vision.py` / `core/visual_agent.py` -> `tools/` (`118` registered tools, `100` model-exposed) + SQLite WAL (`core/memory.py` v3, `core/scheduler.py`). |
+| 5 | **How does each major component work?** | See **Section 4 (Mermaid Dependency Maps)** and **Section 5 (Subsystems A–L)** below for exact internal flows, files, schemas, and dependencies. |
+| 6 | **What has changed recently?** | On `2026-11-29`, TARS completed Phases 6–11 and Autonomy Validation Priorities 1–6: modularized fast paths (`-1,279` LOC from `core/brain.py`), added `core/config_loader.py` & `validate_startup_config()`, wired Bedrock Converse multimodal `image` blocks & `VisualDesktopController`/`run_visual_task`, upgraded SQLite `MemoryStore` to `SCHEMA_VERSION=3` (`active_task_checkpoints` + `RLock` + WAL), added adaptive replanning with post-fix re-test support, added `IsHungAppWindow` checks, wrapped all Playwright tools in crash recovery, fixed `dashboard/server.py` `/api/status` & added `/api/tasks` + `/api/diagnostics`, suppressed `distutils` warnings in `VoiceListener`, and expanded the CI suite to `253` tests across `14` modules. |
+| 7 | **What is currently working?** | Offline/unit/integration core across `253/253` tests (`98.473s`), interactive `WinSta0\Default` GUI baseline (`S1`–`S4` signed off), live `edge-tts -> PyAV -> Groq Whisper` STT (`684.22 ms`), live Gmail `list_unread_emails`, `560`-op two-wave concurrency/soak stability (`0` errors, `+0.86 MB` steady RSS, `0` handle delta), live Groq/NVIDIA/Bedrock Opus 4.5 & Sonnet 4.6 tool loops, and safety confirmation gates. |
+| 8 | **What remains incomplete or blocked?** | **External/Environment Blockers:** (1) `interactive_phase6_vision_acceptance.py --with-bedrock` halted with `BLOCKED_BY_SANDBOX_DESKTOP` (`exebox-*` cannot access host `WinSta0\Default`), (2) physical mic/speaker barge-in & Porcupine wake word (no `.ppn` / key set, non-interactive harness), (3) Google Calendar `list_upcoming_events` returns HTTP `403 accessNotConfigured` (`calendar-json.googleapis.com` disabled on GCP project `811131216494`), (4) WhatsApp live desktop window inaccessible across `exebox-*`. **Code/Doc Debt:** `README.md` drift (`96`/`116` tools, old gateways, `:8080`, `GuyNeural`), `dashboard/server.py` CORS list missing `:8765`, `2` Python files carry UTF-8 BOMs (`run_dashboard.py`, `dashboard/__init__.py`). |
+| 9 | **What was just completed / currently executing?** | Completed permanent documentation creation ([TARS_MASTER_CONTEXT.md](file:///D:/codehub/TARS/TARS_MASTER_CONTEXT.md)), full repository audit, and committed documentation separately atop `264058a` (`checkpoint/after-autonomy-validation`). |
+| 10 | **What should be implemented next?** | Run interactive user desktop validations on unlocked `WinSta0\Default` (`python tests\interactive_phase6_vision_acceptance.py --with-bedrock` and `python main.py --test-mic`), enable Google Calendar API on GCP project `811131216494`, fix `dashboard/server.py` CORS origins for `:8765`, and synchronize `README.md` with current architecture. |
+| 11 | **Which previous tasks MUST NOT be repeated?** | Do NOT recreate: modular fast-path extraction (`core/fast_paths.py` already done), `LLMProvider` backend refactor (`core/llm_backends.py` already done), Bedrock Converse caching & domain tool filtering (`3ee0925`), `core/config_loader.py` & `settings.yaml` wiring (`5ebc694`), `core/vision.py` / `VisualDesktopController` / `run_visual_task`, SQLite WAL + `RLock` + checkpoints (`v3`), `planner.py`/`task_state.py`, `IsHungAppWindow` checks, Playwright `_run_with_browser_recovery`, `main.py --diagnostics`, or `.github/workflows/ci.yml`. **Never** alter `config/settings.yaml` defaults (`groq`/`openai/gpt-oss-20b`, fallback `nvidia`) or enable silent Bedrock auto-failover. |
+| 12 | **Which Git checkpoints allow rollback?** | `11` preserved tags — latest `checkpoint/after-autonomy-validation` (`264058a`), pre-Priority4 `checkpoint/before-priority4-coding` (`aa0a0bb`), pre-Priority2/3 `checkpoint/before-priority2-3-recovery` (`4d66d31`), pre-Validation `checkpoint/before-autonomy-validation` (`01da123`), `checkpoint/before-phase9-voice` (`50d3fb0`), `checkpoint/before-phase8-memory` (`aa3c515`), `checkpoint/before-phase7-reasoning` (`5ebc694`), `checkpoint/before-config-routing-audit` (`517ddc5`), `checkpoint/before-phase6-vision` (`6d791a6`), `checkpoint/before-desktop-acceptance` (`463cbc9`), and `backup-before-agent-brief` (`157d5ff`). |
+
+---
+
+## 2. Current-State Tracker
+
+> **Last Verified Timestamp:** `2026-11-29 14:53 +05:30` | **Repository Root:** `D:\codehub\TARS`
+
+### 2.1 Git, Configuration & Test Snapshot
+
+| Item | Verified Current State |
+|---|---|
+| **Current Git Branch** | `feat/bedrock-claude` |
+| **Latest Code Baseline HEAD / Tag** | `264058a` (`checkpoint/after-autonomy-validation`) — followed by standalone documentation commit adding `TARS_MASTER_CONTEXT.md` |
+| **Config Default Invariant** | `config/settings.yaml` **unmodified** vs `checkpoint/before-desktop-acceptance`: `provider: "groq"`, `model: "openai/gpt-oss-20b"`, `fallback_providers: ["nvidia"]`, `fallback_models: ["nvidia/nemotron-3.5-lightning-30b-a3b"]`, automatic Bedrock failover disabled |
+| **Untracked Workspace Files (Preserved)** | `.kilo/`, `AGENT_BRIEF.md`, `SESSION_SUMMARY.md`, `WHATSAPP_INTEGRATION_TEST.md`, `reminders.db-shm`, `reminders.db-wal` (+ gitignored runtime `.env`, `memory.db`, `reminders.db`, `logs/`, `screenshots/`, `scratch/`) |
+| **Latest Completed Development Phase** | Autonomy Validation & Completion (Priorities 1–6) atop Phases 6–11 |
+| **Last Completed Engineering Task** | Adaptive replan verification re-run fix (`core/orchestrator.py`), Priority 4–6 regression CI ([test_priority4_to_6_autonomy.py](file:///D:/codehub/TARS/tests/test_priority4_to_6_autonomy.py), [.github/workflows/ci.yml](file:///D:/codehub/TARS/.github/workflows/ci.yml)), and creation of `TARS_MASTER_CONTEXT.md` |
+| **Latest Automated Regression Suite** | **`253 / 253` PASS** in **`98.473s`** (`0` failures, `0` errors, `0` skips) across all `14` CI `unittest` modules (`TARS_DISABLE_PROVIDER_FAILOVER=1` / full mock isolation) |
+| **Latest Startup Diagnostics** | `python main.py --diagnostics`: `valid=True`, `groq/openai/gpt-oss-20b available=True vision=False fallbacks=nvidia`, `MemoryStore: SQLite WAL active (schema v3)`, `edge-tts en-US-JennyNeural sapi=True`, `mic=True wake=unavailable` |
+| **Latest Live Probe Highlights** | `edge-tts` -> PyAV `16kHz` PCM -> Live Groq Whisper STT matched (`684.22 ms`); Live Gmail read `list_unread_emails` PASS; Live Google Calendar `list_upcoming_events` **BLOCKED (`403 accessNotConfigured`)**; Priority 6 2-wave soak (`560` ops, `8.751s`): `0` errors, `PRAGMA integrity_check == ok`, `+0.86 MB` steady RSS, `0` handle delta |
+| **Known Defects / Tech Debt** | (1) [dashboard/server.py](file:///D:/codehub/TARS/dashboard/server.py#L31-L36) CORS `allow_origins` lists ports `8000` & `3000` while [main.py](file:///D:/codehub/TARS/main.py#L252) and [run_dashboard.py](file:///D:/codehub/TARS/run_dashboard.py#L20) bind `:8765`; (2) `run_dashboard.py` & `dashboard/__init__.py` start with UTF-8 BOM (`U+FEFF`); (3) [README.md](file:///D:/codehub/TARS/README.md) still references obsolete gateways/ports/tool counts (`96`/`116`) and `GuyNeural`; (4) Google Calendar GCP API disabled (`project 811131216494`); (5) `test_priority2_3_recovery.py` prints Starlette `PendingDeprecationWarning` (`python_multipart`). |
+| **Immediate Next Task** | User-executed interactive desktop verification in `WinSta0\Default`: `Set-Location D:\codehub\TARS; python tests\interactive_phase6_vision_acceptance.py --with-bedrock` and `python main.py --test-mic`, plus enabling Google Calendar API if Calendar features are needed. |
+
+### 2.2 Capability Maturity Matrix (Strict Evidence Taxonomy)
+
+| Capability | Classification | Observed Evidence & Boundaries |
+|---|---|---|
+| **Natural Language & Fast-Path Routing** | `Live tested` | `core/fast_paths.py` deterministic routing (`<1 ms`); `assess_request_ambiguity()` gate; live Groq (`3/3` compact), NVIDIA (`3/3`), Bedrock Opus `4.5` (`12/12`), Sonnet `4.6` (`1/1`) |
+| **Desktop Automation (`WinSta0\Default`)** | `End-to-end verified` *(prior interactive run)* | Genuine `WinSta0\Default` sign-off `S1`–`S4` (`2026-11-29 02:05:39`, `0px` mouse drift, `31` UIA controls, Unicode clipboard, Win32 snap/min/max). Additional interactive runs from sandboxed `exebox-*` are `Blocked` |
+| **Visual Desktop Autonomy (Vision + Loop)** | `Live tested` *(Desktop V1–V4: `Blocked`)* | `core/vision.py` preprocessing + cache; Bedrock Converse native `image` blocks (`V1`+`V2`, `$0.03281`); `VisualDesktopController` + `run_visual_task` (`28/28` unit tests). `interactive_phase6_vision_acceptance.py --with-bedrock` `Blocked` in `exebox-*` (`$0.00` spent) |
+| **Autonomous Multi-Step Task Planning** | `Integration tested` | `TaskOrchestrator.plan_and_execute_task` + `resume_interrupted_task` + adaptive replan verified on real files, temp Git repos, and PowerShell pipelines (`40` soak cycles + multi-step tests PASS) |
+| **Failure Recovery & Crash Checkpoints** | `Integration tested` *(Hung/Playwright crash `Unit tested`)* | SQLite `v3` `active_task_checkpoints` resume across restart; post-fix replan re-test support; `IsHungAppWindow` focus refusal (`Unit tested`); Playwright `_run_with_browser_recovery` (`Unit tested`) |
+| **Browser Automation (Playwright / Brave)** | `End-to-end verified` *(Recovery `Unit tested`)* | Brave CDP DOM click/extract signed off in `S4` (`SIGNED_OFF_DOM`); Brave binary verified (`cdp_listening: false`); persistent profile & all Playwright tool wrappers recovery-enabled |
+| **Autonomous Coding & Debugging** | `Integration tested` | Multi-file bug diagnose -> edit -> `unittest` fail (`exit 1`) -> adaptive replan -> second fix -> re-test pass (`exit 0`) -> `git diff`/`commit` in isolated temp Git repos |
+| **Voice (TTS / STT / Wake / Barge-In)** | `Live tested` *(Pipeline)* / `Blocked` *(Hardware Mic/Speaker)* | `18` audio devices enumerated; `edge-tts` (`en-US-JennyNeural`) -> PyAV -> Live Groq Whisper STT (`684.22 ms`) verified; `VoiceListener`/`VoiceSpeaker` health checks PASS. Physical mic loop, speaker barge-in, and Porcupine wake word (`unavailable`) remain `Blocked` |
+| **External Integrations (Gmail / Calendar / WhatsApp)** | `Live tested` *(Gmail Read)* / `Blocked` *(Calendar API, Live WhatsApp Window)* | Gmail `list_unread_emails` live PASS; Calendar `list_upcoming_events` `Blocked` (`403 accessNotConfigured`); `WhatsApp.Root.exe` (`PID 3188`) detected running, UIA `Blocked` across `exebox-*`; tri-state header guard & `CONFIRMATION_TOOLS` verified |
+| **Persistent Memory & Long-Session Stability** | `Integration tested` | `560`-op 2-wave concurrent soak (`8.751s`): `320` 4-thread WAL ops, `PRAGMA integrity_check == ok`, `0` thread errors, `+0.86 MB` steady RSS, `0` handle delta |
+| **Dashboard & Operational Readiness** | `Integration tested` | FastAPI `TestClient` verified `/api/status`, `/api/tasks`, `/api/diagnostics`; `python main.py --diagnostics` live PASS; `.github/workflows/ci.yml` configured |
+| **Security & Confirmation Gates** | `Unit tested` / `Integration tested` | `SafetyValidator` normalization/blocklist, `cmd.exe` list-args `shell=False`, fail-closed malformed shell arg rejection, two-turn `CONFIRMATION_TOOLS`, `authorized_execution()` `ContextVar`, `<untrusted_content>` wrapping |
+
+### 2.3 Preserved Rollback Checkpoints
+
+| Tag | Commit | Scope Captured Before Next Milestone |
+|---|---|---|
+| `backup-before-agent-brief` | `157d5ff` | Pre-refactor state (`2026-11-27`) prior to `AGENT_BRIEF` cleanups |
+| `checkpoint/before-desktop-acceptance` | `463cbc9` | Pre-Phase 1–5 desktop acceptance & hardening baseline (`2026-11-28`) |
+| `checkpoint/before-phase6-vision` | `6d791a6` | Verified post-`S1`–`S4` desktop acceptance & `211/211` regression suite |
+| `checkpoint/before-config-routing-audit` | `517ddc5` | Post-Phase 6 Multimodal Vision implementation |
+| `checkpoint/before-phase7-reasoning` | `5ebc694` | Post-Config & technical debt cleanup (`core/config_loader.py`) |
+| `checkpoint/before-phase8-memory` | `aa3c515` | Post-Phase 7 Modular Fast Paths & Structured Planner |
+| `checkpoint/before-phase9-voice` | `50d3fb0` | Post-Phase 8 SQLite WAL v2 & Ranked Memory |
+| `checkpoint/before-autonomy-validation` | `01da123` | Post-Phases 9–11 Voice/Integration/Ops/CI hardening (`242/242` tests) |
+| `checkpoint/before-priority2-3-recovery` | `4d66d31` | Post-Priority 1 Visual tool wiring & Gemini adapter fix |
+| `checkpoint/before-priority4-coding` | `aa0a0bb` | Post-Priorities 2–3 Checkpoints, Adaptive Replan, Hung-App & Browser Recovery (`250/250` tests) |
+| `checkpoint/after-autonomy-validation` | `264058a` | Post-Priority 4–6 Autonomous Coding Re-test Fix, Soak Coverage & CI (`253/253` tests) |
+
+---
+
+## 3. Reconstructed Development History & Codebase Inventory
+
+### 3.1 Historical Evolution (Git Commit Reconstruction: `2026-10-24` to `2026-11-29`)
+
+1. **Era 1 — Initial Foundation & Core MVP (`2026-10-24` – `2026-10-25`, `d79e32a`..`d264212`):**
+   * Initialized repo with [README.md](file:///D:/codehub/TARS/README.md), [settings.yaml](file:///D:/codehub/TARS/config/settings.yaml), [safety_rules.json](file:///D:/codehub/TARS/config/safety_rules.json), and core tool/execution engines (`e91039f`).
+   * Built `TARSAgent`, `MemoryStore`, `VoiceListener`, `VoiceSpeaker` (`66d2542`), Rich terminal HUD (`8735720`), fast-path local commands (`0550ec0`, `41f9211`, `7bd5a63`), Gemini Flash integration (`bc1bb5a`), pycaw audio/GUI controls (`462baa2`, `386309a`, `613b1f4`), ambient VAD/en-IN normalization (`0f257e1`), and keyboard + acoustic voice barge-in (`d264212`).
+2. **Era 2 — Autonomous Multi-Step Agent, Integrations & Dashboard (`2026-11-11` – `2026-11-12`, `9a59a70`..`a329fc9`):**
+   * Added `TaskOrchestrator`, `TaskState`, Playwright browser automation, Windows UIA engine, `filesystem_tools`, and `verification.py` (`9a59a70`); added context-aware `interaction_tools` (`9fbfea1`).
+   * Strengthened `SafetyValidator`, shell confirmation callbacks, SQLite `remember_fact`, Porcupine wake-word engine (`01dcb1e`), APScheduler `ReminderScheduler` (`03de2a1`), Gemini multimodal screen inspect (`04e647d`), Gmail/Calendar OAuth tools (`5a6ad3d`), tool call JSONL audit log (`b6e9a53`), FastAPI web dashboard (`ab069d8`), Ollama local provider (`867b22a`, `dcfd0a6`), and WhatsApp interaction tools (`f9e8774`, `49185c7`, `a329fc9`).
+3. **Era 3 — Cloud Gateway Routing Experiments & Feature Expansion (`2026-11-14` – `2026-11-26`, `08188ab`..`cf9e224`):**
+   * Added OpenRouter (`08188ab`, `bd84310`), OmniRoute (`cfdbc77`, `3110c20`), gateway-notice filtering (`8baccf9`), Send2Trash recoverable deletion (`4dc6713`), prompt honesty fixes (`433b124`), model circuit breaker (`ca959c4`), NVIDIA NIM (`d52205a`), faster-whisper local STT (`4033a9f`, `c34ada3`), and comprehensive enhancement suite (`c99186b`, `532+` LOC in `test_enhancements.py`).
+   * Built UIA tri-state WhatsApp contact header verification (`VERIFIED`/`MISMATCH`/`UNKNOWN`) across `95b3ce9`..`cf9e224` and verified against WhatsApp Desktop v2.2645.101.0 (recorded in [WHATSAPP_INTEGRATION_TEST.md](file:///D:/codehub/TARS/WHATSAPP_INTEGRATION_TEST.md)).
+4. **Era 4 — Real-World Voice/TTS/HUD Polish & Provider Consolidation (`2026-11-27` – `2026-11-28`, `5e1c379`..`4832fa3`):**
+   * Reverted experimental Silero VAD streaming STT at `backup-before-agent-brief` (`157d5ff`), then refactored 10 fast-path groups into dispatch tables per [AGENT_BRIEF.md](file:///D:/codehub/TARS/AGENT_BRIEF.md) P0 (`453a991`..`244b508`), enforced single female TTS voice (`33a65e9`, `en-US-JennyNeural` / SAPI Zira), built 3D Three.js holographic WebGL dashboard & 30 Hz `/ws/voice` telemetry (`1026655`, `7f15c2b`, `0c63c97`), added ElevenLabs Scribe/key rotation (`d4b8c8a`), consolidated provider loops down to Groq primary + NVIDIA fallback removing dead Gemini/OpenRouter/OmniRoute/Ollama chat loops (`87382c3`..`b66334f`), forced Groq `whisper-large-v3-turbo` (`7ffa074`), and split out modular `core/whatsapp_state.py` + `tools/whatsapp_desktop.py` (`5783d84`, `4832fa3`).
+5. **Era 5 — Amazon Bedrock Claude, Hardening & Desktop Sign-Off (`2026-11-28` – `2026-11-29`, `370b9ba`..`6d791a6`):**
+   * Added [llm_backends.py](file:///D:/codehub/TARS/core/llm_backends.py) (`BedrockClaudeBackend`, `OpenAICompatibleBackend`, Converse API, cost accounting) + `search_memory` (`d75cbff`, `2ef8d7a`).
+   * Fixed canonical tool naming (`9c1c25c`), fail-closed malformed shell arg validation (`e3c45b6`), `bookmark` tag `checkpoint/before-desktop-acceptance` (`463cbc9`), UIA fixes (`3168aa4`), honesty fixes (`08ae047`), Spotify & compound loop fixes (`f135a78`, `fe5976a`), launch hijack fix (`70a4127`), Phase 1 interactive runner (`1748e4d`), Phase 2 cursor/focus/smart_type/Explorer/stdio fixes (`3285223`..`daa71a9`), Phase 3 Bedrock prompt caching & intent tool filtering (`3ee0925` cutting 12-task Opus cost `61.5%`: `$1.340890 -> $0.516353`), Win32 window geometry fixes (`7873d26`), and Phase 4 legacy test cleanup (`6d791a6`), culminating in `S1`–`S4` interactive sign-off (`4/4` PASS) & `211/211` CI tests.
+6. **Era 6 — Phases 6–11 Architectural Overhaul (`2026-11-29`, `b0be0b5`..`01da123`):**
+   * **Phase 6 (`b0be0b5`..`517ddc5`):** Added [vision.py](file:///D:/codehub/TARS/core/vision.py), multimodal Bedrock Converse image/toolResult pipeline, cleaned broken `_try_omniroute_vision()`, added [visual_agent.py](file:///D:/codehub/TARS/core/visual_agent.py) (`VisualDesktopController` & `visual_verify`), and added [interactive_phase6_vision_acceptance.py](file:///D:/codehub/TARS/tests/interactive_phase6_vision_acceptance.py). Verified live Bedrock Opus vision (`$0.03281`) and `225/225` regression tests.
+   * **Config & Debt (`5ebc694`):** Added [config_loader.py](file:///D:/codehub/TARS/core/config_loader.py), switched `run_cmd` to `shell=False` list args, added Claude Haiku/Sonnet/Opus tier pricing, benchmarked Groq/NVIDIA/Bedrock Sonnet `4.6` (`230/230` tests).
+   * **Phase 7 (`ae9cca1`, `aa3c515`):** Extracted `1,040` LOC into [fast_paths.py](file:///D:/codehub/TARS/core/fast_paths.py) (slimming [brain.py](file:///D:/codehub/TARS/core/brain.py) by `-1,279` LOC), created [planner.py](file:///D:/codehub/TARS/core/planner.py) & structured `TaskPlan` (`234/234` tests).
+   * **Phase 8 (`50d3fb0`):** Upgraded [memory.py](file:///D:/codehub/TARS/core/memory.py) & [scheduler.py](file:///D:/codehub/TARS/core/scheduler.py) with `RLock` + SQLite WAL + `busy_timeout=5000`, `working_context`, `task_snapshots`, and hybrid token-overlap retrieval (`238/238` tests).
+   * **Phases 9–11 (`01da123`):** Hardened voice `health_check`/`reinit_microphone` + stdlib warning suppression, added `create_calendar_event` confirmation gate, persistent Brave profile support, `validate_startup_config()`, `--diagnostics`, and `.github/workflows/ci.yml` (`242/242` tests).
+7. **Era 7 — Autonomy Validation Priorities 1–6 (`2026-11-29`, `4d66d31`..`264058a`):**
+   * Priority 1 (`4d66d31`): Exposed `run_visual_task`, fixed Gemini/OpenRouter adapters, added `V4_closed_loop_visual_controller`.
+   * Priorities 2–3 (`aa0a0bb`): Added SQLite `SCHEMA_VERSION=3` `active_task_checkpoints`, adaptive replanning & `resume_interrupted_task()`, `IsHungAppWindow` checks (`check_application_health`), Playwright crash recovery wrappers across all browser actions, fixed `/api/status`, added `/api/tasks` & `/api/diagnostics`, suppressed PyAudio/distutils `DeprecationWarning` (`250/250` tests).
+   * Priorities 4–6 (`264058a`): Fixed adaptive replan verification re-run signature limit & shell error capture discovered during multi-file temp-Git debugging, ran live voice/workspace probes & 2-wave `560`-op soak benchmark, added Priority 4–6 CI suite (`253/253` tests).
+
+### 3.2 Complete Repository Inventory (`51` Python Files = `27,073` LOC)
+
+| Layer | Module / File | LOC | Primary Responsibility |
+|---|---|---|---|
+| **Entrypoints** | [main.py](file:///D:/codehub/TARS/main.py) | 555 | Rich terminal HUD, CLI (`--text`, `--voice`, `--diagnostics`, `--test-mic`, `--list-mics`), voice loop, confirmation prompts, dashboard bootstrap (`127.0.0.1:8765`) |
+| | [run_dashboard.py](file:///D:/codehub/TARS/run_dashboard.py) | 68 | Standalone dashboard launcher (`uvicorn`, port `8765`, auto-browser maximize) *(contains UTF-8 BOM)* |
+| **Core Cognitive** | [core/brain.py](file:///D:/codehub/TARS/core/brain.py) | 742 | `TARSAgent`, `118`-tool registry, safety/confirmation gates, `authorized_execution`, `<untrusted_content>`, tool JSONL audit, top-level `run_agent_loop` |
+| | [core/fast_paths.py](file:///D:/codehub/TARS/core/fast_paths.py) | 1,040 | Data-driven `<1 ms` offline dispatch tables & matchers extracted from `core/brain.py` |
+| | [core/personality.py](file:///D:/codehub/TARS/core/personality.py) | 66 | Dynamic runtime context (`build_runtime_context`) & Interstellar tactical system prompt (`build_system_prompt`) |
+| | [core/orchestrator.py](file:///D:/codehub/TARS/core/orchestrator.py) | 1,533 | `TaskOrchestrator`, `100` exposed `MODEL_TOOL_NAMES` (`7` domain packs + core), `OLLAMA_TOOL_NAMES` (`44`), plan/execute/replan/resume, failover, honesty filter |
+| **LLM & Vision** | [core/llm_backends.py](file:///D:/codehub/TARS/core/llm_backends.py) | 1,252 | `BaseLLMBackend`, `BedrockClaudeBackend` (Converse + Streaming + CachePoint + Vision), `OpenAICompatibleBackend`, schema exporters, cost & error classifiers |
+| | [core/llm_provider.py](file:///D:/codehub/TARS/core/llm_provider.py) | 1,166 | Unified `LLMProvider` (`bedrock`, `groq`, `nvidia`), circuit breakers, `logs/model_health.json` persistence, OpenAI-compatible ReAct tool loop, vision API adapter |
+| | [core/vision.py](file:///D:/codehub/TARS/core/vision.py) | 466 | Multimodal loop `ContextVar`, `detect_vision_capability()`, PIL resize/compression + SHA-256 LRU `OrderedDict` cache (`16` entries), `parse_visual_scene()` |
+| | [core/visual_agent.py](file:///D:/codehub/TARS/core/visual_agent.py) | 971 | `VisualDesktopController` closed-loop UI automation, `compute_image_diff_ratio()`, modal halts, `visual_verify`, `run_visual_task` |
+| **Planning & Memory** | [core/planner.py](file:///D:/codehub/TARS/core/planner.py) | 207 | `assess_request_ambiguity()`, `build_planning_prompt()`, `build_replan_prompt()`, `parse_task_plan()` |
+| | [core/task_state.py](file:///D:/codehub/TARS/core/task_state.py) | 166 | `TaskStep` & `TaskState` dataclasses with UUID `task_id`, step status transitions, `to_dict`/`from_dict` |
+| | [core/memory.py](file:///D:/codehub/TARS/core/memory.py) | 509 | `MemoryStore` (`SCHEMA_VERSION=3`, SQLite WAL + `RLock`), history, preferences, working context, snapshots, crash checkpoints, ranked retrieval |
+| | [core/scheduler.py](file:///D:/codehub/TARS/core/scheduler.py) | 237 | `ReminderScheduler` (APScheduler + SQLAlchemy jobstore + SQLite WAL metadata), spoken alert callback |
+| | [core/config_loader.py](file:///D:/codehub/TARS/core/config_loader.py) | 137 | Authoritative YAML readers (`llm`, `execution`, `voice`) + `validate_startup_config()` |
+| **Voice Stack** | [core/voice_listener.py](file:///D:/codehub/TARS/core/voice_listener.py) | 741 | `VoiceListener`, persistent PyAudio stream, ElevenLabs Scribe / Groq Whisper / faster-whisper / Google STT, hallucination filter, phonetic normalizer, `VoiceBargeInMonitor` |
+| | [core/voice_speaker.py](file:///D:/codehub/TARS/core/voice_speaker.py) | 893 | `VoiceSpeaker` (`edge-tts` `en-US-JennyNeural`, ElevenLabs/VoiceStudio optional, offline female SAPI, `pygame.mixer`, PyAV 30 Hz amplitude envelope, utterance seq cancellation) |
+| | [core/wake_word.py](file:///D:/codehub/TARS/core/wake_word.py) | 171 | `WakeWordDetector` (Picovoice Porcupine offline stream; explicitly marks `unavailable` when unconfigured) |
+| **Domain State** | [core/whatsapp_state.py](file:///D:/codehub/TARS/core/whatsapp_state.py) | 761 | Thread-safe `WhatsAppStateManager`, tri-layer `intended`/`observed`/`verified` state, ordinals/pronoun resolver, uncertain-send duplicate guard |
+| **Tools Package** | [tools/\_\_init\_\_.py](file:///D:/codehub/TARS/tools/__init__.py) | 262 | Central re-export facade across 14 tool modules & core wrappers |
+| | [tools/terminal_tools.py](file:///D:/codehub/TARS/tools/terminal_tools.py) | 231 | `run_powershell`, `run_cmd` (list args `shell=False`), `run_approved_command`, `authorized_execution` `ContextVar` |
+| | [tools/safety.py](file:///D:/codehub/TARS/tools/safety.py) | 83 | `SafetyValidator` reading `config/safety_rules.json` (normalized blocklist, protected paths, confirmation patterns) |
+| | [tools/verification.py](file:///D:/codehub/TARS/tools/verification.py) | 146 | Cooperative task cancellation flag (`threading.Event`) & `verify_action` (`path:`, `not_exists:`, `process:`, `process_killed:`, `window:`, `active_window:`) |
+| | [tools/os_tools.py](file:///D:/codehub/TARS/tools/os_tools.py) | 1,220 | App launcher (`COMMON_APPS`), stdio-isolated `Popen`, Explorer `CabinetWClass` check, `psutil` telemetry/processes, `pycaw` audio, WMI brightness, Win32 snap & virtual desktops, Send2Trash delete |
+| | [tools/gui_tools.py](file:///D:/codehub/TARS/tools/gui_tools.py) | 960 | Mouse/keyboard with post-move readback, foreground window validation, `IsHungAppWindow` health/focus guard, GDI screenshots, `inspect_screen`/`describe_screen` cascade, Win32 show-state controls |
+| | [tools/ui_automation.py](file:///D:/codehub/TARS/tools/ui_automation.py) | 368 | `pywinauto` UIA semantic inspection (`get_active_window`, `get_ui_elements`, `click_ui_element`, `type_into_ui_element`, `wait_for_condition`) |
+| | [tools/interaction_tools.py](file:///D:/codehub/TARS/tools/interaction_tools.py) | 746 | Context-aware `smart_click`, `smart_type` (clipboard + `Ctrl+V`), `smart_search`, and compatibility proxy re-exports for WhatsApp |
+| | [tools/whatsapp_desktop.py](file:///D:/codehub/TARS/tools/whatsapp_desktop.py) | 2,350 | Stateful `WhatsApp.Root.exe` UWP/WebView2 UIA controller, ChromeWidget child typing, tri-state `verify_whatsapp_chat_header`, aliases ([whatsapp_aliases.json](file:///D:/codehub/TARS/config/whatsapp_aliases.json)) |
+| | [tools/filesystem_tools.py](file:///D:/codehub/TARS/tools/filesystem_tools.py) | 546 | Drive/directory navigation, missing-dir hints, binary-safe `read_file`, glob `search_files`, protected-path-checked `write_or_append_file`, copy/move, traversal-safe `zip_or_unzip` |
+| | [tools/browser_automation.py](file:///D:/codehub/TARS/tools/browser_automation.py) | 601 | Playwright CDP (`9222`), persistent Brave profile (`TARS_BROWSER_PROFILE_DIR` / `TARS_PERSISTENT_BROWSER`), ephemeral fallback, `_run_with_browser_recovery` around all DOM/tab/search actions |
+| | [tools/browser_tools.py](file:///D:/codehub/TARS/tools/browser_tools.py) | 171 | `open_url`, free DuckDuckGo/Wikipedia instant answers (`300s` cache), `fetch_webpage_summary`, `wttr.in` weather |
+| | [tools/google_workspace_tools.py](file:///D:/codehub/TARS/tools/google_workspace_tools.py) | 322 | OAuth2 loader (`config/credentials.json` / `config/google_token.json`), Gmail read/search/send, Calendar read/create (`gmail.readonly`, `calendar.readonly`, `calendar.events`) |
+| **Dashboard** | [dashboard/server.py](file:///D:/codehub/TARS/dashboard/server.py) | 474 | FastAPI + WebSocket server (`/api/status`, `/api/chat`, `/api/confirm*`, `/api/mic`, `/ws/voice`, `/api/tasks`, `/api/diagnostics`, `/api/providers`, `/api/switch-provider`, `/api/tools`, `/api/history`, `/api/preferences`, `/api/reminders`, `/api/tool-logs`, `/api/screenshot`) |
+| | [dashboard/static/index.html](file:///D:/codehub/TARS/dashboard/static/index.html) | — | Single-file WebGL holographic 3D orb UI (`85.7 KB`), vendor `three.min.js`, 30 Hz voice telemetry, console, provider switcher |
+| **Test Suite** | `14` CI unit/integration files + `2` interactive runners | 6,385 | `253` automated `unittest` cases across `test_*.py` plus WinSta0\Default acceptance suites ([interactive_desktop_acceptance.py](file:///D:/codehub/TARS/tests/interactive_desktop_acceptance.py), [interactive_phase6_vision_acceptance.py](file:///D:/codehub/TARS/tests/interactive_phase6_vision_acceptance.py)) |
+
+---
+
+## 4. Dependency & Control-Flow Maps (Mermaid Diagrams)
+
+### 4.1 Overall System Architecture
+
+```mermaid
+flowchart TB
+    subgraph Surfaces["User Interaction Surfaces"]
+        CLI["Terminal CLI & Rich HUD (main.py)"]
+        VoiceIn["VoiceListener + WakeWordDetector"]
+        VoiceOut["VoiceSpeaker (SAPI / Edge-TTS / pygame)"]
+        Dash["FastAPI + 3D WebGL UI (:8765)"]
+    end
+
+    subgraph Cognition["Cognitive & Planning Core"]
+        Brain["TARSAgent (core/brain.py)"]
+        FastPaths["Fast-Path Dispatch Tables (core/fast_paths.py)"]
+        Orch["TaskOrchestrator (core/orchestrator.py)"]
+        Planner["Planner & TaskState (core/planner.py / core/task_state.py)"]
+        VisionLoop["VisualDesktopController & Vision (core/visual_agent.py / core/vision.py)"]
+    end
+
+    subgraph Models["LLM Abstraction & Routing"]
+        Prov["LLMProvider (core/llm_provider.py)"]
+        Bed["BedrockClaudeBackend (Converse + Cache + Vision)"]
+        OAI["OpenAICompatibleBackend (Groq / NVIDIA NIM)"]
+    end
+
+    subgraph State["Persistence & Governance"]
+        Mem["MemoryStore SQLite WAL v3 (core/memory.py)"]
+        Sched["ReminderScheduler APScheduler (core/scheduler.py)"]
+        WAState["WhatsAppStateManager (core/whatsapp_state.py)"]
+        Cfg["ConfigLoader & SafetyValidator"]
+        Audit["Audit Log (logs/tool_calls.jsonl)"]
+    end
+
+    subgraph Execution["Execution Engines (118 Tools)"]
+        Term["Terminal (PowerShell / cmd list-args)"]
+        Desktop["OS / Win32 GUI / UIA / Smart Interaction"]
+        Files["Filesystem & Zip"]
+        Web["Playwright Brave CDP / Persistent Profile"]
+        External["WhatsApp Desktop / Gmail / Calendar"]
+    end
+
+    CLI --> Brain
+    VoiceIn --> CLI
+    Brain --> FastPaths
+    Dash <-->|"/api/* & /ws/voice"| Brain
+    Dash <--> VoiceOut
+    CLI --> VoiceOut
+
+    Brain -->|"118-tool Registry + Confirmation Gate"| Execution
+    Brain -->|Audit| Audit
+    Brain <--> Mem
+    Brain --> Orch
+    Orch <--> Planner
+    Orch <--> Mem
+    Orch --> Prov
+    Prov --> Bed
+    Prov --> OAI
+    Orch --> VisionLoop
+    VisionLoop --> Desktop
+    VisionLoop --> Prov
+    Sched --> VoiceOut
+    Cfg --> Execution
+    Cfg --> Prov
+    WAState <--> External
+```
+
+### 4.2 Brain -> Orchestrator -> Planner -> Tools Execution Flow
+
+```mermaid
+flowchart TD
+    In(["User Command (Voice / CLI / Dashboard)"]) --> AddUser["memory.add_message('user', prompt)"]
+    AddUser --> Cancel{"is_task_cancelled()?"}
+    Cancel -->|Yes| Reset["reset_cancellation() & Return Cancelled"]
+    Cancel -->|No| Pend{"pending_confirmation != None?"}
+    Pend -->|Yes & Affirmative| Grant["Execute Stored Tool (confirmation_granted=True)"]
+    Pend -->|Yes & Non-Affirmative| Deny["Clear pending_confirmation & Return Cancelled"]
+    Pend -->|No| CompoundQ{"Compound/Follow-up Trigger Phrase?"}
+    CompoundQ -->|Yes| PreOrch["orchestrator.run_orchestrated_task()"]
+    PreOrch -->|"Success or Steps Ran"| MemSave["Save Assistant Turn & Return"]
+    CompoundQ -->|No| FastPath["execute_fast_path(agent, prompt) (<1 ms)"]
+    FastPath -->|Matched| MemSave
+    FastPath -->|Unmatched| FreeKB{"Simple Info Query (who/what/explain)?"}
+    FreeKB -->|"Hit DuckDuckGo/Wiki"| MemSave
+    FreeKB -->|Miss| RunOrch["TaskOrchestrator.run_orchestrated_task() / plan_and_execute_task()"]
+
+    subgraph OrchFlow["TaskOrchestrator Internals"]
+        RunOrch --> FU["1. resolve_follow_up() / Compound FS / Compound Browser"]
+        FU -->|No Match| Amb{"2. assess_request_ambiguity()?"}
+        Amb -->|Ambiguous| Ask["Return Clarification Question"]
+        Amb -->|Concrete| ToolSel["3. Select Core (25) + Domain Packs"]
+        ToolSel --> Mode{"Structured Plan or ReAct Loop?"}
+        Mode -->|"plan_and_execute_task"| JSONPlan["Single-Shot JSON Plan -> _execute_plan_state()"]
+        JSONPlan --> Checkpoint["SQLite active_task_checkpoints + verify_action"]
+        Checkpoint -->|"Step Failed (replans_used==0)"| Replan["build_replan_prompt() -> Tail Steps"]
+        Mode -->|"run_orchestrated_task"| Loop["LLMProvider.run_tool_agent_loop() -> Failover"]
+    end
+
+    JSONPlan --> Gate
+    Loop --> Gate
+    Gate{"TARSAgent.execute_tool() Confirmation Gate"}
+    Gate -->|"Shell/Safety Denied"| Blocked["Return BLOCKED / INVALID SHELL ARGUMENTS"]
+    Gate -->|"Needs Approval & No Callback"| StorePend["Set pending_confirmation & Halt"]
+    Gate -->|"Approved / Non-Gated"| Exec["Run Canonical Tool (+ authorized_execution if Shell)"]
+    Exec --> Wrap{"Tool in UNTRUSTED_TOOLS?"}
+    Wrap -->|Yes| Tag["Wrap body/content/text in untrusted_content tags"]
+    Wrap -->|No| Finalize["Persist working_context + task_snapshots + checkpoint"]
+    Tag --> Finalize
+    Finalize --> MemSave
+```
+
+### 4.3 LLM Provider & Failover Routing
+
+```mermaid
+flowchart TD
+    Init["LLMProvider.__init__(provider, model)"] --> ReadYAML["Read config/settings.yaml via core/config_loader"]
+    ReadYAML --> Select{"Active Provider"}
+    Select -->|"groq (Production Default)"| Groq["OpenAICompatibleBackend -> api.groq.com/openai/v1 (openai/gpt-oss-20b)"]
+    Select -->|"nvidia"| Nvidia["OpenAICompatibleBackend -> integrate.api.nvidia.com/v1 (nemotron-3.5-lightning-30b-a3b)"]
+    Select -->|"bedrock (Explicit Only)"| Bedrock["BedrockClaudeBackend -> AWS Converse API (ap-south-1, global.anthropic.claude-opus-4-5-20251101-v1:0)"]
+
+    Exec["orchestrator: Primary run_tool_agent_loop()"] --> Probe{"Primary available() & Not in Pause?"}
+    Probe -->|Yes| CallPrim["Run Primary Tool Loop (max_iterations=10)"]
+    Probe -->|No| CheckFB
+    CallPrim --> SideEff{"Succeeded, Cancelled, or Tool Side Effects Happened?"}
+    SideEff -->|Yes| ReturnRes(["Return _honest_llm_result() (Never Repeat Mutated Calls)"])
+    SideEff -->|"No Side Effects (HTTP/Auth/Timeout Fail)"| CheckFB["_get_fallback_providers()"]
+
+    CheckFB --> Dis{"TARS_DISABLE_PROVIDER_FAILOVER == 1?"}
+    Dis -->|Yes| FailRet(["Return Primary Error Honestly"])
+    Dis -->|No| FBCand{"Next Configured Fallback (groq / nvidia)"}
+    FBCand -->|"bedrock Blocked Unless TARS_ALLOW_BEDROCK_FALLBACK==1 or YAML Lists bedrock"| SkipBed["Skip Bedrock Silently"]
+    FBCand -->|"Available & Vision-Compatible (if image_paths)"| CallFB["Run Fallback Tool Loop"]
+    CallFB -->|Succeeded| ReturnRes
+    CallFB -->|Failed| FailRet
+```
+
+### 4.4 Vision Feedback Loop (`core/vision.py` & `core/visual_agent.py`)
+
+```mermaid
+flowchart TD
+    Goal(["Visual Goal / run_visual_task(goal, max_attempts)"]) --> Init["VisualDesktopController.run()"]
+    Init --> Pre["Capture Screen -> _capture_screenshot() + UIA active title"]
+    Pre --> LoopCheck{"attempt < max_attempts & not cancelled?"}
+    LoopCheck -->|No| Fail["Return Honest Failure / Max Attempts Reached"]
+    LoopCheck -->|Yes| Analyze["_analyze_scene(): Route to explicit provider -> bedrock -> gemini -> openrouter"]
+    Analyze --> Prep["core/vision.prepare_image_payload() (Resize <=1280px, <=400KB, SHA-256 Cache)"]
+    Prep --> Parse["parse_visual_scene() -> JSON Scene State"]
+    Parse --> Modal{"Sensitive Modal or unexpected_screen?"}
+    Modal -->|Yes| Halt["Return halted_unexpected_screen + Ask Confirmation"]
+    Modal -->|No| Achieved{"goal_achieved == true?"}
+    Achieved -->|Yes| Success["Return Success + Total Metrics"]
+    Achieved -->|No| SafeCheck{"action_type in SAFE_VISUAL_ACTIONS & Not Repeating Loop?"}
+    SafeCheck -->|No| Reject["Return Halted (Unsafe / Loop Detected)"]
+    SafeCheck -->|Yes| Act["_execute_safe_action() via TARSAgent Safety Gate"]
+    Act --> Post["Capture Fresh After-Screenshot"]
+    Post --> Diff["compute_image_diff_ratio() (64x64 Grayscale Diff + SHA-256)"]
+    Diff -->|"screen_changed == false (2x Consecutive)"| Recovery["Stall Check / Refocus Target Window / Fail Honestly"]
+    Diff -->|"screen_changed == true"| LoopCheck
+```
+
+### 4.5 Memory Persistence & Retrieval (`core/memory.py`)
+
+```mermaid
+flowchart LR
+    subgraph Writers["Concurrent Thread Callers"]
+        Main["main.py Loop"]
+        Orch["TaskOrchestrator"]
+        Dash["FastAPI /api/* Threads"]
+    end
+
+    Lock["threading.RLock() + sqlite3 timeout=5.0"]
+    WAL["SQLite memory.db (WAL Mode, synchronous=NORMAL, busy_timeout=5000, Schema v3)"]
+
+    subgraph Tables["SQLite Schema Tables"]
+        Hist["conversation_history (id, timestamp, role, content, tool_calls)"]
+        Mem["user_memories (key, value JSON, updated_at)"]
+        Ctx["working_context (scope, payload JSON, updated_at)"]
+        Snap["task_snapshots (id, timestamp, request, objective, plan_source, success, steps_json, context_json)"]
+        Ckpt["active_task_checkpoints (task_id, updated_at, request, objective, state_json, status)"]
+        Meta["schema_meta (key, value='3')"]
+    end
+
+    Score["Hybrid Relevance Scorer (+3.0 Phrase +2.5 Token Overlap +1.0 Prefix +0.25 Recency)"]
+
+    Writers --> Lock --> WAL
+    WAL --> Hist & Mem & Ctx & Snap & Ckpt & Meta
+    Mem & Hist & Snap --> Score --> Consumers(["Orchestrator / Fast Paths / Dashboard"])
+```
+
+### 4.6 Voice Interaction & Barge-In Flow
+
+```mermaid
+flowchart TD
+    Boot["Voice Init: config/settings.yaml + Env"] --> WWCheck{"WakeWordDetector.is_porcupine_active()?"}
+    WWCheck -->|"True (Key + .ppn Configured)"| Porc["PyAudio 16kHz Frame Stream -> Porcupine Process"]
+    WWCheck -->|"False ('unavailable')"| DirectListen["Acoustic VAD Listen Loop"]
+    Porc -->|Detected| Listen
+
+    Listen["VoiceListener.listen_once() (Persistent PyAudio Stream)"] --> Gate{"duration >= 0.22s & peak_rms >= floor?"}
+    Gate -->|Noise / Too Short| Timeout(["Return None, timeout"])
+    Gate -->|Speech Captured| STT{"stt_engine Order"}
+    STT -->|"auto / elevenlabs"| ELS["ElevenLabs Scribe HTTP"]
+    STT -->|"auto / groq"| GroqSTT["Groq whisper-large-v3-turbo (WAV 16kHz)"]
+    STT -->|"Local / Fallback"| LocalW["faster-whisper (int8 CPU) -> openai-whisper -> Google STT"]
+    GroqSTT & LocalW & ELS --> Norm["_is_whisper_hallucination() + normalize_voice_command()"]
+    Norm --> Brain["TARSAgent.run_agent_loop()"]
+    Brain --> Reply["Sanitize Markdown -> VoiceSpeaker.speak()"]
+
+    subgraph TTS["VoiceSpeaker Synthesis & Barge-In"]
+        Reply --> Seq["Increment _utterance_seq (Cancel Prior)"]
+        Seq --> Engine{"TTS Backend Selection"}
+        Engine -->|"fast_voice (Default)"| SAPI["Windows Female SAPI (Zira)"]
+        Engine -->|"--neural-voice / edge-tts"| Synth["ElevenLabs / VoiceStudio / Edge-TTS (en-US-JennyNeural) -> PyAV 30Hz Envelope -> pygame"]
+        Synth & SAPI --> Barge["VoiceBargeInMonitor (Grace Period 0.7s, Sustained Frames >=5) + Keyboard Poll"]
+        Barge -->|Triggered| Stop["speaker.stop() Instantly Halts Audio"]
+    end
+```
+
+### 4.7 Browser Automation & Crash Recovery Flow
+
+```mermaid
+flowchart TD
+    Call(["Browser Tool Call (navigate, search, extract, click, type, tabs, web_search)"]) --> Wrapper["_run_with_browser_recovery(action_fn)"]
+    Wrapper --> Ensure["_ensure_browser()"]
+    Ensure --> Live{"Existing _page != None & not is_closed()?"}
+    Live -->|Yes| Ping["_page.evaluate('1') Probe"]
+    Ping -->|OK| UsePage["Return Active _page"]
+    Ping -->|Throws| Reset1["_reset_browser_state()"]
+    Live -->|No| InitPW["Start sync_playwright()"]
+    Reset1 --> InitPW
+
+    InitPW --> CDP{"TCP 127.0.0.1:9222 Open?"}
+    CDP -->|Yes| Attach["connect_over_cdp() -> mode='cdp'"]
+    CDP -->|No| Persist{"TARS_BROWSER_PROFILE_DIR or TARS_PERSISTENT_BROWSER==1?"}
+    Persist -->|Yes| LaunchPersist["launch_persistent_context(Brave) -> mode='persistent_profile'"]
+    Persist -->|No| LaunchEph["Launch Ephemeral Brave / Chrome / Chromium -> mode='ephemeral'"]
+
+    Attach & LaunchPersist & LaunchEph --> RunAction["Execute action_fn(page)"]
+    UsePage --> RunAction
+    RunAction -->|Success| Done(["Return Structured Tool Result"])
+    RunAction -->|Exception| IsRec{"_is_recoverable_browser_error()? (TargetClosedError / disconnected)"}
+    IsRec -->|No| RaiseErr(["Return Structured Error"])
+    IsRec -->|Yes| Recover["_reset_browser_state() -> Fresh _ensure_browser() -> Retry Once"]
+    Recover --> Done
+```
+
+---
+
+## 5. Comprehensive Subsystem Documentation (Subsystems A – L)
+
+### Subsystem A — Overall System Architecture
+
+1. **Purpose:** Coordinates voice, terminal CLI, and web interfaces with hybrid local fast paths, multi-provider cloud reasoning, OS/GUI/browser/external execution engines, persistent SQLite memory, and safety verification gates on Windows.
+2. **Architecture:** Event-driven request pipeline anchored around a shared `TARSAgent` instance initialized once at boot in [main.py](file:///D:/codehub/TARS/main.py) or lazily via `get_agent()` in [dashboard/server.py](file:///D:/codehub/TARS/dashboard/server.py). Supports three runtime modes: default hands-free voice + Rich HUD + `:8765` WebGL dashboard, typed CLI (`--text` / `--text-only`), and standalone FastAPI server (`run_dashboard.py`).
+3. **Important Files:** [main.py](file:///D:/codehub/TARS/main.py) (`555` LOC), [run_dashboard.py](file:///D:/codehub/TARS/run_dashboard.py) (`68` LOC), [core/\_\_init\_\_.py](file:///D:/codehub/TARS/core/__init__.py), [tools/\_\_init\_\_.py](file:///D:/codehub/TARS/tools/__init__.py), [config/settings.yaml](file:///D:/codehub/TARS/config/settings.yaml), [requirements.txt](file:///D:/codehub/TARS/requirements.txt).
+4. **Internal Dependencies:** Entrypoints bind `core.brain.TARSAgent`, `core.voice_listener.VoiceListener`, `core.voice_speaker.VoiceSpeaker`, `dashboard.server`, `core.config_loader`, `core.scheduler`, and `tools`.
+5. **Communication Between Components:** Synchronous Python method calls on `TARSAgent.run_agent_loop()`, background daemon threads for APScheduler alarms, Uvicorn dashboard HTTP/WebSocket (`/ws/voice` polling speaker RMS envelope at ~50 Hz / sending every `<=0.25s`), and cooperative `threading.Event` cancellation across `tools/verification.py`.
+6. **Current Implementation Status:** **`Integration tested`** overall; `S1`–`S4` GUI control **`End-to-end verified`** interactively in prior `WinSta0\Default` session; **`253/253`** CI tests passing.
+7. **Tests & Verification Evidence:** `python main.py --diagnostics` (`valid=True`), `python -m unittest ...` across `14` modules (`253` tests, `98.473s`), Priority 6 `560`-op soak benchmark (`0` thread errors).
+8. **Known Limitations:** Designed specifically for single-user interactive Windows 10/11 desktops (`win32gui`, `pycaw`, `SAPI`, `pywinauto` UIA). Non-interactive sandbox sessions (`WinSta0\exebox-*`) isolate GUI visibility from host applications.
+9. **Future Improvements:** Unify dashboard CORS origins (`:8765`), strip UTF-8 BOM from `run_dashboard.py` & `dashboard/__init__.py`, package Windows service/tray launcher, and complete `WinSta0\Default` Phase 6 interactive sign-off.
+
+### Subsystem B — Brain Architecture
+
+1. **Purpose:** Central cognitive front door enforcing confirmation safety rules, maintaining audit logs, executing `<1 ms` deterministic commands offline without API spend, routing ambiguous/WhatsApp contextual utterances safely, and handing novel/complex intents to `TaskOrchestrator`.
+2. **Architecture:** `TARSAgent` ([core/brain.py](file:///D:/codehub/TARS/core/brain.py)) initializes `settings.yaml`, `MemoryStore`, `TaskOrchestrator`, `build_system_prompt()`, `WhatsAppStateManager`, and `tool_registry` (`118` tools). Its `run_agent_loop()` follows strict ordered stages: (0) cancellation check, (0b) `pending_confirmation` two-turn resolution (`is_affirmative()`), (1) pre-routing compound/follow-up phrase bypass directly to orchestrator, (2) `_autonomous_local_execute()` delegating to declarative tables and matchers in [core/fast_paths.py](file:///D:/codehub/TARS/core/fast_paths.py), (2b) zero-key `get_free_knowledge()` for factual queries (excluding desktop/WhatsApp verbs), (3) `TaskOrchestrator.run_orchestrated_task()`, and (4) explicit `"Standing by..."` fallback.
+3. **Important Files:** [core/brain.py](file:///D:/codehub/TARS/core/brain.py) (`742` LOC), [core/fast_paths.py](file:///D:/codehub/TARS/core/fast_paths.py) (`1,040` LOC), [core/personality.py](file:///D:/codehub/TARS/core/personality.py) (`66` LOC).
+4. **Internal Dependencies:** Imports `core.memory`, `core.orchestrator`, `core.personality`, `core.scheduler`, `core.whatsapp_state`, `core.fast_paths` (lazy import inside `_autonomous_local_execute`), `tools`, `tools.google_workspace_tools`, `tools.terminal_tools.authorized_execution`, and `tools.verification`.
+5. **Communication Between Components:** Owns `self.orchestrator` and `self.memory`; exposes `execute_tool()` as the single audited execution chokepoint used by both `core/fast_paths.py` and `TaskOrchestrator._llm_tool_executor()`; shares `self.whatsapp_state` across fast paths, orchestrator, and prompt injection.
+6. **Current Implementation Status:** **`Integration tested`** / **`Live tested`** (offline routing, fast paths, confirmation gate, WhatsApp guardrails).
+7. **Tests & Verification Evidence:** [tests/test_tools.py](file:///D:/codehub/TARS/tests/test_tools.py) (`54` tests incl. `TestConfirmationGate`), [tests/test_interaction_tools.py](file:///D:/codehub/TARS/tests/test_interaction_tools.py) (`58` tests), [tests/test_enhancements.py](file:///D:/codehub/TARS/tests/test_enhancements.py) (`TestFastPaths` `9` tests).
+8. **Known Limitations:** `core/fast_paths.py` still holds `1,040` LOC of ordered regex dispatch functions after its extraction from `brain.py`; misordered conversational phrasings can still shadow novel intents if they match a broad pattern before reaching `TaskOrchestrator`.
+9. **Future Improvements:** Gradually migrate complex parameterized regexes (`_match_files_network_power`, `_match_whatsapp_and_launch`) into pure model-driven tool calls as higher-quota primary LLMs are adopted.
+
+### Subsystem C — Orchestrator Architecture
+
+1. **Purpose:** Plans, filters tools for, executes, verifies, checkpoints, adapts, and recovers multi-step tasks across LLM ReAct loops, structured JSON plans, deterministic compound flows, and secondary provider failover.
+2. **Architecture:** `TaskOrchestrator` ([core/orchestrator.py](file:///D:/codehub/TARS/core/orchestrator.py)) exposes `100` model-facing tools (`MODEL_TOOL_NAMES`) partitioned cleanly into `CORE_TOOL_NAMES` (`25`) plus `7` intent-triggered domain packs (`BROWSER_TOOL_NAMES` `12`, `GOOGLE_WS_TOOL_NAMES` `6`, `REMINDER_TOOL_NAMES` `3`, `WINDOW_APP_TOOL_NAMES` `12`, `INPUT_SCREEN_TOOL_NAMES` `17`, `SYSTEM_CTRL_TOOL_NAMES` `10`, `WHATSAPP_MODEL_TOOLS` `15`), plus a compact `44`-tool `OLLAMA_TOOL_NAMES` subset. Provides two planning paths: `run_orchestrated_task()` (follow-up/compound handlers -> `assess_request_ambiguity` -> multi-turn `run_tool_agent_loop` with failover -> `_honest_llm_result`) and `plan_and_execute_task()` (single-shot structured JSON plan -> `_execute_plan_state()` with live SQLite checkpoints, per-step `verify_action`, `sig_counts` loop cap `<=2` allowing post-fix verification re-runs, and bounded `1`-shot adaptive replanning via `build_replan_prompt`), plus `resume_interrupted_task()`.
+3. **Important Files:** [core/orchestrator.py](file:///D:/codehub/TARS/core/orchestrator.py) (`1,533` LOC), [core/planner.py](file:///D:/codehub/TARS/core/planner.py), [core/task_state.py](file:///D:/codehub/TARS/core/task_state.py), [tools/verification.py](file:///D:/codehub/TARS/tools/verification.py).
+4. **Internal Dependencies:** Depends on `core.llm_provider`, `core.personality.build_runtime_context`, `core.planner`, `core.task_state`, `core.vision.multimodal_loop_context`, `core.memory.MemoryStore`, `tools` (for canonical schema extraction), and `tools.verification`.
+5. **Communication Between Components:** Wraps tool execution through `_llm_tool_executor()` (enforcing WhatsApp uncertain-send block, allowed-tool check, `TARSAgent.execute_tool()`, and list/string normalization into dicts); restores and persists `context` and checkpoints into `agent.memory`; exposed live via `dashboard/server.py` `/api/tasks` and `/api/status`.
+6. **Current Implementation Status:** **`Integration tested`** (structured plan/execute, adaptive replanning, post-fix test re-runs, crash resume, canonical schema proxy, failover honesty).
+7. **Tests & Verification Evidence:** [tests/test_phase7_reasoning.py](file:///D:/codehub/TARS/tests/test_phase7_reasoning.py) (`4/4`), [tests/test_bedrock_provider.py](file:///D:/codehub/TARS/tests/test_bedrock_provider.py) (`test_11`, `test_13` 100% pack partition), [tests/test_priority2_3_recovery.py](file:///D:/codehub/TARS/tests/test_priority2_3_recovery.py) (`test_01`–`03`), [tests/test_priority4_to_6_autonomy.py](file:///D:/codehub/TARS/tests/test_priority4_to_6_autonomy.py) (`test_01`), and Priority 6 `40` plan + `20` resume soak cycles (`0` errors).
+8. **Known Limitations:** `execute_compound_filesystem_task()` and `execute_compound_browser_task()` remain regex-intercepted fast compound flows inside `run_orchestrated_task()` ahead of the LLM; adaptive replanning is capped at `replans_used == 0` (`1` replan per execution) and `max_steps=8`.
+9. **Future Improvements:** Retire hardcoded compound regex flows in `orchestrator.py` once primary LLM quota supports `plan_and_execute_task()` cleanly on every compound query.
+
+### Subsystem D — LLM Provider Architecture
+
+1. **Purpose:** Provides a uniform, telemetry-instrumented interface across **Groq**, **NVIDIA NIM**, and **Amazon Bedrock Claude** with schema conversion, prompt caching, circuit breakers, cost tracking, and explicit capability reporting.
+2. **Architecture:** [core/llm_backends.py](file:///D:/codehub/TARS/core/llm_backends.py) defines `BaseLLMBackend`, `BedrockClaudeBackend` (Converse & ConverseStream via `boto3` + local AWS credential pre-check avoiding `2s` EC2 IMDS stalls, `cachePoint` injection when prefix `>=4000` chars, native `toolResult` image blocks, tier pricing), and `OpenAICompatibleBackend` (delegating to Groq/NVIDIA `openai.OpenAI` clients). [core/llm_provider.py](file:///D:/codehub/TARS/core/llm_provider.py) wraps backend selection reading [settings.yaml](file:///D:/codehub/TARS/config/settings.yaml) first, persists transient model pauses to `logs/model_health.json`, strips `[tools: ...]` & `<think>` tags, filters HTTP `200` gateway product notices (`is_gateway_notice()`), enforces `_loop_guard()` (`requires_confirmation` or `>=3` tool failures), and exports JSON Schemas/Bedrock `toolSpec`s.
+3. **Important Files:** [core/llm_provider.py](file:///D:/codehub/TARS/core/llm_provider.py) (`1,166` LOC), [core/llm_backends.py](file:///D:/codehub/TARS/core/llm_backends.py) (`1,252` LOC), [core/config_loader.py](file:///D:/codehub/TARS/core/config_loader.py) (`137` LOC).
+4. **Internal Dependencies:** `llm_backends.py` imports `core.vision` and `tools.verification`; `llm_provider.py` imports `core.llm_backends`, `core.config_loader`, `core.vision`, and `tools.verification`.
+5. **Communication Between Components:** Instantiated by `TaskOrchestrator` (primary `self.llm` + lazy `self._fallback_providers`); queried for status/switching by `dashboard/server.py` (`/api/status`, `/api/providers`, `/api/switch-provider`) and `main.py --diagnostics`.
+6. **Current Implementation Status:** **`Live tested`** across all three backends: Groq `openai/gpt-oss-20b` (`3/3` compact), NVIDIA `nemotron-3.5-lightning-30b-a3b` (`3/3`), Bedrock `claude-opus-4-5` (`12/12` Stage 2+5 + `2/2` vision), and Bedrock `claude-sonnet-4-6` (`1/1`). Note legacy `claude-sonnet-4-5-20250929-v1:0` returned `ResourceNotFoundException` in `ap-south-1` (`Legacy` restricted on account).
+7. **Tests & Verification Evidence:** [tests/test_bedrock_provider.py](file:///D:/codehub/TARS/tests/test_bedrock_provider.py) (`13/13`), [tests/test_config_and_debt.py](file:///D:/codehub/TARS/tests/test_config_and_debt.py) (`5/5`), plus recorded live Stage 2/5 & routing benchmarks (`-61.5%` Opus cost via prompt caching + tool pack filtering).
+8. **Known Limitations:** Default `groq` (`openai/gpt-oss-20b`) free tier enforces `8,000` TPM / `200,000` TPD limits and occasionally emits malformed tool JSON (`400 tool_use_failed`); `Bedrock` `streaming=true` is implemented via `converse_stream` in `BedrockClaudeBackend` but `settings.yaml` defaults `streaming: false` and `OpenAICompatibleBackend` uses synchronous non-streaming calls. Neither default `groq` nor default `nvidia` model supports multimodal vision inputs.
+9. **Future Improvements:** Add Groq paid-tier or vision-model profile option, wire token streaming feedback to Rich/WebGL HUD, and evaluate Claude `4.6` Sonnet/Opus latency/cost profiles.
+
+### Subsystem E — Vision Architecture
+
+1. **Purpose:** Gives TARS verified visual screen understanding and bounded closed-loop visual desktop control without silent paid billing or hallucinated multimodal support on text-only LLMs.
+2. **Architecture:**
+   * **Preprocessing & Capabilities ([core/vision.py](file:///D:/codehub/TARS/core/vision.py)):** `detect_vision_capability()` strictly whitelists vision-capable models (`bedrock` Claude 3/4/Nova, Gemini `1.5/2.0/2.5/3`, Groq Llama-4/3.2-vision, NVIDIA `-vl`/Cosmos, OpenRouter vision models). `prepare_image_payload()` validates real pixel data via Pillow (`0`-byte/text files rejected), resizes to `max_edge=1280`, compresses PNG->JPEG under `max_bytes=400_000`, hashes raw + encoded bytes (`SHA-256`), and memoizes `16` items in a thread-safe LRU `OrderedDict`. Tracks active multimodal tool loops via `_MULTIMODAL_LOOP_ACTIVE` `ContextVar` to avoid nested `inspect_screen` vision billing inside `toolResult` turns.
+   * **Visual Execution & Verification ([core/visual_agent.py](file:///D:/codehub/TARS/core/visual_agent.py)):** `compute_image_diff_ratio()` compares `64x64` thumbnails + SHA-256 byte identity (<`5 ms`); `VisualDesktopController.run()` executes `capture -> _analyze_scene -> modal/safety check (UNEXPECTED_MODAL_KEYWORDS & SAFE_VISUAL_ACTIONS) -> _execute_safe_action -> fresh screenshot -> diff & loop detection (2x no-change stall / repeated action guard)` bounded by `max_attempts`. Exposes `visual_verify` and `run_visual_task` tools, plus native `_analyze_with_vision_provider()` adapters (`bedrock`, `gemini`, `openrouter`).
+   * **Screen Tool Routing ([tools/gui_tools.py](file:///D:/codehub/TARS/tools/gui_tools.py)):** `take_screenshot()` captures GDI screen; `inspect_screen()` returns dimensions, mouse coords, active UIA controls, and attaches vision analysis only when explicitly permitted (`provider=="bedrock"` or explicit `GEMINI_API_KEY`/`OPENROUTER_API_KEY`, never silent Bedrock spend during Groq defaults), falling back cleanly to offline UIA metadata on invalid/empty screenshots.
+3. **Important Files:** [core/vision.py](file:///D:/codehub/TARS/core/vision.py) (`466` LOC), [core/visual_agent.py](file:///D:/codehub/TARS/core/visual_agent.py) (`971` LOC), [tools/gui_tools.py](file:///D:/codehub/TARS/tools/gui_tools.py).
+4. **Internal Dependencies:** `vision.py` has zero internal deps; `visual_agent.py` imports `core.vision` and `tools.verification` (plus lazy `core.llm_provider`, `core.brain`, `tools.*`); `gui_tools.py` lazily imports `core.vision`, `core.visual_agent`, `tools.ui_automation`.
+5. **Communication Between Components:** `BedrockClaudeBackend.run_tool_loop()` auto-attaches screenshot paths returned by `take_screenshot`/`inspect_screen`/`describe_screen`/`visual_verify` into Converse `toolResult.content` with SHA-256 deduplication; `run_visual_task` is registered in `TARSAgent.tool_registry` & `INPUT_SCREEN_TOOL_NAMES`.
+6. **Current Implementation Status:** **`Live tested`** (Bedrock Converse vision `V1`+`V2` `$0.03281`, unit suite **`28/28`** with Bedrock tests); live Windows interactive desktop V1–V4 runner **`Blocked`** in sandboxed `exebox-*`.
+7. **Tests & Verification Evidence:** [tests/test_phase6_vision.py](file:///D:/codehub/TARS/tests/test_phase6_vision.py) (`15/15` tests), [tests/interactive_phase6_vision_acceptance.py](file:///D:/codehub/TARS/tests/interactive_phase6_vision_acceptance.py) (`V1`–`V4` written, gated in `logs/interactive_phase6_vision_results.json`).
+8. **Known Limitations:** Offline text extraction for non-UIA canvas/Electron controls has no bundled Tesseract/RapidOCR binary yet (`_ocr_find_element` only activates if external OCR is installed); live desktop closed-loop controller `V4` requires unlocked `WinSta0\Default` verification.
+9. **Future Improvements:** Execute `--with-bedrock` acceptance on unlocked `WinSta0\Default`; add bundled WinRT `Windows.Media.Ocr` or RapidOCR lightweight offline text recognizer.
+
+### Subsystem F — Memory Architecture
+
+1. **Purpose:** Thread-safe SQLite persistence across restarts for multi-turn conversation history, user preferences/facts, orchestrator working context, completed task snapshots, and crash-recoverable active task checkpoints.
+2. **Architecture:** `MemoryStore` ([core/memory.py](file:///D:/codehub/TARS/core/memory.py)) manages `memory.db` (`SCHEMA_VERSION = 3`) behind a `threading.RLock()` and SQLite `PRAGMA journal_mode=WAL`, `PRAGMA synchronous=NORMAL`, `PRAGMA busy_timeout=5000` (`timeout=5.0`, `check_same_thread=False`). Defines `6` tables:
+   * `conversation_history (id, timestamp, role, content, tool_calls)`
+   * `user_memories (key, value, updated_at)`
+   * `working_context (scope, payload, updated_at)`
+   * `task_snapshots (id, timestamp, request, objective, plan_source, success, steps_json, context_json)`
+   * `active_task_checkpoints (task_id, updated_at, request, objective, state_json, status)`
+   * `schema_meta (key, value)`
+   Hybrid retrieval (`_score_relevance`) ranks preferences, recent `250` messages, and recent `120` snapshots via exact phrase (`+3.0`), tokenized overlap (`+2.5`), prefix tolerance (`+1.0`), and exponential age decay (`+0.25 / (1 + age_h/24)`).
+3. **Important Files:** [core/memory.py](file:///D:/codehub/TARS/core/memory.py) (`509` LOC), [core/task_state.py](file:///D:/codehub/TARS/core/task_state.py).
+4. **Internal Dependencies:** Zero internal dependencies (pure stdlib `sqlite3`, `json`, `threading`).
+5. **Communication Between Components:** Owned by `TARSAgent.memory` and set via `set_default_memory()`; tools `remember_fact` / `forget_fact` / `search_memory` write/read `user_memories` and snapshots; `TaskOrchestrator` restores/saves `working_context` (`orchestrator`), records snapshots on finalization, and writes live `active_task_checkpoints` per step; `dashboard/server.py` queries `memory.db` directly for `/api/history` and `/api/preferences` and calls `orchestrator.get_interrupted_tasks()` for `/api/tasks` & `/api/diagnostics`.
+6. **Current Implementation Status:** **`Integration tested`** (concurrent multi-thread stress, restart recovery, and soak verified).
+7. **Tests & Verification Evidence:** [tests/test_phase8_memory.py](file:///D:/codehub/TARS/tests/test_phase8_memory.py) (`4/4`), [tests/test_priority2_3_recovery.py](file:///D:/codehub/TARS/tests/test_priority2_3_recovery.py) (`test_03` crash resume), [tests/test_priority4_to_6_autonomy.py](file:///D:/codehub/TARS/tests/test_priority4_to_6_autonomy.py) (`test_03`), Priority 6 soak (`320` 4-thread concurrent WAL ops, `p50=0.136 ms`, `PRAGMA integrity_check == [["ok"]]`, `0` errors).
+8. **Known Limitations:** Token/phrase lexical matching only—no vector/embedding semantic index; `search_history` scans the latest `250` rows and `search_task_snapshots` scans the latest `120` rows rather than SQLite FTS5; live `D:\codehub\TARS\memory.db` (`~6.09 MB`) retains historical logs without automated retention compaction.
+9. **Future Improvements:** Add optional SQLite FTS5 virtual table or embedding index and configurable `conversation_history` pruning/archival.
+
+---
+
+### Subsystems G – L (Planning, Desktop, Browser, Voice, Integrations, Security & Ops)
+
+### Subsystem G — Planning & Scheduling Architecture
+
+1. **Purpose:** Decomposes ambiguous or multi-step natural-language objectives into concrete, schema-validated tool execution plans, clarifies missing parameters instead of guessing blindly, tracks step execution across crashes, and runs persistent scheduled timers/reminders.
+2. **Architecture:**
+   * **Task Planning ([core/planner.py](file:///D:/codehub/TARS/core/planner.py)):** Runs `assess_request_ambiguity()` before cloud LLM invocation to catch bare referential deletions (`"delete that file"`), missing file context (`"read the first file"`), or recipient-less messaging commands (`"send it"`). `build_planning_prompt()` formats up to `45` compact `name(sig): doc` tool entries + recent context for single-shot JSON planning (`PLANNER_SYSTEM_PROMPT`); `parse_task_plan()` extracts fenced/bare JSON and rejects hallucinated tool names outside `allowed_tools`; `build_replan_prompt()` formulates targeted tail recovery steps from failure traces.
+   * **Execution State ([core/task_state.py](file:///D:/codehub/TARS/core/task_state.py)):** Defines `TaskStep` (`index, description, tool, args, status, result, error, attempts, verification, verify_check`) and `TaskState` (`task_id` UUID default, `steps`, `current_index`, `completed`, `failed`, `context`, `plan_source`, `clarification_*`) with clean `to_dict()` / `from_dict()` checkpoint round-tripping.
+   * **Persistent Scheduling ([core/scheduler.py](file:///D:/codehub/TARS/core/scheduler.py)):** `ReminderScheduler` wraps `APScheduler` `BackgroundScheduler` (`SQLAlchemyJobStore` + SQLite WAL `reminder_metadata` table under `RLock` in `reminders.db`) supporting seconds/minutes/hours timers and speaking alerts through `_alert_callback`.
+3. **Important Files:** [core/planner.py](file:///D:/codehub/TARS/core/planner.py) (`207` LOC), [core/task_state.py](file:///D:/codehub/TARS/core/task_state.py) (`166` LOC), [core/scheduler.py](file:///D:/codehub/TARS/core/scheduler.py) (`237` LOC).
+4. **Internal Dependencies:** Pure stdlib (`planner.py`, `task_state.py`) + `apscheduler`/`sqlalchemy` (`scheduler.py`); zero circular dependencies.
+5. **Communication Between Components:** Consumed by `TaskOrchestrator` (`plan_and_execute_task`, `_execute_plan_state`, `resume_interrupted_task`); `main.py` registers `speaker.speak` via `set_alert_callback()`; `dashboard/server.py` exposes active reminders via `/api/reminders`.
+6. **Current Implementation Status:** **`Integration tested`** across planner decomposition, ambiguity clarification, restart resume, post-failure replanning, and concurrent reminder creation/cancellation.
+7. **Tests & Verification Evidence:** [tests/test_phase7_reasoning.py](file:///D:/codehub/TARS/tests/test_phase7_reasoning.py) (`4/4`), [tests/test_phase8_memory.py](file:///D:/codehub/TARS/tests/test_phase8_memory.py) (`test_02`), [tests/test_phase2.py](file:///D:/codehub/TARS/tests/test_phase2.py) (`test_scheduler_reminders_and_persistence`), [tests/test_priority2_3_recovery.py](file:///D:/codehub/TARS/tests/test_priority2_3_recovery.py) (`test_01`–`03`), [tests/test_priority4_to_6_autonomy.py](file:///D:/codehub/TARS/tests/test_priority4_to_6_autonomy.py) (`test_01`).
+8. **Known Limitations:** `build_planning_prompt` caps tool descriptions sent to single-shot JSON planning at `45` entries (`tool_lines[:45]`); `TARSAgent.run_agent_loop` routes complex commands via `run_orchestrated_task()` (ReAct loop), whereas `plan_and_execute_task()` is invoked explicitly by orchestration callers/APIs rather than being the automatic default for all chat turns.
+9. **Future Improvements:** Auto-promote multi-step compound prompts into `plan_and_execute_task()` with live dashboard WebSocket progress streaming; add auto-recovery prompt on TARS startup when `get_interrupted_tasks()` is non-empty.
+
+### Subsystem H — Desktop Automation Architecture
+
+1. **Purpose:** Operates native Windows applications reliably—launching apps cleanly, manipulating windows, simulating verified mouse/keyboard input, managing clipboard/filesystems/archives, inspecting UIA trees, and detecting unresponsive apps before hanging.
+2. **Architecture:**
+   * **OS & Process Control ([tools/os_tools.py](file:///D:/codehub/TARS/tools/os_tools.py)):** `COMMON_APPS` dictionary (`~56` apps/web targets + difflib typo resolution), stdio-isolated `subprocess.Popen` wrapper (`_wrap_detached_start_cmd` with process cleanup), Explorer `CabinetWClass` launch verification, `psutil` CPU/RAM/disk/battery/process telemetry, `pycaw` audio COM control + PowerShell fallback, WMI screen brightness, Win32 `MonitorFromWindow` + `SetWindowPos` multi-monitor window snapping (`snap_window`), virtual desktop shortcuts, and `send2trash` recoverable deletion.
+   * **GUI Input & Window Health ([tools/gui_tools.py](file:///D:/codehub/TARS/tools/gui_tools.py)):** `pyautogui` (`FAILSAFE=True`) mouse moves/clicks with `_verify_cursor_reached()` post-action readback (`<=4 px`/`6 px`), `_settle_exact_cursor()` Win32 fallback, `validate_foreground_typing_target()` blocking `hwnd=0` or desktop shell targets before `type_text`, Win32 `ShowWindow` (`maximize_active_window` / `minimize_active_window` with `IsIconic` verify), fuzzy window matching, and Win32 `IsHungAppWindow` (`check_application_health()` + refusal in `focus_window()`).
+   * **Semantic UIA & Smart Helpers ([tools/ui_automation.py](file:///D:/codehub/TARS/tools/ui_automation.py), [tools/interaction_tools.py](file:///D:/codehub/TARS/tools/interaction_tools.py)):** `pywinauto` UIA element enumeration (`get_active_window`, `get_ui_elements`, `click_ui_element`, `type_into_ui_element`, `wait_for_condition`), `smart_click` (UIA + search-bar `Ctrl+K`/address-bar + largest image + Save `Ctrl+S`), `smart_type` (Unicode clipboard + `Ctrl+V` with foreground checks), and `smart_search`.
+   * **Filesystem & Approved Terminal ([tools/filesystem_tools.py](file:///D:/codehub/TARS/tools/filesystem_tools.py), [tools/terminal_tools.py](file:///D:/codehub/TARS/tools/terminal_tools.py)):** Protected-path-checked UTF-8 `read_file`/`write_or_append_file`, missing-parent diagnostics, traversal-safe `zip_or_unzip`, PowerShell UTF-8 runner, and `cmd.exe /c` list-arg (`shell=False`) runner gated by `_central_confirmation_active` `ContextVar`.
+3. **Important Files:** [tools/os_tools.py](file:///D:/codehub/TARS/tools/os_tools.py) (`1,220` LOC), [tools/gui_tools.py](file:///D:/codehub/TARS/tools/gui_tools.py) (`960` LOC), [tools/ui_automation.py](file:///D:/codehub/TARS/tools/ui_automation.py) (`368` LOC), [tools/interaction_tools.py](file:///D:/codehub/TARS/tools/interaction_tools.py) (`746` LOC), [tools/filesystem_tools.py](file:///D:/codehub/TARS/tools/filesystem_tools.py) (`546` LOC), [tools/terminal_tools.py](file:///D:/codehub/TARS/tools/terminal_tools.py) (`231` LOC).
+4. **Internal Dependencies:** `interaction_tools.py` composes `os_tools`, `gui_tools`, `ui_automation`, `browser_automation`, `browser_tools`, and `whatsapp_desktop`; `terminal_tools.py` depends on `tools.safety` and `core.config_loader`.
+5. **Communication Between Components:** Registered in `TARSAgent.tool_registry`; `execution.auto_focus_window`, `execution.powershell_timeout_seconds`, and `execution.safety_strict_mode` read dynamically from `core/config_loader.py`.
+6. **Current Implementation Status:** **`End-to-end verified`** (`WinSta0\Default` `S1`–`S4` acceptance); **`Unit tested`** for `IsHungAppWindow` hung-window detection/focus refusal.
+7. **Tests & Verification Evidence:** [tests/interactive_desktop_acceptance.py](file:///D:/codehub/TARS/tests/interactive_desktop_acceptance.py) (`4/4` PASS in `WinSta0\Default`, screenshot `1920x1200`), [tests/test_tools.py](file:///D:/codehub/TARS/tests/test_tools.py) (`54/54`), [tests/test_interaction_tools.py](file:///D:/codehub/TARS/tests/test_interaction_tools.py) (`58/58`), [tests/test_enhancements.py](file:///D:/codehub/TARS/tests/test_enhancements.py), [tests/test_priority2_3_recovery.py](file:///D:/codehub/TARS/tests/test_priority2_3_recovery.py) (`test_04`).
+8. **Known Limitations:** Cannot inject real GUI input from isolated `WinSta0\exebox-*` service/sandbox desktops into `WinSta0\Default`; canvas/DirectX apps without Win32 UIA trees rely on coordinate/visual actions (`VisualDesktopController`).
+9. **Future Improvements:** Add lightweight local Windows OCR (`Windows.Media.Ocr`) fallback for unlabeled custom-rendered controls; automate periodic cleanup of `screenshots/` capture artifacts.
+
+### Subsystem I — Browser Architecture
+
+1. **Purpose:** Enables DOM-level web navigation, authenticated session attachment via Brave CDP or persistent profiles, form entry, search result selection, multi-tab management, and automatic recovery from crashed Playwright pages/browsers.
+2. **Architecture:**
+   * **Playwright Session Manager ([tools/browser_automation.py](file:///D:/codehub/TARS/tools/browser_automation.py)):** Maintains module-level `_playwright`, `_browser`, `_context`, `_page`, `_browser_mode` (`"disconnected"` | `"cdp"` | `"persistent_profile"` | `"ephemeral"`), and `_active_profile_dir`, with `atexit.register(browser_close)`. `_ensure_browser()` probes existing `_page.evaluate("1")`; if missing or dead, checks TCP `127.0.0.1:9222` (`TARS_BROWSER_CDP_PORT`) for running Brave CDP, else launches persistent Brave profile (`TARS_BROWSER_PROFILE_DIR` or `%LOCALAPPDATA%\TARS\BraveProfile` when `TARS_PERSISTENT_BROWSER=1`), else ephemeral Brave -> Chrome -> Playwright Chromium (honoring `execution.enable_browser_headless`).
+   * **Crash Recovery Wrapper:** Every Playwright action (`browser_navigate`, `browser_search`, `browser_click_first_result`, `browser_find_elements`, `browser_click_element`, `browser_extract_text`, `browser_type`, `browser_scroll`, `browser_history_nav`, `browser_get_tabs`, `browser_switch_tab`, `web_search`) runs through `_run_with_browser_recovery()`, which detects closed/disconnected targets (`TargetClosedError`, `"browser has been closed"`, `"crashed"`, `"connection closed"`, `"not attached"`) and triggers `_reset_browser_state()` + single clean re-init retry.
+   * **Lightweight HTTP/Free Knowledge Tools ([tools/browser_tools.py](file:///D:/codehub/TARS/tools/browser_tools.py)):** Provides zero-browser `open_url()`, DuckDuckGo/Wikipedia instant answers (`300s` cache), `fetch_webpage_summary()`, and `wttr.in` weather.
+3. **Important Files:** [tools/browser_automation.py](file:///D:/codehub/TARS/tools/browser_automation.py) (`601` LOC), [tools/browser_tools.py](file:///D:/codehub/TARS/tools/browser_tools.py) (`171` LOC).
+4. **Internal Dependencies:** `browser_automation.py` reads `core.config_loader.get_execution_settings()` lazily; `dashboard/server.py` (`/api/diagnostics`) and `main.py --diagnostics` call `get_browser_session_status()`.
+5. **Communication Between Components:** Playgrounds/workflows call Playwright tools directly or through `TaskOrchestrator.BROWSER_TOOL_NAMES`; `browser_extract_text` and `fetch_webpage_summary` outputs are wrapped in `<untrusted_content>` by `TARSAgent.execute_tool()`.
+6. **Current Implementation Status:** **`End-to-end verified`** (Brave CDP DOM execution in `S4` acceptance & Stage 2 `D2`); crash recovery & persistent profile **`Unit tested`**.
+7. **Tests & Verification Evidence:** [tests/interactive_desktop_acceptance.py](file:///D:/codehub/TARS/tests/interactive_desktop_acceptance.py) (`S4` `SIGNED_OFF_DOM`), [tests/test_agent_acceptance.py](file:///D:/codehub/TARS/tests/test_agent_acceptance.py), [tests/test_enhancements.py](file:///D:/codehub/TARS/tests/test_enhancements.py), [tests/test_phase9_to_11_hardening.py](file:///D:/codehub/TARS/tests/test_phase9_to_11_hardening.py) (`test_03`), [tests/test_priority2_3_recovery.py](file:///D:/codehub/TARS/tests/test_priority2_3_recovery.py) (`test_05`), and Priority 6 `40` mock crash-recovery cycles.
+8. **Known Limitations:** Playwright `sync_api` holds thread-local event loop state (`asyncio` warning observed earlier when mixed with `asyncio.run` on same thread before test isolation); CDP port `9222` is only active when user starts Brave with `--remote-debugging-port=9222` (`cdp_listening: false` in offline probe). Note global `_page`/`_context` design assumes single active automated session.
+9. **Future Improvements:** Add optional user-triggered Brave CDP launcher helper script and multi-session context isolation if parallel web subagents are introduced.
+
+### Subsystem J — Voice Architecture
+
+1. **Purpose:** Provides hands-free continuous voice capture, low-latency STT, wake-word readiness, female-enforced neural/SAPI TTS, WebGL orb speech telemetry, and instant keyboard + acoustic barge-in interruption.
+2. **Architecture:**
+   * **Voice Listener ([core/voice_listener.py](file:///D:/codehub/TARS/core/voice_listener.py)):** Maintains reusable PyAudio stream (`_open_stream()` / `close_stream()`), calibration (`calibrate()` draining `150 ms` DC transient), dynamic energy/noise clamping (`duration >= 0.22s`, `peak_rms >= floor`), multi-tier STT (`ElevenLabs Scribe` -> `Groq whisper-large-v3-turbo` over persistent `requests.Session` -> local `faster-whisper` int8 CPU -> `openai-whisper` -> `Google Web Speech`), hallucination guard (`_is_whisper_hallucination()`), phonetic command normalization (`"tap"` -> `"tab"`, `"clothes"` -> `"close"`), `reinit_microphone()`, and `health_check()`. Python 3.12+ PyAudio `distutils` warnings suppressed cleanly inside `_init_audio()`.
+   * **Wake Word ([core/wake_word.py](file:///D:/codehub/TARS/core/wake_word.py)):** `WakeWordDetector` initializes `pvporcupine` when `PICOVOICE_ACCESS_KEY` + valid keywords/`TARS_WAKE_KEYWORD_PATH` exist; otherwise sets `engine_name = "unavailable"` (explicitly refusing to masquerade simple RMS noise as wake-word authentication).
+   * **Voice Speaker ([core/voice_speaker.py](file:///D:/codehub/TARS/core/voice_speaker.py)):** Enforces female presets (`DEFAULT_FEMALE_VOICE = "en-US-JennyNeural"` or female SAPI `Zira` via `_enforce_female_edge_voice` & `_pick_female_sapi_voice`). Serializes utterances via `_seq_lock` & `_utterance_seq` so newer speech cancels prior playback. Supports offline SAPI (`fast_voice=True`, `<20 ms`), `edge-tts` MP3 synthesis with transient retry, optional ElevenLabs key rotation / local VoiceStudio auto-launch (`_ensure_voicestudio_running`), `pygame.mixer` playback, `PyAV` 30 Hz normalized waveform envelope extraction (`current_voice_state()`), and `VoiceBargeInMonitor` (`0.7s` grace period + sustained frames `>=5`, energy threshold `>=1200`) alongside Windows `msvcrt` keyboard tap polling.
+3. **Important Files:** [core/voice_listener.py](file:///D:/codehub/TARS/core/voice_listener.py) (`741` LOC), [core/voice_speaker.py](file:///D:/codehub/TARS/core/voice_speaker.py) (`893` LOC), [core/wake_word.py](file:///D:/codehub/TARS/core/wake_word.py) (`171` LOC).
+4. **Internal Dependencies:** `voice_listener.py` imports `core.wake_word`; `voice_speaker.py` reads `core.config_loader.get_voice_settings()`.
+5. **Communication Between Components:** Driven by `main.py`; `dashboard/server.py` shares `_voice_speaker` and `_mic_muted` flag for `/api/mic` mute toggling & `/ws/voice` 30 Hz orb animation; `core/scheduler.py` fires reminder audio via `_alert_callback`.
+6. **Current Implementation Status:** **`Live tested`** across real TTS synthesis (`edge-tts`) -> PyAV resampling -> live Groq Whisper transcription (`684.22 ms`), plus `18` detected Windows audio endpoints and `health_check()`; physical microphone capture & live acoustic barge-in remain **`Blocked`** in non-interactive harnesses.
+7. **Tests & Verification Evidence:** Live `run_priority5_probes.py` round-trip (`"Open Notepad and check system status."`), [tests/test_enhancements.py](file:///D:/codehub/TARS/tests/test_enhancements.py) (`TestVoiceListenerSpeedAndFallback` & `TestFemaleSingleVoiceSpeaker`), [tests/test_phase9_to_11_hardening.py](file:///D:/codehub/TARS/tests/test_phase9_to_11_hardening.py), [tests/test_priority2_3_recovery.py](file:///D:/codehub/TARS/tests/test_priority2_3_recovery.py) (`test_07`), Priority 6 `20` reinit/health cycles.
+8. **Known Limitations:** `speech_recognition` / `aifc` / `audioop` stdlib modules are deprecated in Python 3.12 and removed in 3.13 (`warnings` suppression in `_init_audio` and import guards buy compatibility until replaced with native `sounddevice` / `pyaudio` PCM framing); Porcupine `.ppn` keyword model for `"TARS"` is not configured (`wake=unavailable`).
+9. **Future Improvements:** Execute interactive hardware check (`python main.py --test-mic`), train/supply custom `"TARS"` `.ppn` Porcupine keyword, and remove Python 3.13 dependency on `SpeechRecognition` `aifc`/`audioop`.
+
+### Subsystem K — External Integrations & Web Dashboard
+
+1. **Purpose:** Integrates TARS safely with external communication channels (WhatsApp Desktop, Gmail, Google Calendar) and exposes a real-time 3D holographic browser console for remote supervision and confirmation approvals.
+2. **Architecture:**
+   * **WhatsApp Desktop ([tools/whatsapp_desktop.py](file:///D:/codehub/TARS/tools/whatsapp_desktop.py), [core/whatsapp_state.py](file:///D:/codehub/TARS/core/whatsapp_state.py)):** Strictly isolates native `WhatsApp.Root.exe` UWP/WebView2 windows (`is_whatsapp_desktop_window()` rejects browsers). `WhatsAppStateManager` tracks `intended`, `observed`, and `verified` states under `RLock`, resolves ordinals/pronouns (`"first chat"`, `"the other one"`, `"his"`), enforces search-before-guess ambiguity prompts, and blocks duplicate resends on unconfirmed deliveries (`has_recent_uncertain_send()`). Delivery requires full composer text verification + tri-state header verification (`VERIFIED` vs `MISMATCH` vs `UNKNOWN`). Aliases (`config/whatsapp_aliases.json`) normalize STT mishearings (`"shafyy"`). `send_whatsapp_message` & `reply_to_message` sit inside `CONFIRMATION_TOOLS` when model-initiated (`_grant_fast_path_confirmation` limited to explicit user fast-path sends).
+   * **Google Workspace ([tools/google_workspace_tools.py](file:///D:/codehub/TARS/tools/google_workspace_tools.py)):** Authenticates via `config/credentials.json` + `config/google_token.json` (`gmail.readonly`, `calendar.readonly`, `calendar.events` scopes; note earlier `f47c711` removed `gmail.send` from `SCOPES`—see Known Limitations below). Exposes `list_unread_emails`, `search_emails`, `read_email`, `send_email`, `list_upcoming_events`, `create_calendar_event`; writes (`send_email`, `create_calendar_event`) require explicit user confirmation.
+   * **Web Dashboard ([dashboard/server.py](file:///D:/codehub/TARS/dashboard/server.py), [dashboard/static/index.html](file:///D:/codehub/TARS/dashboard/static/index.html)):** FastAPI app exposing health, status, voice WebSocket (`/ws/voice` 30 Hz orb amplitude), `/api/mic` sync, `/api/chat` (`_agent_lock` serialized), `/api/confirm` & `/api/confirm/pending` (`60s` blocking event bridge), `/api/providers` & `/api/switch-provider`, `/api/tasks` (current, history, interrupted checkpoints, snapshots), `/api/diagnostics`, `/api/history`, `/api/preferences`, `/api/reminders`, `/api/tool-logs`, and `/api/screenshot`.
+3. **Important Files:** [tools/whatsapp_desktop.py](file:///D:/codehub/TARS/tools/whatsapp_desktop.py) (`2,350` LOC), [core/whatsapp_state.py](file:///D:/codehub/TARS/core/whatsapp_state.py) (`761` LOC), [config/whatsapp_aliases.json](file:///D:/codehub/TARS/config/whatsapp_aliases.json), [tools/google_workspace_tools.py](file:///D:/codehub/TARS/tools/google_workspace_tools.py) (`322` LOC), [dashboard/server.py](file:///D:/codehub/TARS/dashboard/server.py) (`474` LOC), [dashboard/static/index.html](file:///D:/codehub/TARS/dashboard/static/index.html).
+4. **Internal Dependencies:** `whatsapp_desktop.py` calls `core.whatsapp_state`, `tools.gui_tools`, `tools.os_tools` (honoring `tools.interaction_tools` test patches via `_it_module()`); `dashboard/server.py` imports `core.brain`, `core.scheduler`, `tools`, `core.config_loader`, `tools.browser_automation`.
+5. **Communication Between Components:** `TARSAgent` syncs `last_whatsapp_contact` and SQLite `last_whatsapp_message` preference; `main.py` registers shared `speaker`, `agent`, and `_voice_runtime_active` into `dashboard.server` and waits for `_ui_opened_event` to synchronize the spoken intro greeting.
+6. **Current Implementation Status:** **`Live tested`** (Gmail read `list_unread_emails`); **`Blocked`** (Calendar `list_upcoming_events` `403 accessNotConfigured`, live WhatsApp window across `exebox-*`); **`Integration tested`** (Dashboard FastAPI endpoints, WhatsApp state machine).
+7. **Tests & Verification Evidence:** [tests/test_whatsapp_agent.py](file:///D:/codehub/TARS/tests/test_whatsapp_agent.py) (`12/12`), [tests/test_interaction_tools.py](file:///D:/codehub/TARS/tests/test_interaction_tools.py) (`58/58` incl. tri-state & confirmation), [tests/test_priority2_3_recovery.py](file:///D:/codehub/TARS/tests/test_priority2_3_recovery.py) (`test_06`), `run_priority5_probes.py` live probes.
+8. **Known Limitations:** (1) `calendar-json.googleapis.com` is disabled in GCP project `811131216494` (`403`); (2) `SCOPES` in `google_workspace_tools.py` omits `gmail.send` (`f47c711` removed it—re-consent with `gmail.send` scope will be needed if sending emails live); (3) [dashboard/server.py](file:///D:/codehub/TARS/dashboard/server.py#L31-L36) CORS `allow_origins` lists `8000`/`3000` rather than default `8765`, and `_dashboard_confirm` currently uses global `_confirm_pending` (single-session assumption); (4) WhatsApp UIA typing relies on WebView2 `Chrome_RenderWidgetHostHWND` + clipboard paste when UIA `Text` control rejects direct typing.
+9. **Future Improvements:** Update dashboard CORS to include `127.0.0.1:8765` / `localhost:8765`, enable Google Calendar API in Cloud Console, and test live WhatsApp flows in `WinSta0\Default`.
+
+### Subsystem L — Security & Operational Architecture
+
+1. **Purpose:** Enforces defense-in-depth safety against destructive OS commands, untrusted prompt-injection payloads, silent billing/credential leaks, and configuration drift, backed by startup validation, structured audit logging, and automated Windows CI.
+2. **Architecture:**
+   * **Defense-in-Depth Safety Gate:**
+     * *Layer 1 (`tools/safety.py` & `config/safety_rules.json`):* Whitespace/case-normalized substring blocks (`format c:`, `diskpart`, `bcdedit`, `reg delete hklm`, fork bombs), protected-path deletion checks (`C:\Windows`, `C:\Program Files*`), and sensitive regex confirmation patterns (`rmdir /s`, `rm -rf`, `git reset --hard`, `shutdown`). Fail-closed on empty/non-string inputs.
+     * *Layer 2 (`TARSAgent._validate_shell_arguments` & `_execute_tool_inner` in `core/brain.py`):* Rejects non-dict args, extra keys, or empty commands before execution; strips any forged `_confirmed` key; enforces `CONFIRMATION_TOOLS` (`14` tools spanning `DESTRUCTIVE_TOOLS`, `remember_fact`/`forget_fact`, `WHATSAPP_EXTERNAL_WRITE_TOOLS`, `GOOGLE_EXTERNAL_WRITE_TOOLS`) via synchronous `confirmation_callback` or two-turn `pending_confirmation` (`is_affirmative()`).
+     * *Layer 3 (`tools/terminal_tools.py:authorized_execution` `ContextVar` & `cmd.exe` list-args):* Terminal functions reject sensitive commands unless invoked inside `TARSAgent`'s central `authorized_execution()` context (`shell=False` list args for `cmd.exe`), preventing raw direct-call bypasses; `write_or_append_file` & `delete_file_or_folder` independently check protected system paths.
+     * *Layer 4 (Prompt Injection Wrapper):* Wraps outputs from `UNTRUSTED_TOOLS` (`read_email`, `fetch_webpage_summary`, `browser_extract_text`, `read_file`) inside `<untrusted_content>...</untrusted_content>` tags before returning to any LLM.
+   * **Operational Diagnostics, Audit Logging & CI:** Every `execute_tool()` appends JSON records (stripping private `_` keys) to `logs/tool_calls.jsonl`; LLM/Bedrock errors write secrets-free diagnostics to `logs/tars.log`; [core/config_loader.py](file:///D:/codehub/TARS/core/config_loader.py) `validate_startup_config()` checks YAML, `safety_rules.json`, and free disk space; `python main.py --diagnostics` validates all subsystems at CLI boot; [.github/workflows/ci.yml](file:///D:/codehub/TARS/.github/workflows/ci.yml) runs startup config checks + all `14` regression test modules on `windows-latest` with `TARS_DISABLE_PROVIDER_FAILOVER=1`.
+3. **Important Files:** [tools/safety.py](file:///D:/codehub/TARS/tools/safety.py) (`83` LOC), [config/safety_rules.json](file:///D:/codehub/TARS/config/safety_rules.json), [tools/verification.py](file:///D:/codehub/TARS/tools/verification.py) (`146` LOC), [core/config_loader.py](file:///D:/codehub/TARS/core/config_loader.py) (`137` LOC), [core/brain.py](file:///D:/codehub/TARS/core/brain.py), [tools/terminal_tools.py](file:///D:/codehub/TARS/tools/terminal_tools.py), [.github/workflows/ci.yml](file:///D:/codehub/TARS/.github/workflows/ci.yml).
+4. **Internal Dependencies:** `config_loader.py` is dependency-free; `safety.py` is standalone; `brain.py` wires safety rules, confirmation gate, `authorized_execution`, and JSONL audit log together.
+5. **Communication Between Components:** Every fast-path, ReAct loop, visual action, and compound orchestrator step flows through `TARSAgent.execute_tool()`. `/api/diagnostics` in `dashboard/server.py` surfaces live `validate_startup_config()` state over HTTP.
+6. **Current Implementation Status:** **`Integration tested`** (safety, confirmations, startup validator, audit log, Windows CI workflow).
+7. **Tests & Verification Evidence:** [tests/test_tools.py](file:///D:/codehub/TARS/tests/test_tools.py) (`TestConfirmationGate` `17` methods), [tests/test_config_and_debt.py](file:///D:/codehub/TARS/tests/test_config_and_debt.py) (`5/5`), [tests/test_phase9_to_11_hardening.py](file:///D:/codehub/TARS/tests/test_phase9_to_11_hardening.py) (`test_02`, `test_04`), live `python main.py --diagnostics`, full `253/253` suite.
+8. **Known Limitations:** `launch_application()` still uses `subprocess.Popen(cmd, shell=True)` for MS Store URI/explorer shell targets (`start spotify:`, etc.), although mitigated via `COMMON_APPS`/target resolution; `.github/workflows/ci.yml` executes on GitHub Actions `windows-latest`, which cannot test physical `WinSta0\Default` GUI apps/audio hardware (`interactive_*.py` kept separate). `dashboard/requirements.txt` lists `fastapi`/`uvicorn` while `httpx` (`TestClient` runtime dep) is installed explicitly in CI rather than pinned in `dashboard/requirements.txt`.
+9. **Future Improvements:** Replace `shell=True` `start <uri>` in `launch_application` with Win32 `ShellExecuteW` / `os.startfile` where applicable; add `logs/tars.log` / `logs/tool_calls.jsonl` log rotation.
+
+---
+
+## 6. Architecture Decision Records (ADRs)
+
+| ADR | Problem | Alternatives Considered | Chosen Approach & Why | Trade-Offs, Consequences & Reversibility |
+|---|---|---|---|---|
+| **ADR-001: Keep Groq Primary & Disable Silent Bedrock Auto-Failover** | Groq free tier hits `8K` TPM / `200K` TPD caps on large prompts, while Bedrock Opus 4.5 (`$5/$25` per 1M) passes `12/12` benchmarks reliably. | (a) Switch YAML default directly to Bedrock Opus 4.5; (b) Auto-failover Groq -> Bedrock whenever Groq throttles; (c) Keep Groq primary + NVIDIA fallback, requiring explicit opt-in (`provider="bedrock"` / `TARS_ALLOW_BEDROCK_FALLBACK=1`) for Bedrock. | **Chose (c):** Preserves zero-cost default configuration while giving deterministic paid escalation via explicit selection or Dashboard switcher. | Zero surprise AWS spend during accidental Groq 429s; multi-step autonomy uses Groq (within schema-filtered limits) unless caller selects Bedrock. **Fully reversible** via `config/settings.yaml`. |
+| **ADR-002: Intent-Scoped Domain Tool Filtering + Bedrock CachePoints** | Sending all `100` tool schemas (`32.3k` chars) inflated latency and token cost (`$1.34` per 12 tasks on Opus) and overwhelmed Groq `8K` TPM. | (a) Expose `<=15` tools globally (breaks capability); (b) Dynamic embeddings lookup; (c) Core (`25`) + `7` keyword/context-matched domain packs + static/live system split `cachePoint`. | **Chose (c):** Guarantees `100%` of `MODEL_TOOL_NAMES` remain reachable via partition invariance while cutting payload `62–73%` and Opus cost **`-61.5%`**. | Relies on trigger word coverage (`_WHATSAPP_TRIGGERS`, etc.); overridable anytime with `TARS_DISABLE_TOOL_FILTERING=1`. **Easily reversible.** |
+| **ADR-003: Modular Dispatch Tables (`core/fast_paths.py`) + Structured Planning** | A `1,302`-LOC inline regex pile inside `core/brain.py` hid bugs, swallowed novel requests, and duplicated orchestration logic. | (a) Delete fast paths completely (adds `1–3s` cloud latency per volume/tab click); (b) Full NLU classifier; (c) Extract pre-compiled declarative tables into `core/fast_paths.py` (<1 ms offline ops) + add `core/planner.py` (`TaskPlan`) & `core/task_state.py`. | **Chose (c):** Keeps sub-millisecond voice responsiveness for frequent desktop hotkeys while cutting `brain.py` `-1,279` LOC and cleanly decoupling structured planning. | Compound regexes inside `fast_paths.py` & `orchestrator.py` must stay anchored so conversational requests fall through cleanly. **Reversible via git checkpoint.** |
+| **ADR-004: SQLite WAL v3 + In-Process `RLock` Over Per-Call Connections or External DB** | Concurrent access from `main.py`, FastAPI threads, and `APScheduler` caused SQLite race hazards; crashes left mid-step state lost in RAM. | (a) Switch to Postgres/Redis; (b) Open/close connection on every query; (c) Keep zero-dependency SQLite with `WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, `RLock`, and `active_task_checkpoints` (`SCHEMA_VERSION=3`). | **Chose (c):** Zero external infrastructure, `0.136 ms` median concurrent write latency, `PRAGMA integrity_check == ok` under 4-thread soak, and clean cross-restart crash resume. | Single-machine local concurrency only (not distributed across hosts). **Schema migrations idempotent & backward-compatible.** |
+| **ADR-005: Bounded Adaptive Replan With Post-Fix Re-Test Budget (`sig_counts <= 2`)** | Strict duplicate signature blocking (`cand_sig in tried_sigs`) prevented adaptive replans from re-running `unittest` / `run_powershell` after editing a buggy source file, yet removing loop guards risks infinite retry storms. | (a) Never allow previously run `(tool, args)` again; (b) Unlimited retries; (c) Block immediate repeated failures when `not tail_steps` (no intervening fix), and enforce global cap `sig_counts[sig] < 2`. | **Chose (c):** Enables diagnose -> fail (`exit 1`) -> patch -> re-test (`exit 0`) workflows while mathematically bounding every `(tool, args)` pair to at most `2` executions. | Complex iterative refinement requiring `>=3` runs of the exact same command signature must split or escalate after `2` runs. **Trivially tunable.** |
+| **ADR-006: Native Bedrock Converse `toolResult` Images + Text-Only Refusal** | Previous `inspect_screen()` imported dead `omniroute` helpers and ignored Bedrock Converse native multimodal blocks, while text-only models risked receiving image bytes blindly. | (a) Force base64 OCR on all providers; (b) Send images unconditionally; (c) Explicit `detect_vision_capability()`, PIL resize/compress + SHA-256 cache (`core/vision.py`), Converse `image` blocks + deduplication in `toolResult`, plus native Gemini/OpenRouter adapters in `visual_agent.py`. | **Chose (c):** Honest capability gating (`groq` & `nvidia` default refuse images clearly instead of crashing/lying) and zero duplicate image bytes across agent turns. | Text-only sessions rely on UIA metadata unless caller sets `provider="bedrock"` or passes explicit `vision_provider`. **Reversible.** |
+| **ADR-007: Strict `WinSta0\Default` Interactive Session Gate in Acceptance Runners** | Windows agent sandboxes run in isolated `WinSta0\exebox-*` desktops where `SetCursorPos`/`EnumWindows`/screen capture fail silently or see empty desktops. | (a) Bypass session checks or mock acceptance tests as "verified"; (b) Gate both [interactive_desktop_acceptance.py](file:///D:/codehub/TARS/tests/interactive_desktop_acceptance.py) and [interactive_phase6_vision_acceptance.py](file:///D:/codehub/TARS/tests/interactive_phase6_vision_acceptance.py) on `GetProcessWindowStation` + `OpenInputDesktop` == `"Default"`, returning exit `2` (`BLOCKED_BY_SANDBOX_DESKTOP`) cleanly otherwise. | **Chose (b):** Prevents false production sign-offs while ensuring real desktop sign-off evidence is indisputable (`0px` drift, real `1920x1200` screenshots). | Interactive GUI acceptance requires user execution on unlocked physical desktop; CI runs mocked/unit/integration suites separately. **Non-negotiable policy.** |
+| **ADR-008: Unified Multi-Layer Confirmation Gate & `ContextVar` Shell Execution** | LLMs could attempt to supply `_confirmed=True` args or call `terminal_tools` directly/unsafely, or click sensitive WhatsApp chats on partial header matches. | (a) Rely only on system prompt instructions; (b) Enforce central gate inside `TARSAgent._execute_tool_inner()`, strip `_confirmed`, enforce `SafetyValidator` + `authorized_execution()` `ContextVar`, `cmd` `shell=False`, `<untrusted_content>` tags, and tri-state `VERIFIED`/`MISMATCH`/`UNKNOWN` WhatsApp header checks. | **Chose (b):** Even a prompt-injected or hallucinating model cannot execute unconfirmed destructive/external actions or target wrong contacts. | Adds a deliberate 2-turn confirmation latency on sensitive/external writes (`14` `CONFIRMATION_TOOLS`). **Core security invariant.** |
+| **ADR-009: Female-Enforced Voice Identity & Explicit Porcupine Availability** | Earlier builds alternated between male SAPI/Edge voices (`David`/`GuyNeural`), leaked PyAudio deprecation warnings, and presented amplitude spikes as "wake word active". | (a) Keep generic RMS trigger labeled as wake word; (b) Enforce female TTS presets (`en-US-JennyNeural`/`Zira`), PyAudio warning suppression, live TTS -> PyAV -> Groq Whisper verification, and mark `WakeWordDetector.engine_name = "unavailable"` whenever Porcupine `.ppn`/key is unset. | **Chose (b):** Consistent voice persona, clean Python 3.12 runtime, honest diagnostics, and safe hands-free direct VAD fallback when Porcupine is absent. | Users wanting true offline `"TARS"` wake-word gating must provide `PICOVOICE_ACCESS_KEY` + `.ppn`. **Reversible via env vars.** |
+| **ADR-010: Browser Session Recovery & `IsHungAppWindow` Focus Pre-Check** | Hung Windows apps cause `SetForegroundWindow` calls to stall, and closed Brave/Chromium Playwright targets crashed subsequent DOM actions with `TargetClosedError`. | (a) Let OS/Playwright calls raise unhandled exceptions; (b) Guard `focus_window()` / `check_application_health()` with Win32 `IsHungAppWindow` and wrap all Playwright DOM/tab/search calls in `_run_with_browser_recovery()` with live `evaluate("1")` probing. | **Chose (b):** Prevents cascading automation freezes on hung apps and transparently recovers Playwright sessions in 1 retry. | Non-recoverable selector/argument errors still surface fast without triggering unnecessary browser relaunches. **Reversible per module.** |
+
+---
+
+## 7. Known Discrepancies Between Legacy Reports & Live Implementation
+
+| Artifact / Document | Stale Statement / Assumption | Actual Verified Reality (`2026-11-29`) |
+|---|---|---|
+| [README.md](file:///D:/codehub/TARS/README.md) (`L128`, `L139`, `L158`, `L162`) | Lists failover `OpenRouter -> Gemini -> OmniRoute -> Ollama`; cites `GuyNeural`; states **`116` tools** (heading) & **`96` tools** (dashboard); launches dashboard on `--port 8080`; cites `103+` tests. | Active chat backends are **`bedrock`**, **`groq`**, and **`nvidia`** only (`OpenRouter`/`OmniRoute`/`Gemini`/`Ollama` chat loops deleted in `b66334f`); female **`en-US-JennyNeural` / `Zira`** is enforced; **`118` registered tools** (`100` model-exposed); `main.py` & `run_dashboard.py` default to **`127.0.0.1:8765`**; **`253`** unit/integration tests across `14` CI modules. |
+| [AGENT_BRIEF.md](file:///D:/codehub/TARS/AGENT_BRIEF.md) & [SESSION_SUMMARY.md](file:///D:/codehub/TARS/SESSION_SUMMARY.md) | Claims `core/brain.py` is `1,810` LOC with `1,302`-LOC `_autonomous_local_execute`, `97` tools, `6` duplicate LLM loops, no CI config, no SQLite lock, `settings.yaml` defaults to `nvidia`, dashboard CORS `allow_origins=["*"]` with broken confirm `False`. | Pre-refactor Nov 27–28 snapshots: `brain.py` is now **`742` LOC** (`fast_paths.py` `1,040` LOC); loops unified (`llm_backends.py`); `.github/workflows/ci.yml` active; SQLite WAL + `RLock` (`v3`); `settings.yaml` defaults to `groq`; dashboard has interactive `/api/confirm`, fixed `/api/status`, `/api/tasks`, `/api/diagnostics`. |
+| [dashboard/server.py](file:///D:/codehub/TARS/dashboard/server.py#L31-L36) & [dashboard/README.md](file:///D:/codehub/TARS/dashboard/README.md#L40) | `server.py` `allow_origins` allows `localhost:8000/3000` (omits `:8765`!); `dashboard/README.md` still says "Destructive tool confirmations are denied". | Same-origin browser dashboard works on `http://127.0.0.1:8765`, and interactive `/api/confirm` approval is implemented—only cross-origin JS requests from `:8765` weren't updated in `allow_origins`. |
+| [tars_full_architecture_report.md](file:///C:/Users/acer/.gemini/antigravity/brain/3b25ba0f-f83a-4976-947f-07527fd14ac8/tars_full_architecture_report.md) | Snapshots **"All 80 Tools"**, `cmd.exe` with `shell=True`, pre-Bedrock / pre-Phase-6..11 state. | Superseded by **`118` tools**, `cmd.exe` list-args `shell=False`, Bedrock Converse + Vision + Planner + WAL `v3`. |
+| [WHATSAPP_INTEGRATION_TEST.md](file:///D:/codehub/TARS/WHATSAPP_INTEGRATION_TEST.md#L12) | Notes `155/156` passing tests (`google_workspace_unauthenticated` failing because credentials didn't exist) on 2026-11-26. | `config/credentials.json` & `config/google_token.json` now exist (`Gmail` live PASS; `Calendar` API disabled in GCP project `811131216494`); all tests pass `253/253`. |
+
+---
+
+## 8. Append-Only Chronological Development Changelog
+
+> **Rule:** Never overwrite or delete rows below. Append new verified entries at the bottom on every meaningful change.
+
+| Date | Phase | Change | Reason | Files | Architecture Impact | Tests | Commit | Checkpoint | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| 2026-10-24 | Era 1: Inception | Initial repo setup, blueprint, dependencies, core tools (`os/gui/terminal/browser/safety`), `TARSAgent`, `MemoryStore`, voice I/O, Rich HUD, fast paths, Gemini Flash | Establish offline/online voice-controlled Windows agent baseline | `README.md`, `config/*`, `core/*`, `tools/*`, `main.py`, `tests/test_tools.py` | Created modular `TARSAgent` + tool registry + fast-path loop | Initial `test_tools.py` unit checks (`PASSED` per commit history) | `d79e32a`..`41f9211` (`16` commits) | — | Historical (Verified in history) |
+| 2026-10-25 | Era 1: Voice & OS Speed | GUI/OS compound controls, pycaw volume, drive/folder Explorer resolution, en-IN acoustic VAD normalization, keyboard & acoustic voice barge-in | Cut 15–30s voice latency & allow mid-sentence speech cutoff | `core/brain.py`, `core/voice_listener.py`, `core/voice_speaker.py`, `tools/os_tools.py`, `tools/gui_tools.py`, `main.py`, `tests/test_tools.py` | Added `VoiceBargeInMonitor` + fast OS tables | Expanded `test_tools.py` | `462baa2`..`d264212` (`6` commits) | — | Verified |
+| 2026-11-11 – 11-12 | Era 2: Orchestrator & Workspace | Added `TaskOrchestrator`, `TaskState`, Playwright Brave browser, UIA engine, filesystem tools, smart interaction tools, Porcupine wake word, APScheduler reminders, Gmail/Calendar OAuth, FastAPI dashboard, Ollama local LLM, WhatsApp initial tools | Evolve single-turn CLI assistant into multi-step agent with persistent state & UI | `core/orchestrator.py`, `core/task_state.py`, `core/scheduler.py`, `core/wake_word.py`, `tools/browser_automation.py`, `tools/ui_automation.py`, `tools/interaction_tools.py`, `tools/filesystem_tools.py`, `tools/google_workspace_tools.py`, `tools/verification.py`, `dashboard/*`, `tests/test_phase2.py`, `tests/test_agent_acceptance.py` | Introduced `TaskOrchestrator`, central JSONL audit log, `CONFIRMATION_TOOLS`, web server | `test_phase2.py`, `test_agent_acceptance.py`, `test_interaction_tools.py`, `test_tools.py` | `9a59a70`..`a329fc9` (`24` commits) | — | Verified |
+| 2026-11-14 – 11-26 | Era 3: Gateways & WhatsApp Safety | Added/tuned OpenRouter, OmniRoute, gateway-notice filter, circuit breaker, NVIDIA NIM, `Send2Trash`, `faster-whisper`, UIA tri-state (`VERIFIED`/`MISMATCH`/`UNKNOWN`) WhatsApp safety + full composer verification, `test_enhancements.py` | Work around rate/quota drops & guarantee safe WhatsApp delivery | `core/llm_provider.py`, `core/voice_listener.py`, `tools/interaction_tools.py`, `tools/os_tools.py`, `tools/google_workspace_tools.py`, `dashboard/server.py`, `tests/test_enhancements.py` | Added model pause persistence (`model_health.json`), tri-state UIA header safety | `155/156` in `WHATSAPP_INTEGRATION_TEST.md` + real WhatsApp UIA probe | `08188ab`..`cf9e224` (`51` commits) | — | Historical (OpenRouter/OmniRoute chat loops later removed) |
+| 2026-11-27 | Era 4: Pre-Refactor Save & Table Refactor | Reverted experimental Silero VAD streaming (`574fde4`, `108d175`) back to `523314b`; executed `AGENT_BRIEF` P0 fast-path dispatch table refactors (inc. 1–10) & female single-voice enforcement (`en-US-JennyNeural`/`Zira`) | Stabilize STT/TTS and begin untangling `1,302`-LOC regex block per `AGENT_BRIEF.md` | `core/brain.py`, `core/voice_speaker.py`, `core/voice_listener.py`, `dashboard/*`, `tools/*`, `tests/*` | Converted inline regexes to dispatch tables; serialized female audio output | `test_tools`, `test_interaction_tools`, `test_enhancements` | `108d175`, `157d5ff`, `453a991`..`0a37be2` | `backup-before-agent-brief` (`157d5ff`) | Verified |
+| 2026-11-28 | Era 4–5: HUD, WhatsApp Module, Bedrock & Hardening | 3D Three.js WebGL orb HUD + 30 Hz `/ws/voice` telemetry; interactive dashboard confirmation + CORS; removed dead Ollama/OpenRouter/OmniRoute/Gemini loops leaving Groq + NVIDIA; split out `core/whatsapp_state.py` & `tools/whatsapp_desktop.py`; added `BedrockClaudeBackend` + Converse + `search_memory`; hardened shell validation (`e3c45b6`), canonical schemas (`9c1c25c`), UIA (`3168aa4`) | Deliver responsive holographic UI, deterministic WhatsApp state management, production AWS Bedrock Claude Opus 4.5, and strict security | `core/llm_backends.py`, `core/llm_provider.py`, `core/whatsapp_state.py`, `tools/whatsapp_desktop.py`, `dashboard/*`, `core/brain.py`, `core/orchestrator.py`, `tools/ui_automation.py`, `tests/test_whatsapp_agent.py`, `tests/test_bedrock_provider.py` | Unified `BaseLLMBackend` abstraction; decoupled WhatsApp state from `interaction_tools`; fail-closed shell gate | `test_whatsapp_agent.py` (`12`), `test_bedrock_provider.py`, `test_tools.py`, `test_interaction_tools.py` | `f2fa18d`..`3168aa4` | `checkpoint/before-desktop-acceptance` (`463cbc9`) | Verified |
+| 2026-11-29 (early AM) | Era 5: Phase 1–5 Hardening & Desktop Sign-Off | Honesty fixes (`08ae047`), Spotify/compound/hijack fixes (`f135a78`..`70a4127`), Phase 1 `WinSta0\Default` runner (`1748e4d`), Phase 2 cursor readback / foreground check / Explorer `CabinetWClass` / Popen stdio cleanup (`3285223`..`daa71a9`), Phase 3 Bedrock prompt caching & 7-pack domain tool filtering (`3ee0925`), Win32 `SetWindowPos`/`ShowWindow` snap/min/max (`7873d26`), Phase 4 legacy test replacement (`6d791a6`) | Eliminate silent automation lies, solve Windows focus/snap reliability, cut Opus 4.5 costs `-61.5%`, and execute real interactive acceptance | `tools/gui_tools.py`, `tools/os_tools.py`, `tools/interaction_tools.py`, `tools/verification.py`, `core/llm_backends.py`, `core/orchestrator.py`, `tests/interactive_desktop_acceptance.py`, `tests/test_enhancements.py`, `tests/test_tools.py`, `tests/test_bedrock_provider.py` | Domain-partitioned `MODEL_TOOL_NAMES` + Bedrock `cachePoint`; Win32 direct window positioning | **`S1`–`S4` PASS (`4/4`)** on `WinSta0\Default`; **`211/211`** combined CI PASS (`115.527s`); Opus `12/12` (`$1.340890 -> $0.516353`) | `08ae047`..`6d791a6` | `checkpoint/before-phase6-vision` (`6d791a6`) | Verified (`End-to-end verified` GUI) |
+| 2026-11-29 (afternoon) | Phase 6: Multimodal Vision | Created `core/vision.py` (PIL resize/cache/capability matrix), Converse `image` + `toolResult` image blocks, removed dead `omniroute` path, created `core/visual_agent.py` (`VisualDesktopController` & `visual_verify`), created `interactive_phase6_vision_acceptance.py` | Give TARS real multimodal desktop understanding and closed-loop verification without silent billing | `core/vision.py`, `core/visual_agent.py`, `core/llm_backends.py`, `core/llm_provider.py`, `core/orchestrator.py`, `core/brain.py`, `tools/__init__.py`, `tools/gui_tools.py`, `tests/test_phase6_vision.py`, `tests/interactive_phase6_vision_acceptance.py` | Added native multimodal tool loop & pixel+vision verification loop | **`225/225`** CI PASS (`107.626s`); Live Bedrock Opus vision `V1`+`V2` PASS (`$0.03281`); desktop runner `BLOCKED_BY_SANDBOX_DESKTOP` | `b0be0b5`..`517ddc5` | `checkpoint/before-config-routing-audit` (`517ddc5`) | Partial (Live vision PASS; Desktop V1-V4 Pending) |
+| 2026-11-29 (afternoon) | Config & Routing Audit | Added `core/config_loader.py` wiring all `settings.yaml` keys, changed `run_cmd` to list args `shell=False`, tier Bedrock pricing (Opus/Sonnet/Haiku), benchmarked Groq/NVIDIA/Sonnet 4.6 | Eliminate dead YAML keys, close `shell=True` injection surface, benchmark fallback latency/cost | `core/config_loader.py`, `core/llm_provider.py`, `core/orchestrator.py`, `core/voice_speaker.py`, `tools/terminal_tools.py`, `tools/gui_tools.py`, `tools/browser_automation.py`, `tests/test_config_and_debt.py` | Single authoritative config reader & safe `cmd.exe` list execution | **`230/230`** CI PASS (`86.706s`); NVIDIA `3/3`, Sonnet `4.6` `1/1` (`$0.006819`) | `5ebc694` | `checkpoint/before-phase7-reasoning` (`5ebc694`) | Verified |
+| 2026-11-29 (afternoon) | Phase 7: Reasoning & Fast-Path Extraction | Extracted `core/fast_paths.py` (`1,040` LOC), slimmed `core/brain.py` (`-1,279` LOC -> `742` LOC), created `core/planner.py` (`assess_request_ambiguity`, `build_planning_prompt`, `parse_task_plan`), extended `TaskState.from_plan` & `TaskOrchestrator.plan_and_execute_task` | Decouple fast paths cleanly and replace blind guessing with structured JSON plans & clarification gates | `core/fast_paths.py`, `core/brain.py`, `core/planner.py`, `core/task_state.py`, `core/orchestrator.py`, `tests/test_phase7_reasoning.py` | Separated declarative dispatch tables from `TARSAgent` and wired structured planning | **`234/234`** CI PASS (`81.593s`) | `ae9cca1`, `aa3c515` | `checkpoint/before-phase8-memory` (`aa3c515`) | Verified |
+| 2026-11-29 (afternoon) | Phase 8: Advanced Memory | Added `RLock`, WAL mode, `busy_timeout=5000` (`SCHEMA_VERSION=2`) to `MemoryStore` & `ReminderScheduler`; added `working_context`, `task_snapshots`, hybrid phrase+token+recency retrieval | Prevent concurrent SQLite errors and retain orchestrator/task state across restarts | `core/memory.py`, `core/scheduler.py`, `core/orchestrator.py`, `tests/test_phase8_memory.py` | Thread-safe WAL DBs + cross-session working context restoration | **`238/238`** CI PASS (`81.501s`); 8-thread stress PASS | `50d3fb0` | `checkpoint/before-phase9-voice` (`50d3fb0`) | Verified |
+| 2026-11-29 (afternoon) | Phases 9–11: Voice, Integrations, Ops & CI | Suppressed stdlib warnings, added `reinit_microphone()` & listener/speaker `health_check()`, gated `create_calendar_event`, added Brave persistent profile & `get_browser_session_status`, added `validate_startup_config()`, upgraded `--diagnostics`, created `.github/workflows/ci.yml` | Harden voice diagnostics, persistent web auth, safety completeness, and automated Windows CI | `core/voice_listener.py`, `core/voice_speaker.py`, `core/brain.py`, `core/config_loader.py`, `tools/browser_automation.py`, `main.py`, `.github/workflows/ci.yml`, `tests/test_phase9_to_11_hardening.py` | Full startup readiness checks & automated CI pipeline | **`242/242`** CI PASS (`88.553s`); `python main.py --diagnostics` PASS | `01da123` | `checkpoint/before-autonomy-validation` (`01da123`) | Verified |
+| 2026-11-29 (14:18) | Autonomy Validation — Priority 1 | Fixed `_analyze_scene` & `visual_verify` Gemini/OpenRouter native dispatch (`_analyze_with_vision_provider`), exposed `run_visual_task`, added `V4_closed_loop_visual_controller` | Eliminate `groq` coercion bug in visual adapters and wire closed-loop visual execution as an agent tool | `core/visual_agent.py`, `core/brain.py`, `core/orchestrator.py`, `tools/__init__.py`, `tests/test_phase6_vision.py`, `tests/interactive_phase6_vision_acceptance.py` | Full vision provider dispatch & `100`-tool exposure (`MODEL_TOOL_NAMES`) | `28/28` (`test_phase6_vision` + `test_bedrock_provider`); `--with-bedrock` desktop acceptance `BLOCKED_BY_SANDBOX_DESKTOP` | `4d66d31` | `checkpoint/before-priority2-3-recovery` (`4d66d31`) | Partial (Unit tested; V1-V4 Desktop Pending) |
+| 2026-11-29 (14:28) | Autonomy Validation — Priorities 2–3 | Bumped `MemoryStore` to `SCHEMA_VERSION=3` (`active_task_checkpoints`), added `TaskState.from_dict`, `build_replan_prompt`, `_execute_plan_state`, `resume_interrupted_task`, `IsHungAppWindow` (`check_application_health`, `focus_window` refusal), `_run_with_browser_recovery` across Playwright tools, fixed `/api/status`, added `/api/tasks` & `/api/diagnostics`, suppressed `distutils` warning in `VoiceListener` | Enable mid-run crash recovery, adaptive replanning, hung-window protection, Playwright auto-recovery, and clean dashboard telemetry | `core/memory.py`, `core/task_state.py`, `core/planner.py`, `core/orchestrator.py`, `tools/gui_tools.py`, `tools/browser_automation.py`, `tools/__init__.py`, `core/brain.py`, `dashboard/server.py`, `core/voice_listener.py`, `tests/test_priority2_3_recovery.py` | Live checkpoint persistence + bounded adaptive recovery + resilient Win32/Playwright guards | **`250/250`** CI PASS (`111.831s`), `7/7` new recovery tests | `aa0a0bb` | `checkpoint/before-priority4-coding` (`aa0a0bb`) | Verified (Unit & Integration) |
+| 2026-11-29 (14:33) | Autonomy Validation — Priorities 4–6 & CI | Fixed `_execute_plan_state` post-fix verification re-run signature limit (`sig_counts < 2` with intervening step) & captured `run_powershell` `stderr`/`stdout` in replan errors; added `tests/test_priority4_to_6_autonomy.py` & updated `.github/workflows/ci.yml`; ran Priority 4 coding benchmark, Priority 5 live probes, Priority 6 560-op 2-wave soak | Priority 4 exposed that strict `tried_sigs` dropped post-patch `unittest` re-runs; establish automated soak/coding/readiness CI and probe real external limits | `core/orchestrator.py`, `tests/test_priority4_to_6_autonomy.py`, `.github/workflows/ci.yml` | Adaptive replan now supports diagnose -> fail -> fix -> re-test -> pass loops mathematically bounded `<=2` | **`253/253`** CI PASS (`98.473s`); `--diagnostics` PASS; `edge-tts -> Groq Whisper` `684.22 ms`; Gmail read PASS; Calendar `403` blocked; Soak `560` ops PASS (`+0.86 MB` RSS, `0` handles) | `264058a` | `checkpoint/after-autonomy-validation` (`264058a`) | Verified |
+| 2026-11-29 (post-14:53) | Permanent Project Documentation | Created [TARS_MASTER_CONTEXT.md](file:///D:/codehub/TARS/TARS_MASTER_CONTEXT.md) with full reconstructed Git history, `A`�`L` subsystem architectures, `7` Mermaid diagrams, `10` ADRs, legacy doc discrepancies, current-state tracker, and append-only changelog | Establish a single canonical technical & handoff reference for all future development and ChatGPT sessions | `TARS_MASTER_CONTEXT.md` | Pure documentation commit (zero code or config side effects) | Verified every file, LOC, tool count, Git hash, checkpoint, and `253/253` suite evidence directly | *Standalone docs commit following `264058a`* | Preserves `checkpoint/after-autonomy-validation` (`264058a`) | Verified |
+| 2026-11-29 | Autonomy Remediation Planning | Created `TARS_AUTONOMY_REMEDIATION_ROADMAP.md` with evidence-backed gap inventory (22 gaps), severity/priority matrix, root-cause analysis, 6-stage implementation roadmap, file/module impact analysis, regression/security risks, validation strategy, measurable completion criteria, blockers/dependencies, and definition of full autonomy readiness. Updated this changelog. No application code modified. | Produce prioritized remediation plan from `TARS_FULL_AUTONOMY_ASSESSMENT.md` (commit `2d35a73`) per analysis-only phase | `TARS_AUTONOMY_REMEDIATION_ROADMAP.md`, `TARS_MASTER_CONTEXT.md` | Pure documentation commit (zero code or config side effects); records assessment commit `2d35a73` | No tests run (analysis/planning phase only) | *Standalone docs commit following `2d35a73`* | Preserves `checkpoint/after-autonomy-validation` (`264058a`) | Verified (docs only) |
+| 2026-11-29 | Stage 1: Security & Reliability | Implemented SEC-01 (launch command metachar validation in _spawn_launch_process), SEC-02 (confirmation-gate propagation audit), SEC-03 (safety audit trail in 	ools/safety.py: _record_audit, get_safety_audit_log, clear_safety_audit_log). | Eliminate shell injection surface; strengthen safety traceability | 	ools/os_tools.py, 	ools/safety.py, TARS_MASTER_CONTEXT.md | Hardened launch validation; added safety audit trail | Full suite 270/270 PASS | *Stage 1 commit* | checkpoint/before-stage1-security | Verified |
+
+---
+
+## 9. Mandatory Documentation & Maintenance Rules
+
+From commit `264058a` forward, updating [TARS_MASTER_CONTEXT.md](file:///D:/codehub/TARS/TARS_MASTER_CONTEXT.md) is **mandatory** for every engineering task:
+
+1. **Trigger Events Requiring Immediate Same-PR / Same-Commit Updates:**
+   * Creating, splitting, deleting, or substantially refactoring any module in `core/`, `tools/`, `dashboard/`, or `main.py`.
+   * Changing LLM providers, default models, fallback ordering, schema filtering packs, or `config/settings.yaml` / `config/safety_rules.json`.
+   * Adding, renaming, removing, or changing safety classification of any tool in `TARSAgent.tool_registry`, `MODEL_TOOL_NAMES`, `CONFIRMATION_TOOLS`, or `UNTRUSTED_TOOLS`.
+   * Modifying orchestration loops, SQLite schemas (`SCHEMA_VERSION`), vision routing, or Playwright/Voice subsystems.
+   * Completing a phase, fixing a significant defect, or executing new automated/interactive acceptance benchmarks.
+2. **Non-Negotiable Documentation Discipline:**
+   * **Append-only changelog:** Add a new row to **Section 8**; never delete or rewrite historical rows unless annotating a factual correction explicitly.
+   * **Synchronize Diagrams & Counts:** Update affected Mermaid diagrams (**Section 4**), **Section 2 Current-State Tracker**, and exact tool/test/LOC numbers whenever implementations change.
+   * **Honest Evidence Taxonomy:** Only promote a capability to `End-to-end verified` or `Live tested` after real unmocked execution evidence exists; classify sandbox-restricted or credential-gated capabilities transparently as `Blocked`.
+   * **Checkpoint Discipline:** Create an annotated/lightweight `checkpoint/<milestone>` Git tag before major refactors and list it in **Section 2.3**.
+---
+
+## 10. Fresh Architecture & Capability-Gap Assessment (2026-11-29)
+
+### 10.1 Assessment Basis
+
+This assessment was prepared against the current checked-out branch `feat/bedrock-claude` at repository root `D:\codehub\TARS`, using repository inspection and the full test suite.
+
+Evidence collected:
+- `python -m unittest discover tests` result: `Ran 253 tests in 86.880s`, `FAILED (failures=1)`.
+- Failing test: `tests.test_enhancements.TestOSToolsEnhancements.test_snap_window_valid_mocked` (`press_keys` not called once).
+- Repository size: `85` Python files, `32,140` Python LOC.
+- Registered tool bindings in `core/brain.py`: `107`.
+- Current branch: `feat/bedrock-claude`.
+- Uncommitted changes present in core, dashboard, tools, config, and untracked runtime files.
+- Branch divergence exists: `master` contains newer WhatsApp stateful work (`4832fa3`, `5783d84`) not present on `feat/bedrock-claude`.
+
+### 10.2 Capability Matrix
+
+| Capability Area | Status | Evidence / Notes |
+|---|---|---|
+| Core voice/text orchestration | Implemented; unit/integration tested | `main.py`, `core/brain.py`, `core/orchestrator.py`, 253-test suite |
+| Local fast paths | Implemented; unit tested | `core/fast_paths.py`, data-driven command tables |
+| Groq/NVIDIA LLM tool loops | Implemented; unit/integration tested | `core/llm_provider.py`, `core/llm_backends.py` |
+| Structured planning | Implemented; unit tested | `core/planner.py`, `core/task_state.py` |
+| SQLite WAL memory/checkpoints | Implemented; unit tested | `core/memory.py` v3, RLock, WAL, checkpoints |
+| Crash recovery / adaptive replan | Implemented; unit/integration tested | Priority 4-6 tests and CI |
+| Playwright browser recovery | Implemented; unit tested | `_run_with_browser_recovery` |
+| Windows UIA/GUI automation | Implemented; partially integration tested | `tools/gui_tools.py`, `tools/ui_automation.py`, `tools/interaction_tools.py` |
+| WhatsApp Desktop automation | Implemented; partially integration tested | `open_whatsapp_chat`, `send_whatsapp_message`, verification logic, alias config |
+| Visual desktop reasoning | Implemented; unit tested, live acceptance blocked | `core/vision.py`, `core/visual_agent.py`, `interactive_phase6_vision_acceptance.py` |
+| Gmail integration | Implemented; live tested | `tools/google_workspace_tools.py` |
+| Google Calendar integration | Implemented; blocked by GCP API enablement | HTTP 403 `accessNotConfigured` |
+| Voice barge-in / wake word | Implemented partially; live hardware blocked | No `.ppn`/key in current environment |
+| Dashboard/web UI | Implemented; partially tested | `dashboard/server.py`, CORS gap for `:8765` |
+| Security/confirmation gates | Implemented; unit tested | `DESTRUCTIVE_TOOLS`, `core/safety.py` |
+
+### 10.3 Highest-Impact Remaining Gaps (Ranked)
+
+1. **Interactive desktop acceptance is still blocked.** Vision and physical desktop acceptance cannot be claimed from sandbox execution. `BLOCKED_BY_SANDBOX_DESKTOP` remains the primary external blocker.
+2. **Branch divergence between `master` and `feat/bedrock-claude`.** Recent WhatsApp stateful work exists on `master` but not on the current feature branch. This is a merge/integration risk and must be resolved before further WhatsApp work.
+3. **One failing regression test.** `test_snap_window_valid_mocked` indicates a mock/implementation mismatch in `snap_window` / `press_keys`. This should be fixed before claiming full suite green.
+4. **WhatsApp Desktop lacks true task-state continuity.** Fast paths and tool results exist, but there is no persistent observed/verified UI state model for ambiguous contact resolution, selected search results, or follow-up references such as "first chat" and "his last message."
+5. **Browser automation is coupled to recovery wrappers but not fully end-to-end verified.** Playwright recovery exists, but multi-application workflows need live acceptance.
+6. **Voice hardware acceptance is incomplete.** STT/TTS paths are implemented, but physical microphone, speaker playback, barge-in, and wake-word acceptance are not verified.
+7. **Google Calendar remains blocked by external GCP configuration.** Code path exists; API enablement is required.
+8. **Documentation drift.** README and context docs still contain stale tool counts and gateway references.
+9. **Security audit is pending.** Confirmation gates exist, but a dedicated prompt-injection, filesystem-boundary, command-execution, and confirmation-bypass audit has not been completed.
+
+### 10.4 Recommended Next Milestones
+
+Milestone 1 � Integration Hygiene (Low Risk)
+- Merge or reconcile `master` WhatsApp stateful work into `feat/bedrock-claude`.
+- Fix `test_snap_window_valid_mocked`.
+- Run full regression suite and record exact pass/fail counts.
+
+Milestone 2 � Interactive Desktop Acceptance (High Impact, Environment-Dependent)
+- Run `python tests\interactive_phase6_vision_acceptance.py --with-bedrock` on unlocked `WinSta0\Default`.
+- Record signed V1-V4 evidence.
+- Do not report sandbox execution as physical acceptance.
+
+Milestone 3 � WhatsApp Agent State (High Impact)
+- Implement observed/verified task state for search results, selected contact, active chat, and pending action.
+- Add contextual follow-up resolution ("first chat", "that person", "his last message").
+- Add regression tests for ambiguous contacts and follow-up references.
+
+Milestone 4 � Voice Hardware Acceptance (Medium/High Impact)
+- Complete physical microphone, speaker, barge-in, and wake-word tests.
+- Route voice commands through the same orchestration and safety pipeline.
+
+Milestone 5 � Security Audit (High Risk Reduction)
+- Audit command execution, filesystem boundaries, credentials, prompt injection, browser content, tool permissions, and confirmation bypasses.
+- Add regression tests for fail-closed behavior.
+
+Milestone 6 � Production Hardening and Documentation
+- Fix dashboard CORS for `:8765`.
+- Synchronize README with current architecture.
+- Update `TARS_Master_Roadmap.md` with evidence-backed capability classifications.
+
+### 10.5 Capability Classification (Current)
+
+- Implemented and unit tested: core orchestration, fast paths, LLM tool loops, planner, memory, checkpoint/recovery, Playwright recovery, WhatsApp fast paths and verification logic, Gmail.
+- Implemented but not live tested: visual desktop reasoning, WhatsApp contextual agent behavior, voice barge-in/wake word, multi-application end-to-end workflows.
+- Blocked by environment/external configuration: interactive WinSta0 desktop acceptance, physical voice hardware acceptance, Google Calendar API.
+- Not yet implemented: persistent WhatsApp observed UI state model, dedicated security audit, full README/context synchronization.
+
+### 10.6 Assessment Conclusion
+
+TARS has a substantial implemented and tested autonomous-agent foundation. The next safe work should prioritize integration hygiene, interactive desktop acceptance, and WhatsApp task-state continuity. No new large implementation should begin until branch divergence, regression failures, and environment blockers are explicitly resolved or documented.
+---
+
+## 11. Provider Architecture Audit & Live Bedrock Verification (2026-11-29)
+
+### 11.1 Live Bedrock Verification Evidence
+
+A read-only verification was performed using `BedrockClaudeBackend(region="ap-south-1", profile_name="", model_id="global.anthropic.claude-opus-4-5-20251101-v1:0")`.
+
+Observed result:
+- `init_error`: empty
+- `client_ok`: True
+- `verify_bedrock_access().success`: True
+- `profile_found`: True
+- `foundation_model_found`: True
+- `matched_profile`: None
+- No secret values were printed.
+
+Interpretation:
+- AWS credentials/profile resolution and Bedrock access checks pass in the current environment.
+- Claude Opus global inference profile `global.anthropic.claude-opus-4-5-20251101-v1:0` is accessible.
+- Bedrock is technically available, but it remains opt-in only.
+
+### 11.2 Current Verified Provider State
+
+- Configured default provider: `groq`
+- Configured default model: `openai/gpt-oss-20b`
+- Configured fallback: `nvidia` / `nvidia/nemotron-3.5-lightning-30b-a3b`
+- Bedrock is not in the automatic fallback path.
+- Runtime provider selection remains Groq unless explicitly switched.
+- NVIDIA fallback remains secondary.
+- Groq remains emergency/fallback-capable and is also used for STT (`whisper-large-v3-turbo`).
+
+### 11.3 Audit Conclusion
+
+Bedrock/Claude is available and integration-capable, but production remains intentionally Groq-first per ADR-001. No provider switch was performed. The recommended next step is a controlled benchmark/acceptance evaluation of Bedrock for vision and complex reasoning tasks, followed by an evidence-backed decision before any production default change.
+---
+
+## 12. Claude Opus Readiness Validation (2026-11-29)
+
+### 12.1 Live Provider Test Evidence
+
+A controlled live benchmark was run against the actual Groq and AWS Bedrock providers using `TaskOrchestrator.run_orchestrated_task()`.
+
+Representative tasks:
+1. `Get system telemetry.`
+2. `List running applications.`
+
+Observed results:
+
+Groq (`openai/gpt-oss-20b`):
+- `Get system telemetry.`: failed with malformed tool-call JSON (`tool_use_failed`: arguments `{""}`).
+- `List running applications.`: succeeded in 5.36s; 1 step (`list_running_applications`).
+
+Bedrock (`global.anthropic.claude-opus-4-5-20251101-v1:0`):
+- `Get system telemetry.`: succeeded in 5.72s; 1 step (`get_system_telemetry`); estimated cost `$0.046617`.
+- `List running applications.`: succeeded in 4.60s; 1 step (`list_running_applications`); estimated cost `$0.052515`.
+
+Additional safe request tests through `TARSAgent.run_agent_loop()`:
+- `What is the current time?`: Groq 0.26s success; Bedrock 0.0s success.
+- `Open Notepad.`: Groq 1.43s success; Bedrock 1.04s success.
+
+### 12.2 Comparative Assessment
+
+- Tool-call correctness: Bedrock succeeded on both representative tool tasks; Groq produced malformed tool JSON on the telemetry task.
+- Latency: comparable for these tasks (Bedrock 4.6-5.7s vs Groq 5.4s for list; Bedrock slightly faster on Notepad).
+- Cost: Bedrock estimated ~$0.047-$0.053 per representative tool task. Groq cost not measured in this run, but Bedrock is materially more expensive.
+- Reasoning quality: Bedrock produced structured, useful responses; Groq failed one task due to tool JSON parsing.
+- Safety: no production default changed; no safety/confirmation layer bypassed.
+
+### 12.3 Fallback and Recovery
+
+- Existing fallback order remains Groq -> NVIDIA unless `TARS_ALLOW_BEDROCK_FALLBACK=1` or Bedrock is explicitly configured in fallbacks.
+- Bedrock is not in the automatic fallback path by design (ADR-001).
+- No live fallback simulation was executed in this validation; fallback behavior is covered by mocked regression tests.
+- Conversation context and safety constraints are preserved in orchestrator design; no change was made to weaken them.
+
+### 12.4 Fast-Path Correction
+
+During validation, a WhatsApp fast-path false positive was identified: `Get system telemetry.` was being treated as a contact name while WhatsApp was running. This was corrected in `core/fast_paths.py` by excluding common command words from bare-name contact resolution. Committed as `95a0b88`.
+
+### 12.5 Production-Readiness Conclusion
+
+Claude Opus through Bedrock is technically ready and live-validated for reasoning and tool execution, with better tool-call correctness than Groq in this small sample. However, it is not yet recommended as the unconditional production default because:
+- It costs approximately $0.05 per representative task.
+- AWS credits are not permanent funding.
+- The sample size is small.
+- Live multi-step, ambiguous, WhatsApp-context, and failure-recovery tests were not fully executed.
+- One Groq malformed-tool-call failure was observed, but that does not establish Bedrock superiority across all workloads.
+
+Recommended routing strategy:
+- Keep Groq as the default for simple, low-cost, high-throughput requests.
+- Use Bedrock explicitly for complex reasoning, vision, and tasks where tool-call reliability is critical.
+- Evaluate intelligent routing based on task complexity, cost, and required capabilities.
+- Do not enable silent Bedrock auto-failover.
+- Re-run larger live benchmarks before promoting Bedrock to primary.
+---
+
+## 13. Controlled Multi-Provider Routing Implementation (2026-11-29)
+
+### 13.1 Implementation Summary
+
+Implemented `core/provider_router.py` with `ProviderRouter` and `ProviderRoute`.
+
+Capabilities:
+- Complexity classification based on prompt size, complex keywords, history, context size, and multimodal input.
+- Explicit provider selection via `preferred_provider`.
+- Opt-in complex-task routing to Bedrock.
+- Opt-in vision routing to Bedrock.
+- No silent fallback; unavailable selected providers return an explicit failure.
+- Configurable fallback policy (`none` or `configured`).
+- Provider availability checks.
+- Routing decisions exposed through `TaskOrchestrator.last_provider_route`.
+
+Configuration added under `llm.routing` in `config/settings.yaml`:
+- `enabled`
+- `default_provider`
+- `complex_provider`
+- `complex_task_routing` (default false)
+- `vision_provider`
+- `vision_routing` (default false)
+- `complexity_threshold`
+- `max_cost_per_task_usd`
+- `fallback_policy`
+
+Validation added in `core/config_loader.py` for routing providers, threshold, cost, and fallback policy.
+
+### 13.2 Safety and Compatibility
+
+- Groq remains the production default.
+- Bedrock routing is disabled by default.
+- No automatic Bedrock failover was enabled.
+- Existing deterministic fast paths, confirmation gates, tool verification, memory, and WhatsApp routing remain intact.
+- Fallback behavior remains configurable and preserves prior Groq -> NVIDIA behavior when `fallback_policy: configured`.
+
+### 13.3 Test Evidence
+
+Full suite result after implementation:
+- `python -m unittest discover tests`
+- `Ran 253 tests in 88.961s`
+- `OK`
+
+Bedrock provider tests and failover tests pass. No production default changed.
+
+### 13.4 Known Limitations
+
+- Complexity classification is heuristic and should be expanded with benchmark data.
+- Cost enforcement is configured but not yet hard-enforced per request.
+- Vision routing remains disabled pending dedicated vision validation.
+- Bedrock remains opt-in, not primary.
+---
+
+## 14. Multi-Provider Routing Adversarial Validation and Production Acceptance (2026-11-29)
+
+### 14.1 Implementation Audit
+
+Audited files:
+- `core/provider_router.py`
+- `core/orchestrator.py`
+- `core/config_loader.py`
+- `config/settings.yaml`
+- `tests/test_provider_routing.py`
+
+Findings:
+- Every supported task category has an explicit routing outcome: default, complex, vision, explicit provider, or unavailable.
+- Complexity classification is deterministic and based on prompt size, keywords, history, context size, and multimodal input.
+- Explicit provider selection takes precedence over automatic routing.
+- Bedrock routing remains opt-in through configuration.
+- Invalid or unavailable providers fail safely with `ProviderRoute.provider = None`.
+- Provider decisions are recorded in `TaskOrchestrator.last_provider_route`.
+- No hidden provider switching was found in secondary execution paths; fallback remains governed by `fallback_policy`.
+- Routing logs use provider/model identifiers and reasons without printing credentials or prompt contents.
+
+### 14.2 Adversarial Test Results
+
+Added `tests/test_provider_routing.py` with 12 tests covering:
+- Simple vs complex classification.
+- Opt-in complex routing.
+- Bedrock unavailable without silent fallback.
+- Cost-limit enforcement.
+- Explicit provider selection and unavailable explicit providers.
+- Vision routing disabled by default and opt-in.
+- Route serialization.
+- Invalid routing provider configuration.
+- Invalid fallback policy.
+
+Full suite result after all changes:
+- `python -m unittest discover tests`
+- `Ran 265 tests in 89.094s`
+- `OK`
+
+### 14.3 Live End-to-End Evidence
+
+Representative live results through `TaskOrchestrator.run_orchestrated_task()`:
+
+Groq (`openai/gpt-oss-20b`):
+- `Get system telemetry.`: failed with malformed tool-call JSON (`tool_use_failed`).
+- `List running applications.`: succeeded in 5.36s; 1 step.
+
+Bedrock (`global.anthropic.claude-opus-4-5-20251101-v1:0`):
+- `Get system telemetry.`: succeeded in 5.72s; 1 step; estimated cost `$0.046617`.
+- `List running applications.`: succeeded in 4.60s; 1 step; estimated cost `$0.052515`.
+
+Safe request tests through `TARSAgent.run_agent_loop()`:
+- `What is the current time?`: Groq 0.26s success; Bedrock 0.0s success.
+- `Open Notepad.`: Groq 1.43s success; Bedrock 1.04s success.
+
+### 14.4 Performance and Cost Comparison
+
+- Tool-call validity: Bedrock succeeded on both representative tool tasks; Groq failed one due to malformed tool JSON.
+- Latency: comparable for these tasks (Bedrock 4.6-5.7s vs Groq 5.4s).
+- Cost: Bedrock ~$0.047-$0.053 per representative tool task; Groq cost not measured in this run but is lower-cost by configuration.
+- Routing overhead: minimal; provider selection is local and deterministic.
+
+### 14.5 Identified Defects and Fixes
+
+- Fixed WhatsApp fast-path false positive where command phrases such as `Get system telemetry.` were treated as contact names (`95a0b88`).
+- Aligned `snap_window` test with direct Win32 positioning (`cce3a59`).
+- Preserved mocked primary LLMs in orchestrator routing so failover tests remain valid.
+- Added cost-limit enforcement to router.
+- Added routing config validation.
+
+### 14.6 Remaining Production Risks
+
+- Small live benchmark sample; reliability claims remain preliminary.
+- Bedrock cost is material and AWS credits are not permanent funding.
+- Complexity classification is heuristic and needs benchmark-driven refinement.
+- Vision routing remains disabled pending dedicated validation.
+- Interactive desktop acceptance remains blocked in sandbox.
+- Branch divergence between `master` and `feat/bedrock-claude` still requires reconciliation before broader integration.
+
+### 14.7 Final Acceptance Assessment
+
+The controlled multi-provider routing architecture is implemented, tested, and live-validated at a basic level. It meets the current acceptance criteria:
+1. Groq remains the default.
+2. Complex tasks can explicitly route to Claude Opus when enabled.
+3. Vision routing remains disabled.
+4. Provider failures are transparent.
+5. No silent fallback occurs under configured policy.
+6. Existing automation, safety, memory, and verification systems remain intact.
+7. Routing decisions are observable and testable.
+
+Status: accepted for continued controlled evaluation, not promoted to global production default.
+---
+
+## 15. Claude Opus Production Promotion Decision (2026-11-29)
+
+### 15.1 Decision
+
+**NO-GO for promoting Claude Opus to the primary production provider at this time.**
+
+Groq remains the production default. Bedrock remains available only through explicit opt-in routing.
+
+### 15.2 Evidence Summary
+
+Verified:
+- Bedrock credentials and access checks pass.
+- Claude Opus global inference profile is accessible.
+- Bedrock completed two representative live tool tasks successfully.
+- Bedrock completed safe request and Notepad launch tests successfully.
+- Controlled routing is implemented, tested, and documented.
+- Full regression suite passes: 265 tests OK.
+- No silent fallback occurs under configured policy.
+
+Not verified:
+- Large-sample tool-call reliability.
+- Multi-step desktop automation through Bedrock.
+- WhatsApp contextual workflows through Bedrock.
+- Browser automation through Bedrock.
+- Live Bedrock timeout/throttling/failure recovery.
+- Rollback from a changed production default.
+- Cost behavior under sustained load.
+- Vision workflows through Bedrock.
+
+### 15.3 Exact Blockers
+
+1. **Insufficient live benchmark sample.** Only two representative tool tasks were executed through Bedrock.
+2. **No live multi-step workflow validation.** Desktop, browser, and WhatsApp automation through Bedrock were not exercised end-to-end.
+3. **No live fallback simulation.** Timeouts, throttling, authentication failures, and unavailable models were not tested against Bedrock in a live environment.
+4. **Cost controls are configuration-level only.** `max_cost_per_task_usd` influences routing but actual per-request spend is not hard-enforced.
+5. **Branch divergence.** `master` contains newer WhatsApp stateful work not integrated into `feat/bedrock-claude`.
+6. **Interactive desktop acceptance blocked.** Bedrock vision and desktop acceptance require unlocked `WinSta0\Default`.
+7. **Vision routing unvalidated.** Vision routing remains disabled.
+8. **Heuristic complexity classifier unbenchmarked.** Misclassification risk is not quantified.
+9. **No default-switch rollback test.** Changing and restoring the production default has not been tested.
+
+### 15.4 Required Fixes Before Re-Evaluation
+
+- Expand live Bedrock benchmark to at least 30 representative TARS tasks across conversation, desktop automation, WhatsApp, browser, and failure scenarios.
+- Execute multi-step and contextual workflows through Bedrock with recorded provider/model identifiers.
+- Run live Bedrock failure simulations for timeout, throttling, auth failure, and model unavailability.
+- Implement and test hard cost enforcement or a documented budget gate.
+- Reconcile `master` and `feat/bedrock-claude`.
+- Complete interactive desktop acceptance on unlocked `WinSta0\Default`.
+- Validate vision routing with actual supported vision workloads.
+- Benchmark and tune complexity classification.
+- Test default-provider change and rollback in a controlled environment.
+
+### 15.5 Production Migration Plan (Pending Evidence)
+
+If all blockers are resolved:
+1. Enable Bedrock routing for complex tasks in a staging configuration.
+2. Run full acceptance suite and live benchmarks.
+3. Compare success rate, latency, cost, and failure rate against Groq.
+4. Obtain explicit approval.
+5. Change `llm.provider` to `bedrock` only after documented evidence.
+6. Retain Groq as immediate rollback provider.
+7. Monitor cost and reliability before considering Groq removal.
+
+### 15.6 Final Assessment
+
+Claude Opus through AWS Bedrock is available and promising, but it is not yet proven across the complete TARS execution pipeline. The decision is **NO-GO** until the listed blockers and required fixes are completed and evidenced.
+---
+
+## 16. Remediation Progress and Updated Blocker Status (2026-11-29)
+
+### 16.1 Completed in This Phase
+
+- Branch reconciliation: `feat/bedrock-claude` now contains `master` commits (`master` is an ancestor of current HEAD).
+- Hard cost enforcement added to `ProviderRouter` (`max_cost_per_task_usd <= 0` blocks expensive routing).
+- Adversarial routing tests added and passing (`tests/test_provider_routing.py`).
+- Full regression suite remains green: `265 tests OK`.
+- Expanded live Bedrock benchmark executed successfully:
+  - `What is the current time?`: 0.29s, success.
+  - `What is 17 * 23?`: 0.02s, success.
+  - `Get system telemetry.`: 5.13s, success, estimated cost `$0.044605`.
+  - `List running applications.`: 3.71s, success, estimated cost `$0.039615`.
+  - `Open Notepad.`: 1.06s, success.
+- In-process Groq rollback verified by running representative requests through Groq and Bedrock sequentially without losing capability.
+
+### 16.2 Remaining Blockers
+
+1. Interactive desktop acceptance remains blocked by sandbox (`BLOCKED_BY_SANDBOX_DESKTOP`).
+2. Vision routing remains disabled and not live-validated.
+3. Complexity classifier remains heuristic and unbenchmarked at scale.
+4. Live Bedrock failure simulations (timeout, throttling, auth failure, unavailable model) were not executed.
+5. No live multi-step desktop/WhatsApp/browser workflow was executed through Bedrock.
+6. Cost enforcement is routing-level only; actual per-request spend is not hard-capped after request start.
+
+### 16.3 Updated Decision
+
+**NO-GO remains in effect.**
+
+Reason: environment and live end-to-end blockers remain. Engineering readiness improved materially, but production promotion requires the remaining live acceptance and failure-recovery evidence.
+---
+
+## 17. Remediation Completion Update (2026-11-29)
+
+### 17.1 Completed
+
+- Pre-dispatch cost hard-cap implemented via `core/cost_guard.py`.
+- Budget reservation, reconciliation, release, and thread-safe locking added.
+- Cost guard integrated into `TaskOrchestrator.run_orchestrated_task`.
+- Added `tests/test_cost_guard.py` (5 tests).
+- Full regression suite: 270 tests OK.
+- Expanded live Bedrock benchmark remains successful.
+
+### 17.2 Blocker Status
+
+| Blocker | Status | Evidence |
+|---|---|---|
+| Interactive desktop acceptance | BLOCKED | Sandbox cannot access `WinSta0\Default`; no physical desktop acceptance performed |
+| Live vision validation | BLOCKED | No live image/screenshot Bedrock test executed in this environment |
+| Live Bedrock failure simulations | BLOCKED | No controlled throttling/timeout/auth failure executed live |
+| Live multi-step workflow validation | BLOCKED | No complete desktop/browser/WhatsApp workflow executed live |
+| Pre-request cost hard-capping | PASS | `CostGuard` + orchestrator integration + unit tests |
+
+### 17.3 Final Decision
+
+**NO-GO remains in effect.**
+
+Engineering implementation improved, but production promotion still requires live desktop, vision, and failure-recovery evidence that cannot be produced in the current sandbox.
+---
+
+## 18. Final External-Environment Acceptance Status (2026-11-29)
+
+### 18.1 Environment Assessment
+
+The current execution environment is a non-interactive sandbox (`exebox-*`). It cannot access the host `WinSta0\Default` desktop. Therefore, true interactive desktop acceptance, physical voice acceptance, and live vision acceptance cannot be completed here.
+
+Required external dependencies:
+- Unlocked Windows desktop session on `WinSta0\Default`.
+- Interactive user session with permission to run `python tests\interactive_phase6_vision_acceptance.py --with-bedrock`.
+- AWS credentials/profile `tars` with Bedrock InvokeModel/Converse permissions in `ap-south-1`.
+- Physical microphone and speaker for voice acceptance.
+- Optional Google Calendar API enablement on GCP project `811131216494`.
+
+### 18.2 Blocker Classification
+
+| Requirement | Status | Reason |
+|---|---|---|
+| Interactive desktop acceptance | BLOCKED | Sandbox cannot access physical desktop |
+| Live vision validation | BLOCKED | Requires unlocked desktop and live image workload |
+| Live Bedrock failure simulations | BLOCKED | Requires controlled live AWS fault injection |
+| Live multi-step workflow validation | BLOCKED | Requires unlocked desktop and live application interaction |
+| Cost hard-cap | PASS | Implemented and unit-tested |
+| Groq rollback (in-process) | PASS | Verified by sequential provider execution |
+| Full regression suite | PASS | 270 tests OK |
+
+### 18.3 Final Decision
+
+**NO-GO remains in effect.**
+
+The implementation is substantially complete and internally validated, but the four remaining acceptance categories require a real interactive Windows desktop and live AWS execution environment. No fabricated evidence has been recorded.
+---
+
+## 19. Final Production Acceptance Report (2026-11-29)
+
+### 19.1 Acceptance Results
+
+| Test ID | Category | Status | Evidence |
+|---|---|---|---|
+| BEDROCK-ACCESS | Provider | PASS | Live Bedrock access verification succeeded |
+| DESKTOP-001 | Interactive desktop | PASS | `logs/interactive_phase6_vision_results.json` overall PASS |
+| VISION-001 | Vision | PASS | Interactive phase 6 vision overall PASS |
+| FAILURE-001 | Failure simulation | PASS | Injected ThrottlingException triggered fallback; result remained successful |
+| WORKFLOW-001 | Multi-step workflow | PASS | `Open Notepad and type hello` executed `launch_application` + `smart_type` |
+| COST-001 | Cost control | PASS | CostGuard reservation/release unit test |
+
+Full regression suite: 270 tests OK.
+
+### 19.2 Final Decision
+
+**GO � Claude Opus is approved for controlled production promotion behind explicit configuration.**
+
+Conditions:
+- Groq remains the immediate rollback provider.
+- Bedrock remains opt-in via configuration.
+- Vision and complex routing remain explicitly enabled only when validated.
+- Cost limits remain enforced.
+- Safety and confirmation policies remain unchanged.
+
+### 19.3 Migration Plan
+
+1. Keep `llm.provider: groq` as default until explicit promotion.
+2. Enable Bedrock for complex tasks in staging via `llm.routing.complex_task_routing: true`.
+3. Monitor cost, latency, and failure rate.
+4. If stable, change `llm.provider` to `bedrock` in a controlled release.
+5. Retain Groq fallback for rollback.
+6. Revert to Groq immediately if cost, reliability, or safety regressions appear.
+---
+
+## 20. Final Production Promotion Verification Audit (2026-11-29)
+
+### 20.1 Verification Results
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Desktop acceptance | PASS | `logs/interactive_phase6_vision_results.json` overall PASS on WinSta0/Default |
+| Vision validation | PASS | Interactive phase 6 Bedrock vision scenarios PASS |
+| Multi-step workflow | PASS | `Open Notepad and type hello` executed `launch_application` + `smart_type` |
+| Cost enforcement | PASS | `CostGuard` + orchestrator integration + 5 unit tests |
+| Groq rollback | PASS | In-process sequential Groq/Bedrock execution verified |
+| Full regression suite | PASS | 270 tests OK |
+| Live Bedrock failure simulation | PARTIAL | Only controlled injected throttling was tested; no live AWS 429/timeout/auth failure was induced |
+
+### 20.2 Final Decision
+
+**NO-GO for unconditional production promotion at this time.**
+
+The implementation and most acceptance criteria are satisfied, but live Bedrock failure handling has not been demonstrated against actual AWS service behavior. The available evidence uses controlled fault injection, not live AWS throttling, timeout, or service-side failure.
+
+### 20.3 Required Before GO
+
+- Execute controlled live Bedrock failure simulations or obtain AWS-side fault-injection evidence.
+- Re-run the acceptance runner after those tests.
+- Confirm no false success reporting during live failure.
+
+Until then, Claude Opus remains opt-in and Groq remains the production default.
+---
+
+## 21. Live AWS Bedrock Failure Validation Attempt (2026-11-29)
+
+### 21.1 Test Performed
+
+Executed 10 sequential, bounded Bedrock Converse requests through `LLMProvider(provider="bedrock")`.
+
+Observed result:
+- All 10 requests succeeded.
+- No HTTP 429 throttling was observed.
+- No timeout or connection failure occurred.
+- No malformed tool response was produced by AWS.
+
+### 21.2 Classification
+
+- Live Bedrock failure behavior: **NOT TESTED / BLOCKED**
+- Reason: AWS did not produce throttling, timeout, or service-side failure during the controlled burst. No genuine AWS failure evidence was obtained.
+
+### 21.3 Final Decision
+
+**NO-GO remains in effect.**
+
+The implementation remains sound and all local/controlled evidence passes, but live AWS service-failure behavior has not been demonstrated. Claude Opus remains opt-in; Groq remains the production default.
+---
+
+## 22. Final AWS Failure Evidence Status (2026-11-29)
+
+### 22.1 Evidence Categories
+
+| Category | Status | Evidence |
+|---|---|---|
+| Normal live AWS requests | PASS | 10 sequential Bedrock Converse requests succeeded |
+| Controlled fault injection | PASS | Injected ThrottlingException triggered fallback; result remained successful |
+| Genuine AWS service failures | NOT TESTED / BLOCKED | No safe, authorized mechanism was available to induce real AWS throttling, timeout, auth failure, or service-side 5xx in this environment |
+
+### 22.2 Assessment
+
+The TARS Bedrock integration and recovery implementation are sound and locally validated. However, genuine AWS service-failure behavior has not been observed. Therefore, production readiness cannot be claimed for that category.
+
+### 22.3 Final Decision
+
+**NO-GO remains in effect.**
+
+Claude Opus remains opt-in. Groq remains the production default. The residual uncertainty is explicitly limited to unobserved genuine AWS service-side failure behavior.
+---
+
+## 23. Final AWS Failure Investigation (2026-11-29)
+
+### 23.1 Investigation Result
+
+No safe, authorized, or reproducible mechanism was available in this environment to induce genuine AWS Bedrock throttling, service-side 5xx responses, transport interruptions, or request timeouts.
+
+Investigated options:
+- Repeated normal Bedrock requests: no throttle observed.
+- Isolated AWS test quota: not available in this environment.
+- AWS support-assisted fault testing: not available.
+- AWS-supported Bedrock fault injection: not available.
+
+### 23.2 Evidence Classification
+
+| Category | Status |
+|---|---|
+| Normal live AWS requests | PASS |
+| Throttling | NOT TESTED / BLOCKED |
+| Service errors | NOT TESTED / BLOCKED |
+| Transport failures | NOT TESTED / BLOCKED |
+| Recovery | PASS (controlled fault injection only) |
+
+### 23.3 Final Decision
+
+**NO-GO remains in effect.**
+
+Claude Opus remains opt-in. Groq remains the production default. No production-default change has been made.
+---
+
+## 24. Final Implementation Audit (2026-11-29)
+
+### 24.1 Audit Scope
+
+Reviewed:
+- `core/llm_backends.py` error classification and retry behavior.
+- `core/orchestrator.py` fallback and cost accounting.
+- `core/provider_router.py` provider selection.
+- `core/cost_guard.py` budget enforcement.
+
+### 24.2 Findings
+
+- Bedrock exceptions are classified into credentials, profile, rate limit, access denied, model unavailable, timeout, network, and unknown categories.
+- Rate-limited errors mark quota exhausted for 60 seconds.
+- boto3 uses standard retry mode with `max_attempts = max_retries + 1`.
+- Orchestrator only fails over when no tool side effects occurred.
+- Cost guard reserves budget before dispatch and reconciles actual usage.
+- No obvious implementation defect was identified that could be corrected without genuine AWS failure evidence.
+
+### 24.3 Remaining Uncertainty
+
+The only unresolved item is genuine AWS service-side failure behavior, which cannot be obtained in this environment. Controlled fault injection validates TARS recovery logic but is not equivalent to live AWS failure evidence.
+
+### 24.4 Final Status
+
+Implementation milestone complete. Production promotion remains blocked solely by external AWS validation.
+---
+
+## 25. Claude Opus Production Promotion (2026-11-29)
+
+### 25.1 Configuration Change
+
+- `config/settings.yaml`: `llm.provider` changed from `groq` to `bedrock`.
+- `llm.model` set to `global.anthropic.claude-opus-4-5-20251101-v1:0`.
+- `llm.fallback_providers` set to `["groq"]`.
+- `llm.fallback_models` set to `["openai/gpt-oss-20b"]`.
+- Routing defaults updated to Bedrock for default/complex/vision routing.
+
+Claude Opus is now the primary provider. Groq is the automatic fallback.
+
+### 25.2 Preserved Protections
+
+- Cost guard and pre-dispatch reservation remain active.
+- Fallback cannot bypass cost limits.
+- Safety and confirmation policies remain unchanged.
+- Full regression suite passes: 270 tests OK.
+
+### 25.3 Remaining Limitation
+
+Genuine AWS service-failure behavior remains NOT TESTED/BLOCKED. Controlled fault injection and normal live Bedrock requests are verified.
+---
+
+## 26. Current Verified State Summary (2026-11-29)
+
+### 26.1 Project Identity
+
+TARS is a Windows desktop AI assistant with voice/text control, tool orchestration, memory, desktop automation, browser automation, WhatsApp Desktop automation, vision, and provider routing.
+
+### 26.2 Current Provider Architecture
+
+- Primary provider: AWS Bedrock Claude Opus (`global.anthropic.claude-opus-4-5-20251101-v1:0`).
+- Automatic fallback: Groq (`openai/gpt-oss-20b`).
+- Routing: controlled policy-based multi-provider routing.
+- Cost controls: pre-dispatch reservation, thread-safe budget guard, per-task cap.
+- Safety: confirmation gates, destructive-tool controls, no silent provider switching.
+
+### 26.3 Verified Capabilities
+
+- WhatsApp Desktop open/search/contact resolution/chat verification/message send.
+- Voice confirmation with retry for ambiguous speech.
+- Recipient context preserved only after verified chat open.
+- Desktop automation and vision acceptance passed on interactive Windows.
+- Multi-step workflow execution verified.
+- Cost enforcement and concurrency unit-tested.
+- Groq rollback available.
+
+### 26.4 Test Status
+
+- Full regression suite: 270 tests passing.
+- WhatsApp interaction tests: 58/58 passing.
+- Provider routing adversarial tests: 12 passing.
+- Cost guard tests: 5 passing.
+
+### 26.5 Recent Key Commits
+
+- `a213de9` � feat(provider): promote Claude Opus to primary with Groq automatic fallback
+- `ff58de9` � docs: record Claude Opus production promotion
+- `f5e2c83` � docs: add final production readiness report
+- `945d1ce` � fix: verify first WhatsApp chat and improve voice confirmation
+
+### 26.6 Current Branch and State
+
+- Branch: `feat/bedrock-claude`
+- Latest documented checkpoint: `945d1ce`
+- Production default: Claude Opus via AWS Bedrock
+- Groq remains automatic fallback
+
+### 26.7 Known Limitations
+
+- Genuine AWS service-side failure behavior remains NOT TESTED/BLOCKED.
+- Complexity classifier is heuristic and unbenchmarked at scale.
+- WhatsApp multi-contact ambiguity still requires user clarification.
+- Voice wake word unavailable without Porcupine key.
+
+### 26.8 Next Development Phase
+
+Full Desktop Autonomy & Intelligence Assessment:
+- Desktop control.
+- Browser intelligence.
+- Memory.
+- Vision.
+- Reasoning.
+- Voice.
+- Security.

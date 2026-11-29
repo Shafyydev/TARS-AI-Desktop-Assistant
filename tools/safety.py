@@ -1,8 +1,37 @@
 """Safety and security validator for TARS execution commands."""
 import json
 import re
+import time
 from pathlib import Path
-from typing import Tuple, Optional
+from typing import Tuple, Optional, List, Dict, Any
+
+# In-memory safety audit trail (most recent first, capped).
+_SAFETY_AUDIT_LOG: List[Dict[str, Any]] = []
+_SAFETY_AUDIT_CAP = 500
+
+
+def _record_audit(command: str, allowed: bool, requires_confirmation: bool, reason: str) -> None:
+    entry = {
+        "timestamp": time.time(),
+        "command": (command or "")[:200],
+        "allowed": bool(allowed),
+        "requires_confirmation": bool(requires_confirmation),
+        "reason": reason,
+    }
+    _SAFETY_AUDIT_LOG.append(entry)
+    if len(_SAFETY_AUDIT_LOG) > _SAFETY_AUDIT_CAP:
+        del _SAFETY_AUDIT_LOG[: len(_SAFETY_AUDIT_LOG) - _SAFETY_AUDIT_CAP]
+
+
+def get_safety_audit_log(limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Returns a copy of the safety audit trail (newest last)."""
+    if limit is None:
+        return list(_SAFETY_AUDIT_LOG)
+    return list(_SAFETY_AUDIT_LOG[-limit:])
+
+
+def clear_safety_audit_log() -> None:
+    _SAFETY_AUDIT_LOG.clear()
 
 
 class SafetyValidator:
@@ -39,30 +68,38 @@ class SafetyValidator:
 
     def evaluate_command(self, command: str) -> Tuple[bool, bool, str]:
         """
-        Evaluates a shell/OS command.
+        Evaluates a shell/OS command (fail-closed on missing, empty, or non-string input).
         
         Returns:
             (is_allowed: bool, requires_confirmation: bool, reason: str)
         """
+        if not isinstance(command, str) or not command.strip():
+            _record_audit(command if isinstance(command, str) else "", False, True, "Empty or malformed command rejected by safety protocol.")
+            return False, True, "Empty or malformed command rejected by safety protocol."
+
         cmd_clean = self._normalize(command)
 
         # 1. Check outright blocked commands
         for blocked in self.blocked_commands:
             normalized_blocked = self._normalize(blocked)
             if normalized_blocked in cmd_clean:
+                _record_audit(command, False, False, f"Command contains blocked destructive sequence: '{blocked}'")
                 return False, False, f"Command contains blocked destructive sequence: '{blocked}'"
 
         # 2. Check protected system paths
         for path in self.protected_paths:
             normalized_path = self._normalize(path)
             if normalized_path in cmd_clean and any(destructive in cmd_clean for destructive in ["rm", "del", "remove", "rd"]):
+                _record_audit(command, False, False, f"Attempted deletion targeting protected system path: '{path}'")
                 return False, False, f"Attempted deletion targeting protected system path: '{path}'"
 
         # 3. Check patterns that require human confirmation
         for pattern in self.confirmation_patterns:
             if pattern.search(cmd_clean) or pattern.search(command):
+                _record_audit(command, True, True, f"Command matches sensitive pattern '{pattern.pattern}'. Confirmation required.")
                 return True, True, f"Command matches sensitive pattern '{pattern.pattern}'. Confirmation required."
 
+        _record_audit(command, True, False, "Command is safe to execute.")
         return True, False, "Command is safe to execute."
 
 

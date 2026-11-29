@@ -451,6 +451,44 @@ class TestConfirmationGate(unittest.TestCase):
         self.assertTrue(res["requires_confirmation"])
         self.assertIn("CONFIRMATION REQUIRED", res["stderr"])
 
+    def test_shell_validation_fails_closed_on_missing_empty_or_malformed_args(self):
+        """Malformed, empty, or kwargs-wrapped shell payloads must never auto-approve or execute."""
+        for shell_tool in ("run_powershell", "run_cmd", "run_approved_command"):
+            mock_shell = MagicMock(return_value={"success": True})
+            self.agent.tool_registry[shell_tool] = mock_shell
+
+            bad_payloads = [
+                {},
+                {"command": ""},
+                {"command": "   \t\n  "},
+                {"command": None},
+                {"command": 12345},
+                {"command": ["Remove-Item", "old_backup.zip"]},
+                {"kwargs": '{"command": "Remove-Item old_backup.zip -Force"}'},
+                {"command": "Write-Output 'ok'", "kwargs": "unexpected"},
+            ]
+            for payload in bad_payloads:
+                res = self.agent.execute_tool(shell_tool, payload)
+                self.assertFalse(res.get("success", True), f"{shell_tool} accepted {payload!r}: {res}")
+                self.assertIn("INVALID SHELL ARGUMENTS", res.get("error", ""))
+                self.assertIsNone(self.agent.pending_confirmation)
+                mock_shell.assert_not_called()
+
+        # SafetyValidator itself also fails closed on empty / non-string commands
+        for bad_cmd in ("", "   ", None, 42):
+            allowed, req_confirm, _ = self.safety.evaluate_command(bad_cmd)  # type: ignore[arg-type]
+            self.assertFalse(allowed)
+            self.assertTrue(req_confirm)
+
+        # Preserve existing confirmation workflow for valid sensitive shell commands
+        sens_mock = MagicMock(return_value={"success": True, "stdout": "deleted"})
+        self.agent.tool_registry["run_powershell"] = sens_mock
+        gated = self.agent.execute_tool("run_powershell", {"command": "Remove-Item C:\\temp\\x -Recurse"})
+        self.assertFalse(gated["success"])
+        self.assertTrue(gated.get("requires_confirmation"))
+        self.assertIsNotNone(self.agent.pending_confirmation)
+        sens_mock.assert_not_called()
+
     def test_two_turn_conversational_confirmation(self):
         # 1. Create the target so the confirmed delete really succeeds; a missing
         #    target must now be reported as a failure instead of "Confirmed".
@@ -500,7 +538,7 @@ class TestConfirmationGate(unittest.TestCase):
 
     def test_llm_provider_error_surfacing(self):
         from core.llm_provider import LLMProvider
-        provider = LLMProvider()
+        provider = LLMProvider(provider="groq")
         # Force client to None
         provider.client = None
         res = provider.run_tool_agent_loop(
@@ -541,6 +579,339 @@ class TestConfirmationGate(unittest.TestCase):
         fallbacks = cfg["llm"]["fallback_models"]
         self.assertNotIn(primary, fallbacks)
 
+
+class TestDesktopAutomationFixes(unittest.TestCase):
+    """Regression coverage for real-world desktop automation defects."""
+
+    def test_uia_does_not_call_nonexistent_active_window_and_reads_element_info(self):
+        from unittest.mock import patch
+        import tools.ui_automation as uia
+
+        class FakeElementInfo:
+            control_type = "Button"
+            automation_id = "CloseButton"
+
+        class FakeUIAWrapper:
+            element_info = FakeElementInfo()
+
+            def window_text(self):
+                return "Close Tab"
+
+            def class_name(self):
+                return "Button"
+
+        class FakeWinSpec:
+            def wait(self, *args, **kwargs):
+                return self
+
+            def wrapper_object(self):
+                win_ei = type("WinEI", (), {"control_type": "Window", "automation_id": ""})()
+                w = FakeUIAWrapper()
+                w.element_info = win_ei
+                w.window_text = lambda: "Untitled - Notepad [v2]"
+                w.class_name = lambda: "Notepad"
+                return w
+
+            def descendants(self):
+                return [FakeUIAWrapper()]
+
+        class StrictDesktop:
+            def __init__(self, backend=None):
+                self.calls = []
+
+            def window(self, **kwargs):
+                self.calls.append(kwargs)
+                return FakeWinSpec()
+
+            def __getattr__(self, name):
+                raise AssertionError(f"Unexpected pywinauto magic lookup Desktop.{name}")
+
+        with patch("pywinauto.Desktop", StrictDesktop), patch("win32gui.GetForegroundWindow", return_value=4242):
+            act = uia.get_active_window()
+            self.assertTrue(act["success"])
+            self.assertEqual(act["control_type"], "Window")
+
+            elems = uia.get_ui_elements()
+            self.assertTrue(elems["success"])
+            self.assertEqual(elems["count"], 1)
+            self.assertEqual(elems["elements"][0], {
+                "name": "Close Tab",
+                "type": "Button",
+                "automation_id": "CloseButton",
+            })
+
+            # Regex special characters in window_title must be escaped safely
+            elems_title = uia.get_ui_elements(window_title="Notepad [v2]")
+            self.assertTrue(elems_title["success"])
+
+        with patch("pywinauto.Desktop", StrictDesktop), patch("win32gui.GetForegroundWindow", return_value=0):
+            no_fg = uia.get_ui_elements()
+            self.assertFalse(no_fg["success"])
+            self.assertNotIn("active_window", no_fg["error"])
+
+    def test_verification_honesty_and_compound_failure_propagation(self):
+        from unittest.mock import patch
+        from tools.verification import verify_action
+        import tools.gui_tools as gui
+
+        with patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Untitled - Notepad"}):
+            self.assertTrue(verify_action("active_window:Notepad")["verified"])
+            self.assertFalse(verify_action("active_window:Calculator")["verified"])
+
+        with patch("tools.ui_automation.get_active_window", return_value={"success": False, "error": "none"}):
+            self.assertFalse(verify_action("active_window:Notepad")["verified"])
+
+        bad_prefix = verify_action("unknown_prefix_xyz:foo")
+        self.assertFalse(bad_prefix["success"])
+        self.assertFalse(bad_prefix["verified"])
+
+        with patch("tools.gui_tools.pyautogui.screenshot", side_effect=OSError("screen grab failed")):
+            shot = gui.take_screenshot("unit_fail_probe.png")
+            self.assertFalse(shot["success"])
+            self.assertIsNone(shot["filepath"])
+
+        from core.brain import TARSAgent
+        agent = TARSAgent()
+        agent.set_confirmation_callback(lambda tool, args: True)
+        with patch.object(agent, "execute_tool", return_value={"success": False, "error": "App missing"}) as mock_exec:
+            comp = agent.run_agent_loop("open notepadxyz and type hello")
+            self.assertFalse(comp["success"])
+            # Must NOT blindly type into wrong window after launch fails
+            mock_exec.assert_called_once_with("launch_application", {"app_name": "notepadxyz"})
+
+    def test_spotify_fast_path_uses_title_or_process_and_aborts_on_failure(self):
+        from unittest.mock import patch, call
+        from core.brain import TARSAgent
+
+        agent = TARSAgent()
+        with patch("time.sleep"):
+            with patch.object(agent, "execute_tool", return_value={"success": True}) as mock_exec:
+                ok_res = agent._autonomous_local_execute("play starboy on spotify")
+                self.assertTrue(ok_res["success"])
+                mock_exec.assert_has_calls([
+                    call("launch_application", {"app_name": "spotify"}),
+                    call("focus_window", {"title_or_process": "spotify"}),
+                    call("press_keys", {"keys": ["ctrl", "k"]}),
+                    call("smart_type", {"text": "starboy", "press_enter": True}),
+                ])
+
+            # Ensure failing focus_window aborts before blind Ctrl+K typing
+            def _fail_focus(tool_name, args):
+                if tool_name == "focus_window":
+                    return {"success": False, "error": "Window not found"}
+                return {"success": True}
+
+            with patch.object(agent, "execute_tool", side_effect=_fail_focus) as mock_abort:
+                fail_res = agent._autonomous_local_execute("play starboy on spotify")
+                self.assertFalse(fail_res["success"])
+                called_tools = [c.args[0] for c in mock_abort.call_args_list]
+                self.assertEqual(called_tools, ["launch_application", "focus_window"])
+
+    def test_run_agent_loop_does_not_double_orchestrate_on_failure(self):
+        from unittest.mock import patch
+        from core.brain import TARSAgent
+
+        with patch("core.brain.TARSAgent._init_llm_client"):
+            agent = TARSAgent()
+
+        # Case 1: Compound prompt fails with tool steps -> must run orchestrator once
+        fail_with_steps = {"success": False, "response": "Folder missing", "steps": [{"tool": "navigate_to_path"}]}
+        with patch.object(agent.orchestrator, "run_orchestrated_task", return_value=fail_with_steps) as mock_orch:
+            r1 = agent.run_agent_loop("open D drive, go to missing_xyz folder, and tell me what files are inside")
+            self.assertFalse(r1["success"])
+            mock_orch.assert_called_once()
+
+        # Case 2: Compound keyword prompt fails with no steps -> fallback fast-path checked, still orchestrated only once
+        fail_no_steps = {"success": False, "response": "LLM offline", "steps": []}
+        with patch.object(agent.orchestrator, "run_orchestrated_task", return_value=fail_no_steps) as mock_orch2:
+            r2 = agent.run_agent_loop("check this workspace and tell me the summary")
+            self.assertFalse(r2["success"])
+            mock_orch2.assert_called_once()
+
+    def test_launch_application_and_resolve_target_reject_substring_hijack(self):
+        from tools.os_tools import launch_application, resolve_system_target
+
+        # Unrelated unknown app identifier containing 'tars' must NOT open the repo folder
+        self.assertIsNone(resolve_system_target("nonexistent_app_tars_999"))
+        res = launch_application("nonexistent_app_tars_999")
+        self.assertFalse(res["success"])
+        self.assertIn("no matching process or window", res.get("error", "").lower())
+
+    def test_move_mouse_and_click_verify_cursor_readback(self):
+        from unittest.mock import patch
+        import tools.gui_tools as gui
+
+        with patch("tools.gui_tools.get_screen_dimensions", return_value={"width": 1920, "height": 1200}), \
+             patch("tools.gui_tools.pyautogui.moveTo"), \
+             patch("tools.gui_tools.pyautogui.moveRel"), \
+             patch("tools.gui_tools.pyautogui.click") as mock_click:
+            # Cursor stuck at (0,0) -> fail closed, do NOT click
+            with patch("tools.gui_tools.pyautogui.position", return_value=(0, 0)):
+                mv_fail = gui.move_mouse(420, 360)
+                self.assertFalse(mv_fail["success"])
+                self.assertIn("remain", mv_fail["error"].lower())
+
+                rel_fail = gui.move_mouse_relative(50, 30)
+                self.assertFalse(rel_fail["success"])
+
+                clk_fail = gui.click_coordinate(420, 360)
+                self.assertFalse(clk_fail["success"])
+                mock_click.assert_not_called()
+
+            # Cursor arrives cleanly -> succeed
+            with patch("tools.gui_tools.pyautogui.position", side_effect=[(420, 360), (420, 360)]):
+                mv_ok = gui.move_mouse(420, 360)
+                self.assertTrue(mv_ok["success"])
+                self.assertEqual((mv_ok["x"], mv_ok["y"]), (420, 360))
+
+            with patch("tools.gui_tools.pyautogui.position", side_effect=[(100, 100), (150, 70), (150, 70)]):
+                rel_ok = gui.move_mouse_relative(50, -30)
+                self.assertTrue(rel_ok["success"])
+                self.assertEqual((rel_ok["x"], rel_ok["y"]), (150, 70))
+
+    def test_type_text_requires_interactive_foreground_window(self):
+        from unittest.mock import patch
+        import tools.gui_tools as gui
+
+        with patch("tools.gui_tools.pyautogui.write") as mock_write:
+            with patch("tools.ui_automation.get_active_window", return_value={"success": False, "error": "No foreground"}):
+                no_win = gui.type_text("hello")
+                self.assertFalse(no_win["success"])
+                mock_write.assert_not_called()
+
+            with patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Program Manager", "class_name": "Progman"}):
+                shell_win = gui.type_text("hello")
+                self.assertFalse(shell_win["success"])
+                self.assertIn("desktop shell", shell_win["error"].lower())
+                mock_write.assert_not_called()
+
+            empty_res = gui.type_text("")
+            self.assertFalse(empty_res["success"])
+            mock_write.assert_not_called()
+
+            with patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Untitled - Notepad", "class_name": "Notepad"}):
+                ok_res = gui.type_text("hello")
+                self.assertTrue(ok_res["success"])
+                mock_write.assert_called_once_with("hello", interval=0.005)
+
+    def test_smart_type_targetless_safeguards(self):
+        from unittest.mock import patch
+        import tools.interaction_tools as it
+
+        with patch("tools.interaction_tools.copy_to_clipboard") as mock_copy, \
+             patch("tools.interaction_tools.gui.press_keys") as mock_keys:
+            # Blank whitespace fails closed
+            self.assertFalse(it.smart_type("   ")["success"])
+            mock_copy.assert_not_called()
+
+            # Targetless typing without active interactive window fails closed
+            with patch("tools.ui_automation.get_active_window", return_value={"success": False, "error": "none"}):
+                no_fg = it.smart_type("hello")
+                self.assertFalse(no_fg["success"])
+                mock_copy.assert_not_called()
+                mock_keys.assert_not_called()
+
+            # Targetless typing onto desktop shell fails closed
+            with patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Program Manager", "class_name": "Progman"}):
+                shell_fg = it.smart_type("hello")
+                self.assertFalse(shell_fg["success"])
+                mock_copy.assert_not_called()
+
+            # Propagates exception if paste + fallback keystrokes both fail
+            with patch("tools.ui_automation.get_active_window", return_value={"success": True, "title": "Untitled - Notepad", "class_name": "Notepad"}), \
+                 patch("tools.interaction_tools.copy_to_clipboard", return_value=True), \
+                 patch("tools.interaction_tools.gui.press_keys", return_value={"success": False, "error": "paste failed"}), \
+                 patch("tools.interaction_tools.pyautogui.write", side_effect=RuntimeError("blocked")):
+                paste_err = it.smart_type("hello")
+                self.assertFalse(paste_err["success"])
+                self.assertIn("blocked", paste_err["error"])
+
+    def test_explorer_launch_requires_visible_cabinet_window(self):
+        from unittest.mock import patch, MagicMock
+        from tools.os_tools import _launch_target_present, launch_application
+
+        fake_shell = MagicMock()
+        fake_shell.info = {"name": "explorer.exe"}
+
+        # Permanent shell process alone must NOT report Explorer window ready
+        with patch("tools.os_tools.psutil.process_iter", return_value=[fake_shell]), \
+             patch("tools.os_tools._visible_explorer_windows", return_value=set()):
+            self.assertFalse(_launch_target_present("explorer"))
+
+        # Without a CabinetWClass window appearing, launch_application("explorer") fails honestly
+        with patch("tools.os_tools.subprocess.Popen"), \
+             patch("tools.os_tools._visible_explorer_windows", return_value=set()):
+            fail_exp = launch_application("explorer")
+            self.assertFalse(fail_exp["success"])
+            self.assertIn("CabinetWClass", fail_exp["error"])
+
+        # When a new CabinetWClass HWND appears after launch, it succeeds
+        with patch("tools.os_tools.subprocess.Popen"), \
+             patch("tools.os_tools._visible_explorer_windows", side_effect=[set(), {4242}]):
+            ok_exp = launch_application("explorer")
+            self.assertTrue(ok_exp["success"])
+
+    def test_launch_application_isolates_stdio_and_reaps_failed_start_proc(self):
+        import subprocess
+        from unittest.mock import patch, MagicMock
+        from tools.os_tools import launch_application
+
+        mock_proc = MagicMock()
+        mock_proc.pid = 999999
+        mock_proc.poll.return_value = None  # Simulate hung cmd /c start error dialog
+
+        with patch("tools.os_tools.subprocess.Popen", return_value=mock_proc) as mock_popen, \
+             patch("tools.os_tools._wait_for_launch", return_value=False), \
+             patch("tools.os_tools.psutil.Process") as mock_psutil_proc:
+            mock_psutil_proc.return_value.children.return_value = []
+            res = launch_application("nonexistent_probe_xyz_42")
+            self.assertFalse(res["success"])
+            mock_popen.assert_called_once()
+            kwargs = mock_popen.call_args.kwargs
+            self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL)
+            self.assertEqual(kwargs.get("stdout"), subprocess.DEVNULL)
+            self.assertEqual(kwargs.get("stderr"), subprocess.DEVNULL)
+            mock_proc.terminate.assert_called_once()
+            mock_proc.wait.assert_called()
+
+    def test_win32_snap_maximize_minimize_bypass_ignored_win_hotkeys(self):
+        from unittest.mock import patch, MagicMock
+        import tools.gui_tools as gui
+        from tools.os_tools import snap_window
+
+        with patch("tools.gui_tools.focus_window", return_value={"success": True, "hwnd": 777, "window": "Untitled - Notepad"}), \
+             patch("tools.gui_tools.press_keys") as mock_pk, \
+             patch("win32gui.GetWindowPlacement", return_value=(0, 3, (0, 0), (0, 0), (0, 0, 800, 600))), \
+             patch("win32gui.IsIconic", return_value=True), \
+             patch("win32gui.ShowWindow") as mock_show, \
+             patch("win32gui.GetWindowText", return_value="Untitled - Notepad"), \
+             patch("win32gui.SetWindowPos") as mock_pos, \
+             patch("win32gui.GetWindowRect", return_value=(0, 0, 960, 1152)), \
+             patch("win32api.MonitorFromWindow", return_value=1), \
+             patch("win32api.GetMonitorInfo", return_value={"Work": (0, 0, 1920, 1152)}):
+            snap_res = snap_window("left", "notepad")
+            self.assertTrue(snap_res["success"])
+            self.assertEqual(snap_res["rect"], [0, 0, 960, 1152])
+            mock_pos.assert_called_once()
+            mock_pk.assert_not_called()
+
+            min_res = gui.minimize_active_window("notepad")
+            self.assertTrue(min_res["success"])
+            mock_show.assert_called()
+
+            max_res = gui.maximize_active_window("notepad")
+            self.assertTrue(max_res["success"])
+            mock_pk.assert_not_called()
+
+        # Verify minimize fails honestly if window stays un-minimized
+        with patch("tools.gui_tools.focus_window", return_value={"success": True, "hwnd": 777, "window": "Sticky"}), \
+             patch("win32gui.ShowWindow"), \
+             patch("win32gui.IsIconic", return_value=False), \
+             patch("win32gui.GetWindowText", return_value="Sticky"), \
+             patch("time.sleep"):
+            min_fail = gui.minimize_active_window("sticky")
+            self.assertFalse(min_fail["success"])
+            self.assertIn("did not minimize", min_fail["error"].lower())
 
 
 if __name__ == "__main__":

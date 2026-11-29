@@ -744,7 +744,6 @@ def _settle_element_rect(ctrl: Any, dom_root: Any = None, max_wait: float = 1.0)
 
 def _normalize_contact_text(text: str) -> tuple:
     low = (text or "").casefold()
-    low = re.sub(r"\(\s*you\s*\)", " ", low)
     words = [w for w in re.findall(r"[a-z0-9\u00c0-\u024f]+", low) if w]
     cleaned = " ".join(words)
     stripped_words = [w for i, w in enumerate(words) if not (i == 0 and w in _CONTACT_HONORIFICS)]
@@ -1085,11 +1084,8 @@ def _collect_search_rows(dom_root: Any, is_real_win: bool) -> Tuple[List[Dict[st
         except Exception:
             buttons = []
         if is_real_win:
-            named_btn = next(
-                (b for b in buttons if (getattr(getattr(b, "element_info", None), "name", "") or "").strip()),
-                None,
-            )
-            ctrl = named_btn if named_btn is not None else item
+            # Click the full DataItem conversation row itself rather than nested avatar/pin icons
+            ctrl = item
         else:
             ctrl = buttons[0] if buttons else item
 
@@ -1516,10 +1512,11 @@ def open_whatsapp_chat(contact_name: str) -> Dict[str, Any]:
                     "verified": False,
                     "ambiguous": True,
                     "candidates": candidates_list,
-                    "error": f"Multiple contacts match '{resolved_contact}': {[n.casefold() for _, n, _ in deduped]}. {clar}",
+                    "message": clar,
+                    "error": clar,
                 }
             exact_matches = [(deduped[0][0], deduped[0][1])]
-            selected_entry = deduped[0][2]
+            selected_entry = {k: v for k, v in deduped[0][2].items() if k not in {"ctrl", "row_ctrl"}}
 
         if not exact_matches:
             available = sorted({r["name"] for r in contact_rows})

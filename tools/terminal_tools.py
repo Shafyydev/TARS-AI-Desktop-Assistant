@@ -8,6 +8,24 @@ from tools.safety import SafetyValidator
 
 _safety = SafetyValidator()
 MAX_OUTPUT_CHARS = 8000
+
+
+def _default_shell_timeout() -> int:
+    try:
+        from core.config_loader import get_execution_settings
+
+        return int(get_execution_settings().get("powershell_timeout_seconds", 30))
+    except Exception:
+        return 30
+
+
+def _is_safety_strict() -> bool:
+    try:
+        from core.config_loader import get_execution_settings
+
+        return bool(get_execution_settings().get("safety_strict_mode", True))
+    except Exception:
+        return True
 _central_confirmation_active: ContextVar[bool] = ContextVar(
     "tars_central_confirmation_active", default=False
 )
@@ -35,7 +53,7 @@ _last_command_output = {
 }
 
 
-def run_approved_command(command: str, shell: str = "powershell", timeout: int = 30) -> Dict[str, Any]:
+def run_approved_command(command: str, shell: str = "powershell", timeout: Optional[int] = None) -> Dict[str, Any]:
     """
     Executes an approved Windows command (via PowerShell or CMD) after safety protocol validation.
     Caches execution output for subsequent retrieval.
@@ -73,18 +91,19 @@ def get_command_output(last_n_chars: int = 4000) -> Dict[str, Any]:
     }
 
 
-def run_powershell(command: str, timeout: int = 30, cwd: Optional[str] = None) -> Dict[str, Any]:
+def run_powershell(command: str, timeout: Optional[int] = None, cwd: Optional[str] = None) -> Dict[str, Any]:
     """
     Executes a PowerShell command asynchronously with timeout and safety checks.
     
     Args:
         command: The PowerShell command string.
-        timeout: Maximum seconds before terminating process.
+        timeout: Maximum seconds before terminating process (defaults to execution.powershell_timeout_seconds).
         cwd: Working directory (defaults to current process directory).
         
     Returns:
         Dictionary with exit_code, stdout, stderr, execution_time, and status.
     """
+    eff_timeout = _default_shell_timeout() if timeout is None else max(1, int(timeout))
     # Safety Check
     is_allowed, req_confirm, reason = _safety.evaluate_command(command)
     if not is_allowed:
@@ -96,7 +115,7 @@ def run_powershell(command: str, timeout: int = 30, cwd: Optional[str] = None) -
             "requires_confirmation": False
         }
     
-    if req_confirm and not _central_confirmation_active.get():
+    if req_confirm and _is_safety_strict() and not _central_confirmation_active.get():
         return {
             "success": False,
             "exit_code": -2,
@@ -115,7 +134,7 @@ def run_powershell(command: str, timeout: int = 30, cwd: Optional[str] = None) -
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
+            timeout=eff_timeout,
             cwd=cwd
         )
 
@@ -139,7 +158,7 @@ def run_powershell(command: str, timeout: int = 30, cwd: Optional[str] = None) -
             "success": False,
             "exit_code": -3,
             "stdout": "",
-            "stderr": f"Command timed out after {timeout} seconds.",
+            "stderr": f"Command timed out after {eff_timeout} seconds.",
             "execution_time_seconds": round(time.time() - start_time, 3),
             "requires_confirmation": False
         }
@@ -154,8 +173,9 @@ def run_powershell(command: str, timeout: int = 30, cwd: Optional[str] = None) -
         }
 
 
-def run_cmd(command: str, timeout: int = 30, cwd: Optional[str] = None) -> Dict[str, Any]:
+def run_cmd(command: str, timeout: Optional[int] = None, cwd: Optional[str] = None) -> Dict[str, Any]:
     """Runs a standard Windows Command Prompt (cmd.exe) command."""
+    eff_timeout = _default_shell_timeout() if timeout is None else max(1, int(timeout))
     is_allowed, req_confirm, reason = _safety.evaluate_command(command)
     if not is_allowed:
         return {
@@ -166,7 +186,7 @@ def run_cmd(command: str, timeout: int = 30, cwd: Optional[str] = None) -> Dict[
             "requires_confirmation": False
         }
 
-    if req_confirm and not _central_confirmation_active.get():
+    if req_confirm and _is_safety_strict() and not _central_confirmation_active.get():
         return {
             "success": False,
             "exit_code": -2,
@@ -178,13 +198,13 @@ def run_cmd(command: str, timeout: int = 30, cwd: Optional[str] = None) -> Dict[
     start_time = time.time()
     try:
         result = subprocess.run(
-            f"cmd.exe /c {command}",
-            shell=True,
+            ["cmd.exe", "/c", command],
+            shell=False,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
+            timeout=eff_timeout,
             cwd=cwd
         )
 

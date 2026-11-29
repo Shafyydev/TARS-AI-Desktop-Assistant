@@ -9,6 +9,18 @@ import traceback
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Callable
 
+from core.llm_backends import (
+    BEDROCK_DEFAULT_MODEL,
+    BEDROCK_DEFAULT_REGION,
+    BEDROCK_OPUS_45_INPUT_COST_PER_1M,
+    BEDROCK_OPUS_45_OUTPUT_COST_PER_1M,
+    BedrockClaudeBackend,
+    OpenAICompatibleBackend,
+    arg_descriptions as _backend_arg_descriptions,
+    json_schema_for as _backend_json_schema_for,
+    to_openai_tool_schema as _backend_openai_tool_schema,
+)
+
 NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 NVIDIA_DEFAULT_URL = "https://integrate.api.nvidia.com/v1"
 GROQ_DEFAULT_URL = "https://api.groq.com/openai/v1"
@@ -124,14 +136,28 @@ def _load_llm_settings() -> Dict[str, Any]:
     The file is authoritative for provider and model selection; a missing or
     unreadable file yields an empty mapping so environment defaults apply.
     """
-    try:
-        import yaml
-        with open(SETTINGS_PATH, "r", encoding="utf-8") as handle:
-            data = yaml.safe_load(handle) or {}
-        block = data.get("llm") if isinstance(data, dict) else None
-        return block if isinstance(block, dict) else {}
-    except Exception:
-        return {}
+    from core.config_loader import get_llm_settings
+
+    return get_llm_settings(SETTINGS_PATH)
+
+
+def _bedrock_pricing_for_model(model_id: str, bedrock_cfg: Dict[str, Any]) -> tuple[float, float]:
+    """Returns per-1M USD (input, output) pricing for known Claude tiers on Bedrock."""
+    cfg_model = str(bedrock_cfg.get("model_id") or "").strip()
+    if cfg_model and model_id == cfg_model:
+        return (
+            float(bedrock_cfg.get("cost_per_1m_input_usd", BEDROCK_OPUS_45_INPUT_COST_PER_1M)),
+            float(bedrock_cfg.get("cost_per_1m_output_usd", BEDROCK_OPUS_45_OUTPUT_COST_PER_1M)),
+        )
+    low = (model_id or "").lower()
+    if "haiku" in low:
+        return (1.00, 5.00)
+    if "sonnet" in low:
+        return (3.00, 15.00)
+    return (
+        float(bedrock_cfg.get("cost_per_1m_input_usd", BEDROCK_OPUS_45_INPUT_COST_PER_1M)),
+        float(bedrock_cfg.get("cost_per_1m_output_usd", BEDROCK_OPUS_45_OUTPUT_COST_PER_1M)),
+    )
 
 
 def is_gateway_notice(text: str) -> bool:
@@ -149,7 +175,7 @@ def is_gateway_notice(text: str) -> bool:
 
 class LLMProvider:
     """
-    Unified AI provider adapter for Google Gemini and extensible providers.
+    Unified AI provider adapter for TARS across Amazon Bedrock (Claude), Groq, and NVIDIA NIM.
     Supports structured tool calling, multi-step conversation planning,
     and automatic tool execution recovery.
     """
@@ -160,26 +186,11 @@ class LLMProvider:
         # configured provider for an unreachable one.
         settings_llm = _load_llm_settings()
         configured_provider = str(settings_llm.get("provider") or "").strip().lower()
-        self.provider = (provider or configured_provider or os.getenv("AI_PROVIDER", "ollama")).lower()
-        settings_model = "" if provider else str(settings_llm.get("model") or "").strip()
+        self.provider = (provider or configured_provider or os.getenv("AI_PROVIDER", "groq")).lower()
+        settings_model = str(settings_llm.get("model") or "").strip() if self.provider == configured_provider else ""
 
-        if self.provider == "nvidia":
-            default_model = NVIDIA_DEFAULT_MODEL
-            model_env = os.getenv("NVIDIA_MODEL") or (
-                os.getenv("AI_MODEL") if os.getenv("AI_PROVIDER", "").lower() == "nvidia" else None
-            )
-        elif self.provider == "groq":
-            default_model = GROQ_DEFAULT_MODEL
-            model_env = os.getenv("GROQ_MODEL") or (
-                os.getenv("AI_MODEL") if os.getenv("AI_PROVIDER", "").lower() == "groq" else None
-            )
-        else:
-            # Unknown provider -> default to groq
-            self.provider = "groq"
-            default_model = GROQ_DEFAULT_MODEL
-            model_env = os.getenv("GROQ_MODEL")
-
-        self.model = model or settings_model or model_env or default_model
+        self._backend: Optional[BedrockClaudeBackend] = None
+        self.region: str = BEDROCK_DEFAULT_REGION
         self.client = None
         self.nvidia_base_url = os.getenv("NVIDIA_BASE_URL", NVIDIA_DEFAULT_URL).rstrip("/")
         self.groq_base_url = os.getenv("GROQ_BASE_URL", GROQ_DEFAULT_URL).rstrip("/")
@@ -187,10 +198,74 @@ class LLMProvider:
         # model name -> epoch seconds until which that model is skipped
         self._model_pause_until: Dict[str, float] = {}
         self._load_model_health()
-        self._init_client()
+
+        if self.provider == "bedrock":
+            bedrock_cfg = settings_llm.get("bedrock") if isinstance(settings_llm.get("bedrock"), dict) else {}
+            chosen_model = (
+                model
+                or str(bedrock_cfg.get("model_id") or "").strip()
+                or settings_model
+                or os.getenv("BEDROCK_MODEL_ID")
+                or os.getenv("BEDROCK_CLAUDE_MODEL")
+                or (os.getenv("AI_MODEL") if os.getenv("AI_PROVIDER", "").lower() == "bedrock" else None)
+                or BEDROCK_DEFAULT_MODEL
+            )
+            in_cost_1m, out_cost_1m = _bedrock_pricing_for_model(chosen_model, bedrock_cfg)
+            self._backend = BedrockClaudeBackend(
+                model_id=chosen_model,
+                region=str(bedrock_cfg.get("region") or "").strip() or None,
+                profile_name=str(bedrock_cfg.get("profile") or "").strip() or None,
+                temperature=float(settings_llm.get("temperature", 0.3)),
+                max_output_tokens=int(settings_llm.get("max_output_tokens", 2048)),
+                streaming=str(os.getenv("BEDROCK_STREAMING", bedrock_cfg.get("streaming", False))).lower() in {"1", "true", "yes"},
+                max_retries=int(bedrock_cfg.get("max_retries", 2)),
+                input_cost_per_1m_usd=in_cost_1m,
+                output_cost_per_1m_usd=out_cost_1m,
+            )
+            self.model = self._backend.model_id
+            self.region = self._backend.region
+            self.client = self._backend.client
+        else:
+            if self.provider == "nvidia":
+                default_model = NVIDIA_DEFAULT_MODEL
+                model_env = os.getenv("NVIDIA_MODEL") or (
+                    os.getenv("AI_MODEL") if os.getenv("AI_PROVIDER", "").lower() == "nvidia" else None
+                )
+            elif self.provider == "groq":
+                default_model = GROQ_DEFAULT_MODEL
+                model_env = os.getenv("GROQ_MODEL") or (
+                    os.getenv("AI_MODEL") if os.getenv("AI_PROVIDER", "").lower() == "groq" else None
+                )
+            else:
+                # Unknown provider -> default to groq
+                self.provider = "groq"
+                default_model = GROQ_DEFAULT_MODEL
+                model_env = os.getenv("GROQ_MODEL")
+
+            self.model = model or settings_model or model_env or default_model
+            self._init_client()
+            self._backend = OpenAICompatibleBackend(self)
 
     def _init_client(self) -> None:
-        if self.provider == "nvidia":
+        if self.provider == "bedrock":
+            if self._backend is None:
+                settings_llm = _load_llm_settings()
+                bedrock_cfg = settings_llm.get("bedrock") if isinstance(settings_llm.get("bedrock"), dict) else {}
+                self._backend = BedrockClaudeBackend(
+                    model_id=self.model,
+                    region=str(bedrock_cfg.get("region") or "").strip() or None,
+                    profile_name=str(bedrock_cfg.get("profile") or "").strip() or None,
+                    temperature=float(settings_llm.get("temperature", 0.3)),
+                    max_output_tokens=int(settings_llm.get("max_output_tokens", 2048)),
+                    streaming=str(os.getenv("BEDROCK_STREAMING", bedrock_cfg.get("streaming", False))).lower() in {"1", "true", "yes"},
+                    max_retries=int(bedrock_cfg.get("max_retries", 2)),
+                    input_cost_per_1m_usd=float(bedrock_cfg.get("cost_per_1m_input_usd", BEDROCK_OPUS_45_INPUT_COST_PER_1M)),
+                    output_cost_per_1m_usd=float(bedrock_cfg.get("cost_per_1m_output_usd", BEDROCK_OPUS_45_OUTPUT_COST_PER_1M)),
+                )
+            else:
+                self._backend._init_client()
+            self.client = self._backend.client
+        elif self.provider == "nvidia":
             key = os.getenv("NVIDIA_API_KEY")
             if key and key != "your_nvidia_api_key_here":
                 try:
@@ -229,6 +304,10 @@ class LLMProvider:
 
     def available(self) -> bool:
         """Returns True if the client is configured and not under an active rate limit pause."""
+        if self._backend is not None and self.provider == "bedrock":
+            if self.client is not None and self._backend.client is None:
+                self._backend.client = self.client
+            return self._backend.available()
         if not self.client:
             return False
         # Circuit breaker applies to every provider, including gateways whose
@@ -245,11 +324,15 @@ class LLMProvider:
         ``available()`` only reports a boolean, which made every failure look
         identical from the outside.
         """
+        if self._backend is not None and self.provider == "bedrock":
+            return self._backend.unavailable_reason()
         if not self.client:
             if self.provider == "nvidia":
                 return "NVIDIA_API_KEY is not configured"
             if self.provider == "groq":
                 return "GROQ_API_KEY is not configured"
+            if self.provider == "bedrock":
+                return "Amazon Bedrock credentials are not configured"
             return f"client for provider '{self.provider}' could not be created"
 
         if time.time() < self._quota_exhausted_until:
@@ -261,6 +344,8 @@ class LLMProvider:
     def mark_quota_exhausted(self, duration_sec: float = 60.0) -> None:
         """Applies a temporary circuit breaker when API rate limits are reached."""
         self._quota_exhausted_until = time.time() + duration_sec
+        if self._backend is not None and self.provider == "bedrock":
+            self._backend.mark_quota_exhausted(duration_sec)
 
     def _models_in_pause(self, candidates: List[str]) -> List[str]:
         """Drops models that are inside their transient-failure pause."""
@@ -303,16 +388,20 @@ class LLMProvider:
     def switch_provider(self, provider: str, model: Optional[str] = None) -> Dict[str, Any]:
         """Switches the active LLM provider and optional model at runtime."""
         prov = (provider or "").strip().lower()
-        if prov not in {"nvidia", "groq"}:
-            return {"success": False, "error": f"Unsupported provider '{provider}'. Only 'groq' and 'nvidia' are available."}
+        if prov not in {"bedrock", "nvidia", "groq"}:
+            return {"success": False, "error": f"Unsupported provider '{provider}'. Only 'bedrock', 'groq', and 'nvidia' are available."}
 
+        settings_llm = _load_llm_settings()
+        bedrock_cfg = settings_llm.get("bedrock") if isinstance(settings_llm.get("bedrock"), dict) else {}
         defaults = {
+            "bedrock": str(bedrock_cfg.get("model_id") or "").strip() or os.getenv("BEDROCK_MODEL_ID") or BEDROCK_DEFAULT_MODEL,
             "nvidia": os.getenv("NVIDIA_MODEL") or NVIDIA_DEFAULT_MODEL,
             "groq": os.getenv("GROQ_MODEL") or GROQ_DEFAULT_MODEL,
         }
         self.provider = prov
         self.model = (model or "").strip() or defaults[prov]
         self._quota_exhausted_until = 0.0
+        self._backend = None
         self.client = None
         self._init_client()
         return {
@@ -323,20 +412,165 @@ class LLMProvider:
             "reason": self.unavailable_reason(),
         }
 
+    def verify_bedrock_access(self) -> Dict[str, Any]:
+        """Verifies live AWS authentication and requested Claude model access in Bedrock."""
+        backend = self._backend if (self.provider == "bedrock" and self._backend is not None) else BedrockClaudeBackend(model_id=self.model)
+        return backend.verify_bedrock_access()
+
     @classmethod
     def list_provider_statuses(cls) -> List[Dict[str, Any]]:
         """Probes all supported LLM backends and reports configuration and live availability."""
         statuses: List[Dict[str, Any]] = []
-        for prov in ("gemini", "openrouter", "omniroute", "ollama", "nvidia", "groq"):
+        for prov in ("bedrock", "groq", "nvidia"):
             probe = cls(provider=prov)
             avail = probe.available()
             statuses.append({
                 "provider": prov,
                 "model": probe.model,
                 "available": avail,
+                "supports_vision": probe.supports_vision(),
                 "reason": "" if avail else probe.unavailable_reason(),
             })
         return statuses
+
+    def capabilities(self) -> Dict[str, Any]:
+        """Returns explicit multimodal and provider capabilities for the active backend/model."""
+        from core.vision import detect_vision_capability
+
+        if self._backend is not None and self.provider == "bedrock":
+            return self._backend.vision_capabilities()
+        return detect_vision_capability(self.provider, self.model)
+
+    def supports_vision(self) -> bool:
+        """True only when the active provider + model genuinely accepts image inputs."""
+        return bool(self.capabilities().get("supports_vision", False))
+
+    def analyze_image(
+        self,
+        prompt: str,
+        image_path: str | Path,
+        *,
+        system_instruction: str = "",
+        max_tokens: int = 700,
+        timeout: float = 35.0,
+    ) -> Dict[str, Any]:
+        """
+        Analyzes an image using the configured LLM provider when vision-capable.
+        Fails explicitly on text-only models instead of fabricating multimodal understanding.
+        """
+        caps = self.capabilities()
+        if not caps.get("supports_vision"):
+            reason = caps.get("reason") or f"Provider '{self.provider}' model '{self.model}' does not support vision."
+            return {
+                "success": False,
+                "error_type": "vision_unsupported",
+                "provider": self.provider,
+                "model": self.model,
+                "error": reason,
+                "response": reason,
+            }
+
+        if not self.available():
+            reason = self.unavailable_reason() or "API key or credentials not configured"
+            return {
+                "success": False,
+                "error_type": "provider_unavailable",
+                "provider": self.provider,
+                "model": self.model,
+                "error": reason,
+                "response": f"LLM unavailable: {reason}.",
+            }
+
+        if self.provider == "bedrock":
+            if self._backend is None:
+                self._init_client()
+            if self.client is not None and self._backend is not None and self._backend.client is None:
+                self._backend.client = self.client
+            assert self._backend is not None
+            return self._backend.analyze_image(
+                prompt=prompt,
+                image_path=image_path,
+                system_instruction=system_instruction,
+                max_tokens=max_tokens,
+                timeout=timeout,
+            )
+
+        from core.vision import prepare_image_payload
+
+        prepared, img_err = prepare_image_payload(image_path)
+        if prepared is None:
+            return {
+                "success": False,
+                "error_type": "invalid_image",
+                "provider": self.provider,
+                "model": self.model,
+                "error": img_err or "Invalid image file.",
+                "response": img_err or "Invalid image file.",
+            }
+
+        clean_sys = (system_instruction or "").strip() or (
+            "You are TARS visual desktop inspector. Describe only what is factually visible."
+        )
+        t_start = time.perf_counter()
+        try:
+            resp = self.client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": clean_sys},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "image_url", "image_url": {"url": prepared.to_data_uri()}},
+                            {"type": "text", "text": (prompt or "").strip() or "Describe this screen."},
+                        ],
+                    },
+                ],
+                max_tokens=max(128, min(int(max_tokens), 2048)),
+                timeout=timeout,
+            )
+            if not resp.choices or not resp.choices[0].message.content:
+                return {
+                    "success": False,
+                    "error_type": "empty_response",
+                    "provider": self.provider,
+                    "model": self.model,
+                    "error": f"{self.provider} returned an empty vision response.",
+                    "latency_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+                    "image": prepared.metadata_dict(),
+                }
+            text = str(resp.choices[0].message.content).strip()
+            usage_obj = getattr(resp, "usage", None)
+            in_tok = int(getattr(usage_obj, "prompt_tokens", 0) or 0) if usage_obj is not None else 0
+            out_tok = int(getattr(usage_obj, "completion_tokens", 0) or 0) if usage_obj is not None else 0
+            return {
+                "success": True,
+                "analysis": text,
+                "response": text,
+                "usage": {
+                    "input_tokens": in_tok,
+                    "output_tokens": out_tok,
+                    "total_tokens": in_tok + out_tok,
+                },
+                "latency_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+                "provider": self.provider,
+                "model": self.model,
+                "image": prepared.metadata_dict(),
+            }
+        except Exception as exc:
+            err_msg = str(exc)
+            _log_provider_exception(f"{self.provider} vision execution failed with '{self.model}'", exc)
+            if "429" in err_msg or "rate limit" in err_msg.lower():
+                self.mark_quota_exhausted(60.0)
+            return {
+                "success": False,
+                "error_type": "vision_request_failed",
+                "provider": self.provider,
+                "model": self.model,
+                "error": err_msg,
+                "response": f"Vision analysis unavailable: {err_msg.splitlines()[0][:90]}.",
+                "latency_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+                "image": prepared.metadata_dict(),
+            }
 
     @staticmethod
     def _finalize_loop_reply(
@@ -377,26 +611,24 @@ class LLMProvider:
         user_preferences: Optional[Dict[str, Any]] = None,
         on_status: Optional[Callable[[str], None]] = None,
         max_iterations: int = 5,
-        timeout: float = 25.0
+        timeout: float = 25.0,
+        *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
     ) -> Optional[Dict[str, Any]]:
         """
-        Executes a closed-loop multi-step ReAct agent using Gemini's native tool calling.
-        Executes tools iteratively, feeds outcomes back into the model, and extracts
-        the final synthesized answer and executed steps.
+        Executes a closed-loop multi-step ReAct agent using native tool calling.
+        Supports multimodal image inputs when the active provider/model allows them.
         """
         if not self.available():
-            if self.provider == "ollama":
-                reason = "Ollama is not running at " + self.ollama_url
-            elif self.provider == "omniroute":
-                reason = "OmniRoute gateway is not running at " + self.omniroute_base_url
-            elif self.provider == "openrouter":
-                reason = "OPENROUTER_API_KEY not configured or rate limit pause in effect"
+            if self._backend is not None and self.provider == "bedrock":
+                reason = self._backend.unavailable_reason()
             elif self.provider == "nvidia":
                 reason = "NVIDIA_API_KEY not configured or rate limit pause in effect"
             elif self.provider == "groq":
                 reason = "GROQ_API_KEY not configured or rate limit pause in effect"
             else:
-                reason = "API key not configured or rate limit pause in effect"
+                reason = self.unavailable_reason() or "API key not configured or rate limit pause in effect"
             logger.warning(f"LLM execution skipped: {reason}")
             return {
                 "success": False,
@@ -405,30 +637,23 @@ class LLMProvider:
                 "steps": []
             }
 
-        if self.provider == "ollama":
-            return self._run_ollama_tool_agent_loop(
+        if self.provider == "bedrock":
+            return self._run_bedrock_tool_agent_loop(
                 prompt, system_instruction, tools_list, tool_executor,
-                history, user_preferences, on_status, max_iterations, timeout
-            )
-        elif self.provider == "openrouter":
-            return self._run_openrouter_tool_agent_loop(
-                prompt, system_instruction, tools_list, tool_executor,
-                history, user_preferences, on_status, max_iterations, timeout
-            )
-        elif self.provider == "omniroute":
-            return self._run_omniroute_tool_agent_loop(
-                prompt, system_instruction, tools_list, tool_executor,
-                history, user_preferences, on_status, max_iterations, timeout
+                history, user_preferences, on_status, max_iterations, timeout,
+                image_paths=image_paths, attach_tool_images=attach_tool_images,
             )
         elif self.provider == "nvidia":
             return self._run_nvidia_tool_agent_loop(
                 prompt, system_instruction, tools_list, tool_executor,
-                history, user_preferences, on_status, max_iterations, timeout
+                history, user_preferences, on_status, max_iterations, timeout,
+                image_paths=image_paths, attach_tool_images=attach_tool_images,
             )
         elif self.provider == "groq":
             return self._run_groq_tool_agent_loop(
                 prompt, system_instruction, tools_list, tool_executor,
-                history, user_preferences, on_status, max_iterations, timeout
+                history, user_preferences, on_status, max_iterations, timeout,
+                image_paths=image_paths, attach_tool_images=attach_tool_images,
             )
 
         return {
@@ -438,100 +663,59 @@ class LLMProvider:
             "steps": [],
         }
 
+    def _run_bedrock_tool_agent_loop(
+        self,
+        prompt: str,
+        system_instruction: str,
+        tools_list: List[Callable],
+        tool_executor: Callable[[str, Dict[str, Any]], Any],
+        history: Optional[List[Dict[str, Any]]] = None,
+        user_preferences: Optional[Dict[str, Any]] = None,
+        on_status: Optional[Callable[[str], None]] = None,
+        max_iterations: int = 5,
+        timeout: float = 40.0,
+        *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
+    ) -> Dict[str, Any]:
+        """Runs multi-turn ReAct tool calling loop via Amazon Bedrock Converse API."""
+        if self._backend is None:
+            self._init_client()
+        if self.client is not None and self._backend is not None and self._backend.client is None:
+            self._backend.client = self.client
+        assert self._backend is not None
+        return self._backend.run_tool_loop(
+            prompt=prompt,
+            system_instruction=system_instruction,
+            tools_list=tools_list,
+            tool_executor=tool_executor,
+            history=history,
+            user_preferences=user_preferences,
+            on_status=on_status,
+            max_iterations=max_iterations,
+            timeout=timeout,
+            image_paths=image_paths,
+            attach_tool_images=attach_tool_images,
+            loop_guard_fn=_loop_guard,
+            bare_send_stopwords=_BARE_SEND_STOPWORDS,
+            with_history_summary=self._with_history_summary,
+            log_exception_fn=_log_provider_exception,
+        )
+
+    @staticmethod
     def _json_schema_for(annotation: Any) -> Dict[str, Any]:
-        """
-        Maps a Python annotation to a JSON-schema fragment.
-
-        Bare-dict lookups lose parameterised generics: ``List[str]`` and
-        ``Optional[int]`` both degraded to ``"string"``, so models sent a string
-        where the tool expected a list.
-        """
-        import typing
-
-        origin = typing.get_origin(annotation)
-        if origin is typing.Union:
-            args = [a for a in typing.get_args(annotation) if a is not type(None)]
-            return LLMProvider._json_schema_for(args[0]) if args else {"type": "string"}
-        if origin in (list, set, tuple) or annotation in (list, set, tuple):
-            args = typing.get_args(annotation)
-            item = LLMProvider._json_schema_for(args[0]) if args else {"type": "string"}
-            return {"type": "array", "items": item}
-        if origin is dict or annotation is dict:
-            return {"type": "object"}
-        mapping = {int: "integer", float: "number", bool: "boolean", str: "string"}
-        return {"type": mapping.get(annotation, "string")}
+        """Maps a Python annotation to a JSON-schema fragment."""
+        return _backend_json_schema_for(annotation)
 
     @staticmethod
     def _arg_descriptions(function: Callable) -> Dict[str, str]:
         """Extracts per-parameter descriptions from a tool's docstring Args block."""
-        doc = inspect.getdoc(function) or ""
-        descriptions: Dict[str, str] = {}
-        in_args = False
-        for raw_line in doc.splitlines():
-            line = raw_line.strip()
-            if line.lower().startswith("args:"):
-                in_args = True
-                continue
-            if not in_args:
-                continue
-            if line.lower().startswith(("returns:", "raises:", "example", "note:")):
-                break
-            match = re.match(r"^(\*{0,2}\w+)\s*(?:\([^)]*\))?\s*:\s*(.+)$", line)
-            if match:
-                descriptions[match.group(1).lstrip("*")] = match.group(2).strip()
-        return descriptions
+        return _backend_arg_descriptions(function)
 
     @staticmethod
     def _openai_tool_schema(function: Callable) -> Dict[str, Any]:
         """Converts a registered Python tool into an OpenAI-compatible function schema."""
-        signature = inspect.signature(function)
-        properties: Dict[str, Any] = {}
-        required: List[str] = []
-        for name, parameter in signature.parameters.items():
-            if name.startswith("_"):
-                continue
-            annotation = parameter.annotation
-            if annotation is inspect.Parameter.empty:
-                schema = {"type": "string"}
-            elif annotation is str:
-                schema = {"type": "string"}
-            elif annotation is int:
-                schema = {"type": "integer"}
-            elif annotation is float:
-                schema = {"type": "number"}
-            elif annotation is bool:
-                schema = {"type": "boolean"}
-            elif annotation is list or annotation is List:
-                schema = {"type": "array"}
-            elif annotation is dict or annotation is Dict:
-                schema = {"type": "object"}
-            else:
-                schema = {"type": "string"}
-            desc_match = None
-            try:
-                doc = inspect.getdoc(function) or ""
-                # try to extract per-arg description from docstring "name: desc"
-                import re
-                for line in doc.splitlines():
-                    m = re.match(r"\s*(\w+)\s*:\s*(.+)", line)
-                    if m and m.group(1) == name:
-                        desc_match = m.group(2).strip()
-                        break
-            except Exception:
-                pass
-            if desc_match:
-                schema = {**schema, "description": desc_match}
-            properties[name] = schema
-            if parameter.default is inspect.Parameter.empty:
-                required.append(name)
-        return {
-            "type": "function",
-            "function": {
-                "name": function.__name__,
-                "description": inspect.getdoc(function) or f"Run {function.__name__}.",
-                "parameters": {"type": "object", "properties": properties, "required": required},
-            },
-        }
+        return _backend_openai_tool_schema(function)
     @staticmethod
     def _strip_ollama_thinking(content: str) -> str:
         """Removes Qwen thinking text when a model emits it despite think=false."""
@@ -587,8 +771,27 @@ class LLMProvider:
         max_iterations: int = 5,
         timeout: float = 30.0,
         provider_name: str = "OpenRouter",
+        *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
     ) -> Dict[str, Any]:
-        """Runs multi-turn ReAct tool calling loop using OpenAI-compatible API (OpenRouter/OmniRoute)."""
+        """Runs multi-turn ReAct tool calling loop using OpenAI-compatible API (Groq/NVIDIA/OpenRouter)."""
+        from core.vision import detect_vision_capability, prepare_image_payload
+
+        vision_caps = detect_vision_capability(provider_name.lower(), self.model)
+        vision_supported = bool(vision_caps.get("supports_vision"))
+        if image_paths and not vision_supported:
+            reason = vision_caps.get("reason") or f"Model '{self.model}' on {provider_name} does not support image inputs."
+            return {
+                "success": False,
+                "error_type": "vision_unsupported",
+                "provider": provider_name.lower(),
+                "model": self.model,
+                "response": reason,
+                "error": reason,
+                "steps": [],
+            }
+
         if user_preferences:
             facts = "\n".join(f"- {key}: {value}" for key, value in user_preferences.items())
             system_instruction = f"{system_instruction}\n\n[USER PREFERENCES & STORED FACTS]\n{facts}"
@@ -609,7 +812,19 @@ class LLMProvider:
 
         if len(messages) > 1 and messages[-1].get("role") == "user" and messages[-1].get("content") == prompt:
             messages.pop()
-        messages.append({"role": "user", "content": prompt})
+
+        seen_image_hashes: set[str] = set()
+        if image_paths and vision_supported:
+            user_parts: List[Dict[str, Any]] = []
+            for img_p in image_paths:
+                prep, _ = prepare_image_payload(img_p)
+                if prep is not None and prep.source_sha256 not in seen_image_hashes:
+                    seen_image_hashes.add(prep.source_sha256)
+                    user_parts.append({"type": "image_url", "image_url": {"url": prep.to_data_uri()}})
+            user_parts.append({"type": "text", "text": prompt})
+            messages.append({"role": "user", "content": user_parts if len(user_parts) > 1 else prompt})
+        else:
+            messages.append({"role": "user", "content": prompt})
 
         tool_schemas = [self._openai_tool_schema(function) for function in tools_list] if tools_list else []
         steps: List[Dict[str, Any]] = []
@@ -617,6 +832,20 @@ class LLMProvider:
 
         failed_calls: Dict[str, int] = {}
         tool_fails: Dict[str, int] = {}
+        total_in = 0
+        total_out = 0
+        t_start = time.perf_counter()
+
+        def _usage_meta() -> Dict[str, Any]:
+            return {
+                "usage": {
+                    "input_tokens": total_in,
+                    "output_tokens": total_out,
+                    "total_tokens": total_in + total_out,
+                },
+                "latency_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+                "provider": provider_name.lower(),
+            }
 
         try:
             configured_max = int(_load_llm_settings().get("max_output_tokens") or 1024)
@@ -633,6 +862,7 @@ class LLMProvider:
                         "cancelled": True,
                         "response": "Task cancelled.",
                         "steps": steps,
+                        **_usage_meta(),
                     }
                 if on_status and iteration > 0:
                     on_status(f"Reasoning next step (step {iteration + 1})...")
@@ -656,6 +886,10 @@ class LLMProvider:
                         response = self.client.chat.completions.create(**call_kwargs)
                     else:
                         raise
+                resp_usage = getattr(response, "usage", None)
+                if resp_usage is not None:
+                    total_in += int(getattr(resp_usage, "prompt_tokens", 0) or 0)
+                    total_out += int(getattr(resp_usage, "completion_tokens", 0) or 0)
                 if not response.choices:
                     raise RuntimeError(f"{provider_name} returned no completion choices")
 
@@ -699,8 +933,11 @@ class LLMProvider:
                             "error": cleaned,
                             "steps": steps,
                         }
-                    return self._finalize_loop_reply(cleaned, steps, self.model)
+                    res_obj = self._finalize_loop_reply(cleaned, steps, self.model)
+                    res_obj.update(_usage_meta())
+                    return res_obj
 
+                pending_tool_images: List[Dict[str, Any]] = []
                 for tc_idx, tc in enumerate(tool_calls):
                     tc_id = getattr(tc, "id", None) or f"call_{tc_idx}"
                     tool_name = tc.function.name
@@ -752,6 +989,20 @@ class LLMProvider:
 
                     result = tool_executor(tool_name, tool_args)
                     steps.append({"tool": tool_name, "args": tool_args, "result": result})
+                    if attach_tool_images and vision_supported and isinstance(result, dict) and result.get("success") is not False:
+                        shot_cand = result.get("screenshot_path") or (
+                            result.get("filepath")
+                            if tool_name in {"take_screenshot", "inspect_screen", "describe_screen", "visual_verify"}
+                            else None
+                        )
+                        if isinstance(shot_cand, str) and shot_cand.strip():
+                            prep, _ = prepare_image_payload(shot_cand)
+                            if prep is not None and prep.source_sha256 not in seen_image_hashes:
+                                seen_image_hashes.add(prep.source_sha256)
+                                pending_tool_images.append({
+                                    "type": "image_url",
+                                    "image_url": {"url": prep.to_data_uri()},
+                                })
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tc_id,
@@ -777,6 +1028,12 @@ class LLMProvider:
                     else:
                         failed_calls.pop(call_key, None)
 
+                if pending_tool_images:
+                    messages.append({
+                        "role": "user",
+                        "content": pending_tool_images + [{"type": "text", "text": "Latest desktop screenshot(s) attached for visual inspection."}],
+                    })
+
             # Fast exit: if a single tool succeeded with a useful message, avoid
             # an extra LLM round-trip whose only job is to rephrase it.
             if (
@@ -790,6 +1047,7 @@ class LLMProvider:
                     "response": result.get("message"),
                     "steps": steps,
                     "no_tool_calls": False,
+                    **_usage_meta(),
                 }
 
             # Max iterations reached, ask for summary
@@ -804,6 +1062,10 @@ class LLMProvider:
                 max_tokens=max_tokens,
                 timeout=timeout,
             )
+            sum_usage = getattr(summary_resp, "usage", None)
+            if sum_usage is not None:
+                total_in += int(getattr(sum_usage, "prompt_tokens", 0) or 0)
+                total_out += int(getattr(sum_usage, "completion_tokens", 0) or 0)
             summary_text = summary_resp.choices[0].message.content or "Completed requested actions."
             cleaned_summary = self._strip_ollama_thinking(summary_text)
             if is_gateway_notice(cleaned_summary):
@@ -820,12 +1082,14 @@ class LLMProvider:
                     ),
                     "error": cleaned_summary,
                     "steps": steps,
+                    **_usage_meta(),
                 }
             return {
                 "success": True,
                 "response": cleaned_summary,
                 "steps": steps,
                 "model": self.model,
+                **_usage_meta(),
             }
 
         except Exception as exc:
@@ -849,6 +1113,7 @@ class LLMProvider:
                 "response": f"LLM unavailable: {short_reason}.",
                 "error": err_msg,
                 "steps": steps,
+                **_usage_meta(),
             }
 
     def _run_nvidia_tool_agent_loop(
@@ -862,12 +1127,17 @@ class LLMProvider:
         on_status: Optional[Callable[[str], None]] = None,
         max_iterations: int = 5,
         timeout: float = 30.0,
+        *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
     ) -> Dict[str, Any]:
         """Runs multi-turn ReAct tool calling loop using the NVIDIA NIM API."""
         return self._run_openai_compatible_loop(
             prompt, system_instruction, tools_list, tool_executor,
             history, user_preferences, on_status, max_iterations, timeout,
-            provider_name="NVIDIA"
+            provider_name="NVIDIA",
+            image_paths=image_paths,
+            attach_tool_images=attach_tool_images,
         )
 
     def _run_groq_tool_agent_loop(
@@ -881,11 +1151,16 @@ class LLMProvider:
         on_status: Optional[Callable[[str], None]] = None,
         max_iterations: int = 5,
         timeout: float = 30.0,
+        *,
+        image_paths: Optional[List[str]] = None,
+        attach_tool_images: bool = True,
     ) -> Dict[str, Any]:
         """Runs multi-turn ReAct tool calling loop using the Groq API."""
         return self._run_openai_compatible_loop(
             prompt, system_instruction, tools_list, tool_executor,
             history, user_preferences, on_status, max_iterations, timeout,
-            provider_name="Groq"
+            provider_name="Groq",
+            image_paths=image_paths,
+            attach_tool_images=attach_tool_images,
         )
 

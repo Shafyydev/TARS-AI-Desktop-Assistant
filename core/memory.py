@@ -1,88 +1,182 @@
-"""Persistent memory system for TARS."""
-import sqlite3
+"""Persistent thread-safe memory system for TARS with WAL durability and ranked retrieval."""
+from __future__ import annotations
+
 import json
+import re
+import sqlite3
+import threading
 import time
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+_TOKEN_RE = re.compile(r"[a-z0-9_]+", re.IGNORECASE)
+
+
+def _tokenize(text: str) -> set[str]:
+    return {t for t in _TOKEN_RE.findall((text or "").casefold()) if len(t) >= 2}
+
+
+def _score_relevance(query: str, text: str, updated_at: Optional[float] = None) -> float:
+    """Computes hybrid exact-phrase + token-overlap + recency score for memory retrieval."""
+    q_low = (query or "").strip().casefold()
+    t_low = (text or "").casefold()
+    if not q_low or not t_low:
+        return 0.0
+
+    score = 0.0
+    if q_low in t_low:
+        score += 3.0
+
+    q_tokens = _tokenize(q_low)
+    t_tokens = _tokenize(t_low)
+    if q_tokens and t_tokens:
+        overlap = len(q_tokens & t_tokens)
+        if overlap:
+            score += (overlap / len(q_tokens)) * 2.5
+        # Prefix match tolerance (e.g. "sched" matches "schedule")
+        partial_hits = sum(
+            1
+            for qt in q_tokens
+            if qt not in t_tokens and any(tt.startswith(qt) or qt.startswith(tt) for tt in t_tokens if len(tt) >= 3)
+        )
+        if partial_hits:
+            score += (partial_hits / len(q_tokens)) * 1.0
+
+    if score <= 0.0:
+        return 0.0
+
+    if updated_at:
+        age_hours = max(0.0, (time.time() - float(updated_at)) / 3600.0)
+        score += 0.25 / (1.0 + age_hours / 24.0)
+    return round(score, 4)
 
 
 class MemoryStore:
-    """Manages short-term conversation context and persistent long-term knowledge."""
+    """Manages short-term conversation context, persistent long-term knowledge, and task snapshots."""
+
+    SCHEMA_VERSION = 3
 
     def __init__(self, db_path: Optional[Union[Path, str]] = None):
         if db_path is None:
             db_path = str(Path(__file__).resolve().parent.parent / "memory.db")
         else:
             db_path = str(db_path)
-            
+
         self.db_path = db_path
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
         self._init_db()
 
     def _init_db(self) -> None:
-        """Initializes SQLite tables for messages and key-value preferences."""
-        with self._conn:
-            cursor = self._conn.cursor()
-            # Conversation logs
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS conversation_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    timestamp REAL,
-                    role TEXT,
-                    content TEXT,
-                    tool_calls TEXT
+        """Initializes SQLite WAL pragmas and idempotent v2 schema tables."""
+        with self._lock:
+            try:
+                self._conn.execute("PRAGMA journal_mode=WAL;")
+                self._conn.execute("PRAGMA synchronous=NORMAL;")
+                self._conn.execute("PRAGMA busy_timeout=5000;")
+            except sqlite3.Error:
+                pass
+            with self._conn:
+                cursor = self._conn.cursor()
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS conversation_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        timestamp REAL,
+                        role TEXT,
+                        content TEXT,
+                        tool_calls TEXT
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS user_memories (
+                        key TEXT PRIMARY KEY,
+                        value TEXT,
+                        updated_at REAL
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS working_context (
+                        scope TEXT PRIMARY KEY,
+                        payload TEXT,
+                        updated_at REAL
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS task_snapshots (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        timestamp REAL,
+                        request TEXT,
+                        objective TEXT,
+                        plan_source TEXT,
+                        success INTEGER,
+                        steps_json TEXT,
+                        context_json TEXT
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS active_task_checkpoints (
+                        task_id TEXT PRIMARY KEY,
+                        updated_at REAL,
+                        request TEXT,
+                        objective TEXT,
+                        state_json TEXT,
+                        status TEXT
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS schema_meta (
+                        key TEXT PRIMARY KEY,
+                        value TEXT
+                    )
+                """)
+                cursor.execute(
+                    "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, ?)",
+                    ("schema_version", str(self.SCHEMA_VERSION)),
                 )
-            """)
-            # Long-term key-value user memories
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS user_memories (
-                    key TEXT PRIMARY KEY,
-                    value TEXT,
-                    updated_at REAL
-                )
-            """)
 
     def add_message(self, role: str, content: str, tool_calls: Optional[List[Dict[str, Any]]] = None) -> None:
-        """Appends a message to the conversation history."""
-        with self._conn:
+        """Appends a message to the conversation history thread-safely."""
+        with self._lock, self._conn:
             cursor = self._conn.cursor()
             cursor.execute(
                 "INSERT INTO conversation_history (timestamp, role, content, tool_calls) VALUES (?, ?, ?, ?)",
-                (time.time(), role, content, json.dumps(tool_calls or []))
+                (time.time(), role, content, json.dumps(tool_calls or [], default=str)),
             )
 
     def get_recent_messages(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Retrieves the most recent messages for LLM context."""
-        cursor = self._conn.cursor()
-        cursor.execute(
-            "SELECT role, content, tool_calls FROM conversation_history ORDER BY id DESC LIMIT ?",
-            (limit,)
-        )
-        rows = cursor.fetchall()
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute(
+                "SELECT role, content, tool_calls FROM conversation_history ORDER BY id DESC LIMIT ?",
+                (limit,),
+            )
+            rows = cursor.fetchall()
 
         messages = []
         for role, content, tool_calls_json in reversed(rows):
             messages.append({
                 "role": role,
                 "content": content,
-                "tool_calls": json.loads(tool_calls_json or "[]")
+                "tool_calls": json.loads(tool_calls_json or "[]"),
             })
         return messages
 
     def set_user_preference(self, key: str, value: Any) -> None:
-        """Stores a persistent user preference or learned fact."""
-        with self._conn:
+        """Stores a persistent user preference or learned fact thread-safely."""
+        with self._lock, self._conn:
             cursor = self._conn.cursor()
             cursor.execute(
                 "INSERT OR REPLACE INTO user_memories (key, value, updated_at) VALUES (?, ?, ?)",
-                (key, json.dumps(value), time.time())
+                (key, json.dumps(value, default=str), time.time()),
             )
 
     def get_user_preference(self, key: str, default: Any = None) -> Any:
         """Retrieves a persistent user preference."""
-        cursor = self._conn.cursor()
-        cursor.execute("SELECT value FROM user_memories WHERE key = ?", (key,))
-        row = cursor.fetchone()
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute("SELECT value FROM user_memories WHERE key = ?", (key,))
+            row = cursor.fetchone()
         if row:
             try:
                 return json.loads(row[0])
@@ -92,10 +186,11 @@ class MemoryStore:
 
     def get_all_preferences(self) -> Dict[str, Any]:
         """Returns all persistent memories."""
-        cursor = self._conn.cursor()
-        cursor.execute("SELECT key, value FROM user_memories")
-        rows = cursor.fetchall()
-        result = {}
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute("SELECT key, value FROM user_memories")
+            rows = cursor.fetchall()
+        result: Dict[str, Any] = {}
         for k, v in rows:
             try:
                 result[k] = json.loads(v)
@@ -103,53 +198,241 @@ class MemoryStore:
                 result[k] = v
         return result
 
+    def get_preferences_ranked(self, query: str, limit: int = 8) -> List[Dict[str, Any]]:
+        """Scores and returns matching preferences via phrase + token overlap."""
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute("SELECT key, value, updated_at FROM user_memories")
+            rows = cursor.fetchall()
+
+        scored: List[Tuple[float, str, Any]] = []
+        for k, raw_v, ts in rows:
+            try:
+                val = json.loads(raw_v)
+            except Exception:
+                val = raw_v
+            combined = f"{k} {val}"
+            sc = _score_relevance(query, combined, ts)
+            if sc > 0.0:
+                scored.append((sc, str(k), val))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [{"key": k, "value": v, "score": sc} for sc, k, v in scored[: max(1, int(limit))]]
+
     def clear_history(self) -> None:
         """Clears short-term conversation history while keeping preferences."""
-        with self._conn:
+        with self._lock, self._conn:
             cursor = self._conn.cursor()
             cursor.execute("DELETE FROM conversation_history")
 
     def delete_user_preference(self, key: str) -> bool:
         """Deletes a persistent stored preference/fact by key."""
-        with self._conn:
+        with self._lock, self._conn:
             cursor = self._conn.cursor()
             cursor.execute("DELETE FROM user_memories WHERE key = ?", (key,))
             return cursor.rowcount > 0
 
     def search_history(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
-        """Searches past conversation messages containing ``query``."""
-        pattern = f"%{(query or '').strip()}%"
-        cursor = self._conn.cursor()
-        cursor.execute(
-            "SELECT timestamp, role, content FROM conversation_history WHERE content LIKE ? ORDER BY id DESC LIMIT ?",
-            (pattern, limit),
-        )
-        return [
-            {"timestamp": ts, "role": role, "content": content}
-            for ts, role, content in cursor.fetchall()
-        ]
+        """Searches recent history messages using both SQLite substring and token overlap ranking."""
+        clean_q = (query or "").strip()
+        if not clean_q:
+            return []
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute(
+                "SELECT timestamp, role, content FROM conversation_history ORDER BY id DESC LIMIT 250"
+            )
+            rows = cursor.fetchall()
+
+        scored: List[Tuple[float, Dict[str, Any]]] = []
+        for ts, role, content in rows:
+            sc = _score_relevance(clean_q, str(content or ""), ts)
+            if sc > 0.0:
+                scored.append((sc, {"timestamp": ts, "role": role, "content": content, "score": sc}))
+        scored.sort(key=lambda item: (item[0], item[1]["timestamp"] or 0.0), reverse=True)
+        return [entry for _, entry in scored[: max(1, int(limit))]]
+
+    def set_working_context(self, scope: str, payload: Dict[str, Any]) -> None:
+        """Persists scoped working context (e.g. orchestrator directory/URL state) cleanly."""
+        with self._lock, self._conn:
+            cursor = self._conn.cursor()
+            cursor.execute(
+                "INSERT OR REPLACE INTO working_context (scope, payload, updated_at) VALUES (?, ?, ?)",
+                (scope, json.dumps(payload or {}, default=str), time.time()),
+            )
+
+    def get_working_context(self, scope: str) -> Dict[str, Any]:
+        """Restores persisted working context for ``scope`` or returns ``{}``."""
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute("SELECT payload FROM working_context WHERE scope = ?", (scope,))
+            row = cursor.fetchone()
+        if not row:
+            return {}
+        try:
+            data = json.loads(row[0] or "{}")
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def record_task_snapshot(self, task_dict: Dict[str, Any]) -> None:
+        """Persists a completed/cancelled TaskState snapshot cleanly."""
+        with self._lock, self._conn:
+            cursor = self._conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO task_snapshots (timestamp, request, objective, plan_source, success, steps_json, context_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    float(task_dict.get("finished_at") or time.time()),
+                    str(task_dict.get("request") or ""),
+                    str(task_dict.get("objective") or ""),
+                    str(task_dict.get("plan_source") or "direct"),
+                    1 if task_dict.get("verified") else 0,
+                    json.dumps(task_dict.get("steps") or [], default=str),
+                    json.dumps(task_dict.get("context") or {}, default=str),
+                ),
+            )
+
+    def get_recent_task_snapshots(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """Returns recent persisted task snapshots newest first."""
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute(
+                """
+                SELECT id, timestamp, request, objective, plan_source, success, steps_json, context_json
+                FROM task_snapshots ORDER BY id DESC LIMIT ?
+                """,
+                (limit,),
+            )
+            rows = cursor.fetchall()
+        out: List[Dict[str, Any]] = []
+        for row_id, ts, req, obj, src, ok, s_json, c_json in rows:
+            out.append({
+                "id": row_id,
+                "timestamp": ts,
+                "request": req,
+                "objective": obj,
+                "plan_source": src,
+                "success": bool(ok),
+                "steps": json.loads(s_json or "[]"),
+                "context": json.loads(c_json or "{}"),
+            })
+        return out
+
+    def search_task_snapshots(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
+        """Searches past persisted task snapshots using hybrid phrase + token scoring."""
+        clean_q = (query or "").strip()
+        if not clean_q:
+            return self.get_recent_task_snapshots(limit=limit)
+        snapshots = self.get_recent_task_snapshots(limit=100)
+        scored: List[Tuple[float, Dict[str, Any]]] = []
+        for snap in snapshots:
+            text = f"{snap.get('request', '')} {snap.get('objective', '')} {snap.get('plan_source', '')}"
+            sc = _score_relevance(clean_q, text, snap.get("timestamp"))
+            if sc > 0.0:
+                scored.append((sc, {**snap, "score": sc}))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [s for _, s in scored[: max(1, int(limit))]]
+
+    def save_task_checkpoint(self, task_id: str, task_dict: Dict[str, Any], status: str = "in_progress") -> None:
+        """Persists live step-by-step TaskState progress for crash/restart recovery."""
+        with self._lock, self._conn:
+            cursor = self._conn.cursor()
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO active_task_checkpoints
+                    (task_id, updated_at, request, objective, state_json, status)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(task_id),
+                    time.time(),
+                    str(task_dict.get("request") or ""),
+                    str(task_dict.get("objective") or ""),
+                    json.dumps(task_dict, default=str),
+                    str(status or "in_progress"),
+                ),
+            )
+
+    def get_task_checkpoint(self, task_id: str) -> Optional[Dict[str, Any]]:
+        """Loads a specific task checkpoint by ID if present."""
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute(
+                "SELECT task_id, updated_at, status, state_json FROM active_task_checkpoints WHERE task_id = ?",
+                (str(task_id),),
+            )
+            row = cursor.fetchone()
+        if not row:
+            return None
+        try:
+            state = json.loads(row[3] or "{}")
+        except Exception:
+            state = {}
+        return {"task_id": row[0], "updated_at": row[1], "status": row[2], "state": state}
+
+    def get_interrupted_tasks(self, limit: int = 10) -> List[Dict[str, Any]]:
+        """Returns interrupted/in-progress task checkpoints newest first."""
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute(
+                """
+                SELECT task_id, updated_at, request, objective, status, state_json
+                FROM active_task_checkpoints
+                WHERE status IN ('in_progress', 'interrupted')
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            )
+            rows = cursor.fetchall()
+        out: List[Dict[str, Any]] = []
+        for tid, ts, req, obj, st, s_json in rows:
+            try:
+                state = json.loads(s_json or "{}")
+            except Exception:
+                state = {}
+            out.append({
+                "task_id": tid,
+                "updated_at": ts,
+                "request": req,
+                "objective": obj,
+                "status": st,
+                "state": state,
+            })
+        return out
+
+    def finish_task_checkpoint(self, task_id: str, task_dict: Dict[str, Any], status: str = "completed") -> None:
+        """Marks an active checkpoint with its final terminal status."""
+        self.save_task_checkpoint(task_id, task_dict, status=status)
 
     def close(self) -> None:
-        """Closes the database connection."""
-        if self._conn:
-            self._conn.close()
+        """Closes the database connection safely under lock."""
+        with self._lock:
+            if self._conn:
+                self._conn.close()
+                self._conn = None
 
 
+_default_lock = threading.Lock()
 _default_memory_store: Optional[MemoryStore] = None
 
 
 def get_default_memory() -> MemoryStore:
-    """Returns the default active MemoryStore instance."""
+    """Returns the default active MemoryStore instance thread-safely."""
     global _default_memory_store
-    if _default_memory_store is None:
-        _default_memory_store = MemoryStore()
-    return _default_memory_store
+    with _default_lock:
+        if _default_memory_store is None:
+            _default_memory_store = MemoryStore()
+        return _default_memory_store
 
 
 def set_default_memory(store: MemoryStore) -> None:
-    """Sets the active MemoryStore instance."""
+    """Sets the active MemoryStore instance thread-safely."""
     global _default_memory_store
-    _default_memory_store = store
+    with _default_lock:
+        _default_memory_store = store
 
 
 def remember_fact(key: str, value: str) -> Dict[str, Any]:
@@ -169,7 +452,7 @@ def remember_fact(key: str, value: str) -> Dict[str, Any]:
         "success": True,
         "key": key,
         "value": value,
-        "message": f"Remembered: '{key}' is '{value}'."
+        "message": f"Remembered: '{key}' is '{value}'.",
     }
 
 
@@ -183,3 +466,44 @@ def forget_fact(key: str) -> Dict[str, Any]:
         "message": f"Forgot '{key}'." if removed else f"No stored fact found for '{key}'.",
     }
 
+
+def search_memory(query: str, limit: int = 8) -> Dict[str, Any]:
+    """
+    Searches persistent memory (stored facts/preferences, conversation history,
+    and task snapshots) using hybrid phrase and token-overlap relevance scoring.
+    """
+    store = get_default_memory()
+    clean_q = (query or "").strip()
+    lim = max(1, min(int(limit), 20))
+    if not clean_q:
+        prefs = store.get_all_preferences()
+        recent = store.get_recent_messages(limit=min(lim, 10))
+        return {
+            "success": True,
+            "query": "",
+            "matching_facts": prefs,
+            "history_matches": [{"role": m.get("role"), "content": m.get("content")} for m in recent],
+            "total_matches": len(prefs) + len(recent),
+            "message": f"Loaded {len(prefs)} stored fact(s) and {len(recent)} recent message(s).",
+        }
+
+    ranked_prefs = store.get_preferences_ranked(clean_q, limit=lim)
+    matching_facts = {item["key"]: item["value"] for item in ranked_prefs}
+    history_matches = store.search_history(clean_q, limit=lim)
+    task_matches = store.search_task_snapshots(clean_q, limit=min(lim, 5))
+    total = len(matching_facts) + len(history_matches) + len(task_matches)
+    return {
+        "success": True,
+        "query": clean_q,
+        "matching_facts": matching_facts,
+        "history_matches": history_matches,
+        "task_matches": [
+            {"objective": t["objective"], "plan_source": t["plan_source"], "success": t["success"]}
+            for t in task_matches
+        ],
+        "total_matches": total,
+        "message": (
+            f"Found {len(matching_facts)} stored fact(s), {len(history_matches)} history message(s), "
+            f"and {len(task_matches)} task record(s) matching '{clean_q}'."
+        ),
+    }

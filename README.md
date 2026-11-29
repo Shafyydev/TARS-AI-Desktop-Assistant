@@ -16,8 +16,8 @@ graph TD
     FastPath -- "Yes (Volume, Media, Hotkeys)" --> ExecFast["Direct Tool Execution"]
     FastPath -- "No (Compound / Novel Tasks)" --> Orchestrator["TaskOrchestrator & TaskState"]
     
-    Orchestrator --> LLM["LLMProvider (Multi-Provider Failover)"]
-    LLM --> ToolRegistry["Central Tool Registry (96 Tools)"]
+    Orchestrator --> LLM["LLMProvider (Groq, NVIDIA NIM, AWS Bedrock Claude)"]
+    LLM --> ToolRegistry["Central Tool Registry (116 Registered Tools)"]
     
     subgraph Execution Engines [TARS Execution 'Hands']
         ToolRegistry --> Term["💻 Terminal Engine (PowerShell / Shell / Safety)"]
@@ -35,7 +35,7 @@ graph TD
 
 ---
 
-## 🛠️ Implemented Tool Ecosystem (96 Registered Tools)
+## 🛠️ Implemented Tool Ecosystem (116 Registered Tools)
 
 ### 1. Terminal & Execution Security
 - `run_powershell(command, timeout, cwd)`: Executes PowerShell commands with UTF-8 encoding.
@@ -184,42 +184,36 @@ playwright install chromium
 ```
 
 ### 3. Environment Configuration
-Create or edit `.env` in the project root:
+Create or edit `.env` in the project root (`config/settings.yaml` remains authoritative for default provider/model selection):
 ```ini
-# Primary AI Provider: "gemini" | "openrouter" | "omniroute" | "ollama"
-AI_PROVIDER=gemini
-AI_MODEL=gemini-3.1-flash-lite
+# Free-tier default provider & fallback keys
+GROQ_API_KEY=your_groq_api_key_here
+NVIDIA_API_KEY=your_nvidia_api_key_here
 
-# Google Gemini API Key (Default cloud provider)
+# Optional AWS Bedrock Claude Opus 4.5 / Sonnet 4.5 (Converse API)
+AWS_PROFILE=tars
+AWS_REGION=ap-south-1
+
+# Optional multimodal vision keys
 GEMINI_API_KEY=your_gemini_api_key_here
-
-# OpenRouter API Key (For high-end and fast cloud models e.g. Claude 3.5 Sonnet, GPT-4o, etc.)
 OPENROUTER_API_KEY=your_openrouter_api_key_here
 
-# OmniRoute Local Gateway (Multi-model router running at http://localhost:20128/v1)
-OMNIROUTE_URL=http://localhost:20128/v1
-OMNIROUTE_API_KEY=
-
-# Optional local Ollama model
-OLLAMA_URL=http://localhost:11434
-
-# Optional: dedicated on-device wake-word detection. Create a Windows custom
-# "TARS" .ppn keyword model in the Picovoice Console, then configure its path.
+# Optional dedicated Porcupine wake-word detection
 PICOVOICE_ACCESS_KEY=your_picovoice_access_key_here
 TARS_WAKE_KEYWORD_PATH=C:\path\to\tars_windows.ppn
 
-# Voice settings
-TARS_VOICE=en-US-GuyNeural
+# Voice settings (female preset enforced)
+TARS_VOICE=en-US-JennyNeural
 TARS_DEFAULT_MODE=hybrid
 ```
 
 ### Supported AI Providers
 
-TARS supports four AI backends with native multi-turn ReAct tool calling:
-1. **Google Gemini** (`AI_PROVIDER=gemini`): Fast multi-modal reasoning and screen vision via `gemini-3.1-flash-lite`. Requires `GEMINI_API_KEY`.
-2. **OpenRouter** (`AI_PROVIDER=openrouter`): Access to high-end and fast cloud models (e.g. `google/gemini-2.5-flash`, `openai/gpt-4o`, `openai/gpt-4o-mini`) via the OpenAI-compatible API with full tool calling and vision support. Requires `OPENROUTER_API_KEY`.
-3. **OmniRoute** (`AI_PROVIDER=omniroute`): Local multi-model AI gateway (e.g. `auto/best-fast`, `auto/best-coding`, `auto/best-reasoning`) running at `http://localhost:20128/v1` with automatic API key discovery from `~/.omniroute/storage.sqlite`.
-4. **Ollama** (`AI_PROVIDER=ollama`): Fully offline local model execution (e.g. `qwen3:4b`).
+TARS supports three primary LLM execution backends plus multimodal screen-vision adapters:
+1. **Groq** (`provider: groq`, default `openai/gpt-oss-20b`): Ultra-fast free-tier text & tool-calling runtime (`config/settings.yaml` default; note `8K` TPM / `200K` TPD free-tier limits).
+2. **NVIDIA NIM** (`provider: nvidia`, default `nvidia/nemotron-3.5-lightning-30b-a3b`): Configured automatic secondary failover provider.
+3. **Amazon Bedrock Claude** (`provider: bedrock`, default `global.anthropic.claude-opus-4-5-20251101-v1:0` in `ap-south-1`): Native Converse tool calling, prompt caching, and multimodal `image` block screen vision (explicitly selected, never silently auto-charged).
+4. **Vision Adapters (`inspect_screen` / `visual_verify`)**: Uses the active vision-capable model (Bedrock Claude), Gemini (`gemini-2.5-flash`), or OpenRouter vision models, with offline Windows UI Automation fallback.
 
 Local desktop controls (hotkeys, system telemetry, media keys, audio controls, and UI automation) remain available even without cloud API keys. Gmail and Google Calendar require enabling the relevant Google APIs and placing OAuth `credentials.json` under `config/`.
 

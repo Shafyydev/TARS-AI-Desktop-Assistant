@@ -47,6 +47,7 @@ from tools.gui_tools import (
     get_mouse_position,
     switch_window,
     focus_window,
+    check_application_health,
     close_active_window,
     maximize_active_window,
     minimize_active_window
@@ -120,6 +121,7 @@ from tools.interaction_tools import (
 )
 from core.memory import remember_fact, forget_fact
 from core.scheduler import set_reminder, list_active_reminders, cancel_active_reminder
+from core.visual_agent import visual_verify, run_visual_task
 from tools.google_workspace_tools import (
     list_unread_emails,
     search_emails,
@@ -138,6 +140,8 @@ __all__ = [
     "list_active_reminders",
     "cancel_active_reminder",
     "describe_screen",
+    "visual_verify",
+    "run_visual_task",
     "list_unread_emails",
     "search_emails",
     "read_email",
@@ -191,6 +195,7 @@ __all__ = [
     "get_mouse_position",
     "switch_window",
     "focus_window",
+    "check_application_health",
     "close_active_window",
     "maximize_active_window",
     "minimize_active_window",

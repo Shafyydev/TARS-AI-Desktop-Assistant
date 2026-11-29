@@ -196,6 +196,110 @@ def _has_visible_window(token: str) -> bool:
         return False
 
 
+def _wrap_detached_start_cmd(cmd: str) -> str:
+    """Ensures shell launch commands invoke Windows ``start`` so cmd.exe exits cleanly."""
+    stripped = (cmd or "").strip()
+    if not stripped or stripped.lower().startswith("start "):
+        return stripped
+    if not (stripped.startswith('"') and stripped.endswith('"')):
+        return f'start "" "{stripped}"'
+    return f'start "" {stripped}'
+
+
+# Shell metacharacters that must never appear in a command passed to a shell.
+_LAUNCH_SHELL_METACHARS = frozenset("&|;`$()<>^%\r\n\t")
+
+
+def _validate_launch_command(cmd: Any) -> None:
+    """Rejects launch commands containing shell metacharacters or control chars.
+
+    Raises ValueError if the command is unsafe for shell execution.
+    """
+    if isinstance(cmd, str):
+        if any(ch in cmd for ch in _LAUNCH_SHELL_METACHARS):
+            raise ValueError("Unsafe shell metacharacter in launch command.")
+        if "\x00" in cmd:
+            raise ValueError("Null byte in launch command.")
+    elif isinstance(cmd, (list, tuple)):
+        for part in cmd:
+            if isinstance(part, str) and any(ch in part for ch in _LAUNCH_SHELL_METACHARS):
+                raise ValueError("Unsafe shell metacharacter in launch argument.")
+            if isinstance(part, str) and "\x00" in part:
+                raise ValueError("Null byte in launch argument.")
+
+
+def _spawn_launch_process(cmd: Any, *, shell: bool = True) -> Any:
+    """Spawns a detached launch command with stdin/stdout/stderr isolated to DEVNULL."""
+    _validate_launch_command(cmd)
+    if shell and isinstance(cmd, str):
+        cmd = _wrap_detached_start_cmd(cmd)
+        _validate_launch_command(cmd)
+    popen_kwargs: Dict[str, Any] = {
+        "shell": shell,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.Popen(cmd, **popen_kwargs)
+
+
+def _cleanup_launch_process(proc: Any, *, terminate_if_alive: bool = False) -> None:
+    """Reaps or cleans up a launch wrapper Popen handle to prevent leaked pipes/modals."""
+    if proc is None:
+        return
+    try:
+        rc = proc.poll() if callable(getattr(proc, "poll", None)) else None
+        if rc is not None:
+            return
+        pid = getattr(proc, "pid", None)
+        if terminate_if_alive and isinstance(pid, int):
+            try:
+                for child in psutil.Process(pid).children(recursive=True):
+                    try:
+                        child.terminate()
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        pass
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+            if callable(getattr(proc, "terminate", None)):
+                proc.terminate()
+            if callable(getattr(proc, "wait", None)):
+                proc.wait(timeout=1.0)
+        elif isinstance(pid, int) and callable(getattr(proc, "wait", None)):
+            proc.wait(timeout=0.5)
+    except Exception:
+        try:
+            if terminate_if_alive and callable(getattr(proc, "kill", None)):
+                proc.kill()
+                if callable(getattr(proc, "wait", None)):
+                    proc.wait(timeout=1.0)
+        except Exception:
+            pass
+
+
+def _visible_explorer_windows() -> set:
+    """Returns HWNDs of visible File Explorer folder windows (CabinetWClass)."""
+    hwnds = set()
+    try:
+        import win32gui
+
+        def _collect(hwnd, _payload):
+            try:
+                if win32gui.IsWindowVisible(hwnd) and win32gui.GetClassName(hwnd) == "CabinetWClass":
+                    if (win32gui.GetWindowText(hwnd) or "").strip():
+                        hwnds.add(int(hwnd))
+            except Exception:
+                pass
+            return True
+
+        win32gui.EnumWindows(_collect, None)
+    except Exception:
+        pass
+    return hwnds
+
+
 def _launch_target_present(token: str) -> bool:
     """True when a process or visible window matching ``token`` exists."""
     if not token:
@@ -205,6 +309,11 @@ def _launch_target_present(token: str) -> bool:
     # even when zero windows are visible, so process checks alone produce false positives.
     if token == "whatsapp":
         return _has_visible_window("whatsapp")
+
+    # explorer.exe is always running as the Windows desktop shell; require an actual
+    # visible File Explorer folder window (CabinetWClass) rather than shell process existence.
+    if token == "explorer":
+        return bool(_visible_explorer_windows())
 
     candidates = _LAUNCH_ALIAS_TOKENS.get(token, (token,))
 
@@ -269,9 +378,9 @@ def launch_application(app_name: str) -> Dict[str, Any]:
         cmd = f"start {url}"
     else:
         # Check if the target is a drive, directory, or known folder before Windows start.
-        # Only single-token targets are resolved: a sentence such as
-        # "a new tab in brave browser" must not be read as a path.
-        resolved_folder = resolve_system_target(clean_name) if " " not in clean_name else None
+        # Only single-token targets are resolved, and fuzzy substring matching is
+        # disabled here so unknown app names never hijack unrelated directories.
+        resolved_folder = resolve_system_target(clean_name, allow_fuzzy=False) if " " not in clean_name else None
         if resolved_folder and resolved_folder.exists():
             return open_folder(str(resolved_folder))
 
@@ -308,20 +417,24 @@ def launch_application(app_name: str) -> Dict[str, Any]:
         # Protocol activation (`start whatsapp:`) renders the desktop window cleanly
         # in ~1s once stale processes are cleared; Store AUMID serves as fallback.
         try:
-            subprocess.Popen(cmd, shell=True)
+            wa_proc = _spawn_launch_process(cmd, shell=True)
         except Exception as e:
             return {"success": False, "error": f"Failed to launch whatsapp: {str(e)}"}
 
         if _wait_for_launch("whatsapp", timeout=5.0):
+            _cleanup_launch_process(wa_proc, terminate_if_alive=False)
             return {"success": True, "message": "Successfully launched whatsapp."}
+        _cleanup_launch_process(wa_proc, terminate_if_alive=True)
 
         try:
-            subprocess.Popen(
+            store_proc = _spawn_launch_process(
                 ["explorer.exe", "shell:AppsFolder\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"],
                 shell=False,
             )
             if _wait_for_launch("whatsapp", timeout=3.0):
+                _cleanup_launch_process(store_proc, terminate_if_alive=False)
                 return {"success": True, "message": "Successfully launched whatsapp."}
+            _cleanup_launch_process(store_proc, terminate_if_alive=True)
         except Exception:
             pass
 
@@ -330,18 +443,47 @@ def launch_application(app_name: str) -> Dict[str, Any]:
             "error": "Launched 'whatsapp' but no matching window appeared within 5.0 seconds.",
         }
 
+    token = "" if resolved_folder is not None else _launch_token(cmd)
+    before_explorer = _visible_explorer_windows() if token == "explorer" else set()
+
     try:
-        subprocess.Popen(cmd, shell=True)
+        proc = _spawn_launch_process(cmd, shell=True)
     except Exception as e:
         return {"success": False, "error": f"Failed to launch {app_name}: {str(e)}"}
 
+    if token == "explorer":
+        deadline = time.time() + 1.5
+        while True:
+            current_explorer = _visible_explorer_windows()
+            new_windows = current_explorer - before_explorer
+            fg_hwnd = 0
+            try:
+                import win32gui
+                fg_hwnd = int(win32gui.GetForegroundWindow() or 0)
+            except Exception:
+                pass
+            if new_windows or (fg_hwnd and fg_hwnd in current_explorer):
+                _cleanup_launch_process(proc, terminate_if_alive=False)
+                return {"success": True, "message": f"Successfully launched {clean_name}."}
+            if time.time() >= deadline:
+                _cleanup_launch_process(proc, terminate_if_alive=True)
+                return {
+                    "success": False,
+                    "error": (
+                        f"Launched '{clean_name}' but no File Explorer window "
+                        "(CabinetWClass) appeared within 1.5 seconds."
+                    ),
+                }
+            time.sleep(0.1)
+
     # A shell start returns immediately whether or not the target exists, so the
     # launch is only reported as successful once something matching it appears.
-    token = "" if resolved_folder is not None else _launch_token(cmd)
     wait_budget = 1.0 if token == "whatsapp" else 0.8
     if not token or _wait_for_launch(token, timeout=wait_budget):
+        _cleanup_launch_process(proc, terminate_if_alive=False)
         return {"success": True, "message": f"Successfully launched {clean_name}."}
 
+    _cleanup_launch_process(proc, terminate_if_alive=True)
     return {
         "success": False,
         "error": (
@@ -577,7 +719,7 @@ def get_real_folder(name: str) -> Path:
     return Path.home() / clean.capitalize()
 
 
-def resolve_system_target(target: str) -> Optional[Path]:
+def resolve_system_target(target: str, allow_fuzzy: bool = True) -> Optional[Path]:
     """
     Intelligently resolves natural language target strings (voice input) to concrete filesystem paths.
     Handles:
@@ -682,14 +824,17 @@ def resolve_system_target(target: str) -> Optional[Path]:
         except (PermissionError, OSError):
             continue
 
-    # Pass 2: Substring / Prefix match (min length 3 to avoid false positives)
-    if len(norm_q) >= 3:
+    # Pass 2: Substring / Prefix match (min length 3 to avoid false positives).
+    # Reverse matches (folder inside query) require whole-word membership so
+    # identifiers like 'nonexistent_app_tars_999' do not match folder 'TARS'.
+    if allow_fuzzy and len(norm_q) >= 3:
+        norm_words = {re.sub(r"[^a-z0-9]", "", w) for w in words}
         for root in roots:
             try:
                 for item in root.iterdir():
                     if item.is_dir():
                         norm_item = re.sub(r"[^a-z0-9]", "", item.name.lower())
-                        if norm_q in norm_item or (len(norm_item) >= 3 and norm_item in norm_q):
+                        if norm_q in norm_item or (len(norm_item) >= 3 and norm_item in norm_words):
                             return item
             except (PermissionError, OSError):
                 continue
@@ -937,8 +1082,9 @@ def get_top_processes(sort_by: str = "cpu", limit: int = 8) -> Dict[str, Any]:
 def snap_window(direction: str, window_name: Optional[str] = None) -> Dict[str, Any]:
     """
     Snaps or tiles the active or named window ('left', 'right', 'up'/'maximize', 'down'/'minimize').
+    Uses direct Win32 work-area positioning when a window handle is available.
     """
-    from tools.gui_tools import focus_window, press_keys
+    from tools.gui_tools import focus_window, maximize_active_window, minimize_active_window, press_keys
 
     dir_clean = (direction or "left").strip().lower()
     mapping = {
@@ -953,13 +1099,59 @@ def snap_window(direction: str, window_name: Optional[str] = None) -> Dict[str, 
     if not keys:
         return {"success": False, "error": f"Unsupported snap direction '{direction}'. Use left, right, maximize, or minimize."}
 
+    if dir_clean in {"up", "maximize"}:
+        return maximize_active_window(window_name)
+    if dir_clean in {"down", "minimize"}:
+        return minimize_active_window(window_name)
+
     target_label = "active window"
+    target_hwnd = 0
     if window_name:
         foc = focus_window(window_name)
         if not foc.get("success"):
             return foc
         target_label = foc.get("window") or window_name
+        target_hwnd = int(foc.get("hwnd") or 0)
         time.sleep(0.08)
+
+    try:
+        import win32api
+        import win32con
+        import win32gui
+
+        hwnd = target_hwnd or int(win32gui.GetForegroundWindow() or 0)
+        if hwnd:
+            placement = win32gui.GetWindowPlacement(hwnd)
+            show_state = placement[1] if len(placement) > 1 else 0
+            if show_state == win32con.SW_SHOWMAXIMIZED or win32gui.IsIconic(hwnd):
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+                time.sleep(0.05)
+            mon = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST)
+            wx, wy, wr, wb = win32api.GetMonitorInfo(mon)["Work"]
+            work_w = max(200, int(wr - wx))
+            work_h = max(200, int(wb - wy))
+            half_w = work_w // 2
+            tx = int(wx) if dir_clean == "left" else int(wx + half_w)
+            tw = half_w if dir_clean == "left" else (work_w - half_w)
+            win32gui.SetWindowPos(
+                hwnd,
+                0,
+                tx,
+                int(wy),
+                tw,
+                work_h,
+                win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE,
+            )
+            rect = list(win32gui.GetWindowRect(hwnd))
+            actual_title = win32gui.GetWindowText(hwnd) or target_label
+            return {
+                "success": True,
+                "hwnd": hwnd,
+                "rect": rect,
+                "message": f"Snapped '{actual_title}' {dir_clean}.",
+            }
+    except Exception:
+        pass
 
     res = press_keys(keys)
     if res.get("success"):

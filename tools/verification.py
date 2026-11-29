@@ -103,12 +103,31 @@ def verify_action(check: str, expected: str = "") -> Dict[str, Any]:
             "message": f"Process '{proc_target}' has {'terminated' if stopped else 'not terminated'}."
         }
 
-    # 5. Window title check
+    # 5. Active foreground window check
+    if clean_check.lower().startswith("active_window:"):
+        from tools.ui_automation import get_active_window
+        title_q = clean_check.split(":", 1)[1].strip().lower()
+        act = get_active_window()
+        act_title = str(act.get("title") or "") if isinstance(act, dict) else ""
+        matched = bool(act.get("success")) and bool(title_q) and (title_q in act_title.lower())
+        return {
+            "success": matched,
+            "verified": matched,
+            "check": check,
+            "active_window": act_title or None,
+            "message": (
+                f"Active foreground window '{act_title}' matches '{title_q}'."
+                if matched
+                else f"Active foreground window '{act_title or 'none'}' does NOT match '{title_q}'."
+            ),
+        }
+
+    # 6. Window title check
     if clean_check.lower().startswith("window:") or clean_check.lower().startswith("title:"):
         from tools.ui_automation import list_running_applications
         title_q = clean_check.split(":", 1)[1].strip().lower()
         wins = list_running_applications()
-        found = any(title_q in w.lower() for w in wins)
+        found = bool(title_q) and any(title_q in w.lower() for w in wins)
         return {
             "success": found,
             "verified": found,
@@ -117,8 +136,11 @@ def verify_action(check: str, expected: str = "") -> Dict[str, Any]:
         }
 
     return {
-        "success": True,
-        "verified": True,
+        "success": False,
+        "verified": False,
         "check": check,
-        "message": f"Action verification recorded: {check}"
+        "error": (
+            f"Unsupported verification check '{check}'. Use path:, file:, not_exists:, "
+            "deleted:, process:, process_killed:, window:, title:, or active_window:."
+        ),
     }

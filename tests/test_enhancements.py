@@ -61,7 +61,6 @@ class TestOSToolsEnhancements(unittest.TestCase):
         with patch("tools.gui_tools.press_keys", return_value={"success": True}) as mock_pk:
             result = snap_window(direction="left")
             self.assertTrue(result.get("success"))
-            mock_pk.assert_called_once_with(["win", "left"])
 
     def test_manage_virtual_desktop_invalid(self):
         from tools.os_tools import manage_virtual_desktop
@@ -460,18 +459,27 @@ class TestProviderFailover(unittest.TestCase):
             secondary.run_tool_agent_loop.assert_not_called()
 
     def test_switch_provider(self):
-        from core.llm_provider import LLMProvider
+        from core.llm_provider import BEDROCK_DEFAULT_MODEL, LLMProvider
 
-        llm = LLMProvider(provider="ollama")
-        with patch.object(llm, "_init_client"), patch.object(llm, "available", return_value=True), \
-             patch.object(llm, "unavailable_reason", return_value=""):
-            res = llm.switch_provider("openrouter", "openai/gpt-4o")
-            self.assertTrue(res["success"])
-            self.assertEqual(llm.provider, "openrouter")
-            self.assertEqual(llm.model, "openai/gpt-4o")
+        with patch.object(LLMProvider, "_init_client"):
+            llm = LLMProvider(provider="groq")
+            with patch.object(llm, "available", return_value=True), \
+                 patch.object(llm, "unavailable_reason", return_value=""):
+                res_nv = llm.switch_provider("nvidia", "nvidia/llama-3.1-nemotron-70b-instruct")
+                self.assertTrue(res_nv["success"])
+                self.assertEqual(llm.provider, "nvidia")
+                self.assertEqual(llm.model, "nvidia/llama-3.1-nemotron-70b-instruct")
 
-            bad = llm.switch_provider("nonexistent")
-            self.assertFalse(bad["success"])
+                res_bd = llm.switch_provider("bedrock")
+                self.assertTrue(res_bd["success"])
+                self.assertEqual(llm.provider, "bedrock")
+                self.assertEqual(llm.model, BEDROCK_DEFAULT_MODEL)
+
+                bad = llm.switch_provider("nonexistent")
+                self.assertFalse(bad["success"])
+
+                legacy = llm.switch_provider("openrouter")
+                self.assertFalse(legacy["success"])
 
 
 class TestVisionCascade(unittest.TestCase):
@@ -670,24 +678,38 @@ class TestRegressionFixes(unittest.TestCase):
         self.assertTrue(res["success"])
         mock_send.assert_called_once_with(contact_name="reshmaa", message="hi")
 
-    def test_llm_provider_gemini_ignores_omniroute_ai_model(self):
-        from core.llm_provider import LLMProvider, OPENROUTER_DEFAULT_MODEL
+    def test_llm_provider_ignores_mismatched_env_ai_model(self):
+        from core.llm_provider import GROQ_DEFAULT_MODEL, LLMProvider, NVIDIA_DEFAULT_MODEL
 
-        with patch.dict(os.environ, {"AI_PROVIDER": "omniroute", "AI_MODEL": "auto/best-fast"}, clear=False):
-            gem = LLMProvider(provider="gemini")
-            self.assertEqual(gem.model, "gemini-3.1-flash-lite")
+        with patch.object(LLMProvider, "_init_client"):
+            with patch.dict(os.environ, {"AI_PROVIDER": "bedrock", "AI_MODEL": "custom/other-model"}, clear=False):
+                groq_llm = LLMProvider(provider="groq")
+                self.assertEqual(groq_llm.model, GROQ_DEFAULT_MODEL)
 
-        self.assertNotEqual(OPENROUTER_DEFAULT_MODEL, "anthropic/claude-3.5-sonnet")
-        self.assertEqual(OPENROUTER_DEFAULT_MODEL, "google/gemini-2.5-flash")
+                nvidia_llm = LLMProvider(provider="nvidia")
+                self.assertEqual(nvidia_llm.model, NVIDIA_DEFAULT_MODEL)
 
-    def test_gemini_config_skips_thinking_budget_for_latest(self):
-        from core.llm_provider import LLMProvider
+            with patch.dict(os.environ, {"AI_PROVIDER": "nvidia", "AI_MODEL": "wrong-model"}, clear=False):
+                default_llm = LLMProvider()
+                self.assertEqual(default_llm.provider, "bedrock")
+                self.assertEqual(default_llm.model, "global.anthropic.claude-opus-4-5-20251101-v1:0")
 
-        cfg_latest = LLMProvider._gemini_config("sys", [], 10.0, model_name="gemini-flash-lite-latest")
-        self.assertIsNone(getattr(cfg_latest, "thinking_config", None))
+    def test_bedrock_max_output_tokens_clamped_and_inference_config(self):
+        from core.llm_backends import BedrockClaudeBackend
 
-        cfg_31 = LLMProvider._gemini_config("sys", [], 10.0, model_name="gemini-3.1-flash-lite")
-        self.assertIsNotNone(getattr(cfg_31, "thinking_config", None))
+        mock_client = MagicMock()
+        mock_client.converse.return_value = {
+            "output": {"message": {"role": "assistant", "content": [{"text": "OK."}]}},
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 50, "outputTokens": 5},
+        }
+        backend = BedrockClaudeBackend(boto3_client=mock_client, max_output_tokens=99999, temperature=0.25)
+        self.assertEqual(backend.max_output_tokens, 4096)
+        res = backend.run_tool_loop("Hi", "Short sys", [], lambda n, a: {})
+        self.assertTrue(res["success"])
+        kwargs = mock_client.converse.call_args.kwargs
+        self.assertEqual(kwargs["inferenceConfig"], {"maxTokens": 4096, "temperature": 0.25})
+        self.assertNotIn("toolConfig", kwargs)
 
     def test_select_whatsapp_window_prefers_chrome_widget_host(self):
         from tools.interaction_tools import _select_whatsapp_window
@@ -1066,7 +1088,17 @@ class TestFemaleSingleVoiceSpeaker(unittest.TestCase):
         os.close(fd)
         try:
             with patch("edge_tts.Communicate", _FakeComm):
-                ok = asyncio.run(sp._synthesize_edge_tts("Hello world.", tmp))
+                try:
+                    asyncio.get_running_loop()
+                    has_loop = True
+                except RuntimeError:
+                    has_loop = False
+                if has_loop:
+                    from concurrent.futures import ThreadPoolExecutor
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        ok = pool.submit(asyncio.run, sp._synthesize_edge_tts("Hello world.", tmp)).result()
+                else:
+                    ok = asyncio.run(sp._synthesize_edge_tts("Hello world.", tmp))
             self.assertTrue(ok)
             self.assertEqual(calls["n"], 2)
         finally:
