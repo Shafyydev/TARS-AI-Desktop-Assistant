@@ -128,7 +128,7 @@ def main():
         "layer_size": args.layer_size,
         "steps": args.steps,
         "max_negative_weight": args.max_negative_weight,
-        "target_false_positives_per_hour": args.target_false_positives_per_hour,
+        "target_false_positives_per_hour": 1000.0,  # disable negative-weight doubling
         "custom_negative_phrases": ["hey jars", "hey stars", "hey cars"],
         "target_accuracy": 0.5,
         "target_recall": 0.5,
