@@ -25,6 +25,115 @@ jobs:
       - name: Build Hey TARS training image
         run: docker build -f training/hey_tars/Dockerfile -t tars-hey-tars-training:cpu .
 
+      - name: Acquire MUSAN noise negatives
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/acquire_fluidinference_musan_noise.py \
+              --output-dir /workspace/tars/training/hey_tars/datasets/raw/negative/musan_noise \
+              --metadata-csv /workspace/tars/training/hey_tars/datasets/metadata/musan_noise_metadata.csv \
+              --manifest /workspace/tars/training/hey_tars/datasets/metadata/musan_noise_manifest.json
+
+      - name: Acquire LibriSpeech speech negatives
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/acquire_librispeech_negatives.py \
+              --output-dir /workspace/tars/training/hey_tars/datasets/raw/negative/librispeech \
+              --download \
+              --metadata-csv /workspace/tars/training/hey_tars/datasets/metadata/librispeech_metadata.csv \
+              --manifest /workspace/tars/training/hey_tars/datasets/metadata/librispeech_manifest.json
+
+      - name: Acquire approved Piper voices
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/acquire_piper_voices.py \
+              --voices en_US-joe-medium,en_US-mike-medium,en_US-sam-medium,en_US-hifi_tts_92-medium,en_US-kristin-medium \
+              --output-dir /tmp/piper_voices
+
+      - name: Generate clean positive samples
+        run: |
+          set -euo pipefail
+          for voice in en_US-joe-medium en_US-mike-medium en_US-sam-medium en_US-hifi_tts_92-medium en_US-kristin-medium; do
+            docker run --rm \
+              -v "$GITHUB_WORKSPACE:/workspace/tars" \
+              -w /workspace/tars \
+              tars-hey-tars-training:cpu \
+              python training/hey_tars/generate_positive_samples.py \
+                --output-dir /workspace/tars/training/hey_tars/datasets/raw/positive/piper_clean \
+                --count 48 \
+                --backend piper \
+                --piper-model /tmp/piper_voices/${voice}.onnx \
+                --phrases "hey tars|hey, tars" \
+                --phrase-separator "|" \
+                --split auto \
+                --metadata-csv /workspace/tars/training/hey_tars/datasets/raw/positive/piper_clean/metadata_${voice}.csv \
+                --license "permissive Piper voice; verify MODEL_CARD before redistribution" \
+                --source-url "https://huggingface.co/rhasspy/piper-voices"
+          done
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python - <<'PY'
+            import csv, glob, os
+            clean_dir = "/workspace/tars/training/hey_tars/datasets/raw/positive/piper_clean"
+            files = sorted(glob.glob(os.path.join(clean_dir, "metadata_*.csv")))
+            rows = []
+            header = None
+            for path in files:
+                with open(path, newline="", encoding="utf-8") as handle:
+                    reader = csv.DictReader(handle)
+                    if header is None:
+                        header = reader.fieldnames
+                    rows.extend(reader)
+            output = os.path.join(clean_dir, "positive_clean_metadata.csv")
+            with open(output, "w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=header)
+                writer.writeheader()
+                writer.writerows(rows)
+            print(f"Wrote {len(rows)} clean metadata rows to {output}")
+            PY
+
+      - name: Prepare positive manifest
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/prepare_hey_tars_dataset.py \
+              --input-dir /workspace/tars/training/hey_tars/datasets/raw/positive/piper_clean \
+              --metadata-csv /workspace/tars/training/hey_tars/datasets/raw/positive/piper_clean/positive_clean_metadata.csv \
+              --output /workspace/tars/training/hey_tars/datasets/metadata/positive_clean_manifest.json \
+              --dataset-name hey_tars_positive_clean \
+              --version 1.0.0 \
+              --baseline-commit 813927f
+
+      - name: Validate experimental datasets
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/audit_experimental_datasets.py \
+              --positive-manifest training/hey_tars/datasets/metadata/positive_combined_manifest.json \
+              --negative-manifest training/hey_tars/datasets/metadata/musan_noise_manifest.json \
+              --negative-manifest training/hey_tars/datasets/metadata/librispeech_manifest.json \
+              --output-json /workspace/tars/training/hey_tars/datasets/EXPERIMENTAL_DATASET_AUDIT.json \
+              --output-markdown /workspace/tars/training/hey_tars/datasets/EXPERIMENTAL_DATASET_AUDIT.md
+
       - name: Stage experimental datasets
         run: |
           set -euo pipefail
@@ -34,7 +143,7 @@ jobs:
             tars-hey-tars-training:cpu \
             python training/hey_tars/prepare_openwakeword_experiment.py \
               --repo-root /workspace/tars \
-              --positive-manifest training/hey_tars/datasets/metadata/positive_combined_manifest.json \
+              --positive-manifest training/hey_tars/datasets/metadata/positive_clean_manifest.json \
               --negative-manifest training/hey_tars/datasets/metadata/musan_noise_manifest.json \
               --negative-manifest training/hey_tars/datasets/metadata/librispeech_manifest.json \
               --output-dir /workspace/tars/training/hey_tars/experiments/hey_tars_experimental \
@@ -62,7 +171,7 @@ jobs:
             tars-hey-tars-training:cpu \
             python training/hey_tars/evaluate_experimental_model.py \
               --model /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/hey_tars_experimental.onnx \
-              --positive-manifest training/hey_tars/datasets/metadata/positive_combined_manifest.json \
+              --positive-manifest training/hey_tars/datasets/metadata/positive_clean_manifest.json \
               --negative-manifest training/hey_tars/datasets/metadata/musan_noise_manifest.json \
               --negative-manifest training/hey_tars/datasets/metadata/librispeech_manifest.json \
               --output-json /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/experimental_evaluation.json \
