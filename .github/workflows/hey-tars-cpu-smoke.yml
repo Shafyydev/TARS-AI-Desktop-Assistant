@@ -2,11 +2,6 @@ name: Hey TARS CPU Smoke Test
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - "training/hey_tars/**"
-      - "scripts/**"
-      - ".github/workflows/hey-tars-cpu-smoke.yml"
 
 jobs:
   cpu-smoke:
