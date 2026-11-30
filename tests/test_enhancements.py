@@ -1027,15 +1027,24 @@ class TestFemaleSingleVoiceSpeaker(unittest.TestCase):
         self.assertIn("Zira", cmd)
 
     def test_neural_speak_with_listener_does_not_self_barge_in_by_default(self):
+        import os
         from unittest.mock import AsyncMock
         from core.voice_speaker import VoiceSpeaker
 
-        sp = VoiceSpeaker(fast_voice=False)
-        fake_listener = MagicMock()
-        with patch.object(sp, "_synthesize_edge_tts", new=AsyncMock(return_value=True)), \
-             patch("core.voice_speaker.os.path.getsize", return_value=1024), \
-             patch.object(sp, "_play_audio_pygame", return_value=True) as mock_play:
-            interrupted = sp.speak("Opening WhatsApp now.", blocking=True, listener=fake_listener)
+        clean_env = {
+            "ELEVENLABS_API_KEY": "",
+            "ELEVENLABS_API_KEYS": "",
+            "ELEVENLABS_BASE_URL": "",
+            "VOICESTUDIO_URL": "",
+        }
+        with patch.dict(os.environ, clean_env, clear=False):
+            os.environ.pop("TARS_NEURAL_VOICE", None)
+            sp = VoiceSpeaker(fast_voice=False)
+            fake_listener = MagicMock()
+            with patch.object(sp, "_synthesize_edge_tts", new=AsyncMock(return_value=True)), \
+                 patch("core.voice_speaker.os.path.getsize", return_value=1024), \
+                 patch.object(sp, "_play_audio_pygame", return_value=True) as mock_play:
+                interrupted = sp.speak("Opening WhatsApp now.", blocking=True, listener=fake_listener)
         self.assertFalse(interrupted)
         fake_listener.create_barge_in_monitor.assert_not_called()
         mock_play.assert_called_once()
@@ -1146,6 +1155,7 @@ class TestFemaleSingleVoiceSpeaker(unittest.TestCase):
         self.assertEqual(sp.current_voice_state(), {"speaking": False, "level": 0.0})
 
         sp._audio_active = True
+        sp._pygame_initialized = True
         with patch("pygame.mixer.music.get_pos", return_value=70):
             st = sp.current_voice_state()
         self.assertTrue(st["speaking"])

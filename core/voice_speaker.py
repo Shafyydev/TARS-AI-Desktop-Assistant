@@ -250,24 +250,43 @@ class VoiceSpeaker:
         return False
 
     def _synthesize_to_file(self, speech_text: str, output_path: str) -> bool:
-        """Synthesizes speech_text to output_path using ElevenLabs or Edge-TTS."""
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
+        """Synthesizes speech_text to output_path using VoiceStudio, ElevenLabs, or Edge-TTS."""
         ok = False
-        try:
-            _base = (os.getenv("ELEVENLABS_BASE_URL") or "").strip()
-            _vs_url = (os.getenv("VOICESTUDIO_URL") or "").strip()
-            if _vs_url or ("127.0.0.1" in _base or "localhost" in _base):
-                ok = self._synthesize_voicestudio(speech_text, output_path)
-            if not ok and ((os.getenv("ELEVENLABS_API_KEY") or "").strip() or (os.getenv("ELEVENLABS_API_KEYS") or "").strip()):
-                ok = self._synthesize_elevenlabs(speech_text, output_path)
-            if not ok:
-                ok = loop.run_until_complete(self._synthesize_edge_tts(speech_text, output_path))
-        finally:
+        _base = (os.getenv("ELEVENLABS_BASE_URL") or "").strip()
+        _vs_url = (os.getenv("VOICESTUDIO_URL") or "").strip()
+        if _vs_url or ("127.0.0.1" in _base or "localhost" in _base):
+            ok = self._synthesize_voicestudio(speech_text, output_path)
+        if not ok and ((os.getenv("ELEVENLABS_API_KEY") or "").strip() or (os.getenv("ELEVENLABS_API_KEYS") or "").strip()):
+            ok = self._synthesize_elevenlabs(speech_text, output_path)
+        if not ok:
             try:
-                loop.close()
-            except Exception:
-                pass
+                asyncio.get_running_loop()
+                has_running_loop = True
+            except RuntimeError:
+                has_running_loop = False
+
+            if has_running_loop:
+                from concurrent.futures import ThreadPoolExecutor
+
+                def _run_edge() -> bool:
+                    return asyncio.run(self._synthesize_edge_tts(speech_text, output_path))
+
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    ok = pool.submit(_run_edge).result()
+            else:
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    ok = loop.run_until_complete(self._synthesize_edge_tts(speech_text, output_path))
+                finally:
+                    try:
+                        asyncio.set_event_loop(None)
+                    except Exception:
+                        pass
+                    try:
+                        loop.close()
+                    except Exception:
+                        pass
         return bool(ok and os.path.exists(output_path) and os.path.getsize(output_path) > 0)
 
     def warmup(self, phrase: Optional[str] = None) -> None:

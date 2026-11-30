@@ -193,48 +193,83 @@ class TestTARS(unittest.TestCase):
         self.assertEqual(res_abort["steps"][0]["tool"], "system_power")
 
     def test_resolve_system_target(self):
-        from tools.os_tools import resolve_system_target
         from pathlib import Path
-        
-        # Test Drive resolution
-        d_path = resolve_system_target("d drive")
-        self.assertIsNotNone(d_path)
-        self.assertTrue(str(d_path).upper().startswith("D:"))
+        import tempfile
+        from unittest.mock import patch
+        from tools.os_tools import resolve_system_target
 
+        # Test Drive resolution independently of whether secondary drives exist
         c_path = resolve_system_target("c drive")
         self.assertIsNotNone(c_path)
         self.assertTrue(str(c_path).upper().startswith("C:"))
 
-        # Test Known directory resolution
-        codehub_p = resolve_system_target("codehub")
-        self.assertIsNotNone(codehub_p)
-        self.assertIn("codehub", str(codehub_p).lower())
+        if Path("D:\\").exists():
+            d_path = resolve_system_target("d drive")
+            self.assertIsNotNone(d_path)
+            self.assertTrue(str(d_path).upper().startswith("D:"))
 
-        codehub_folder_p = resolve_system_target("code hub folder")
-        self.assertIsNotNone(codehub_folder_p)
-        self.assertIn("codehub", str(codehub_folder_p).lower())
+        # Test directory resolution using temporary folders instead of hardcoded D:\codehub
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            fake_cwd = tmp_root / "TARS"
+            fake_codehub = tmp_root / "CodeHub"
+            fake_projects = tmp_root / "Projects"
+            fake_cwd.mkdir()
+            fake_codehub.mkdir()
+            fake_projects.mkdir()
+
+            with patch("tools.os_tools.Path.cwd", return_value=fake_cwd):
+                codehub_p = resolve_system_target("codehub")
+                self.assertIsNotNone(codehub_p)
+                self.assertIn("codehub", str(codehub_p).lower())
+                self.assertEqual(codehub_p.resolve(), fake_codehub.resolve())
+
+                codehub_folder_p = resolve_system_target("code hub folder")
+                self.assertIsNotNone(codehub_folder_p)
+                self.assertIn("codehub", str(codehub_folder_p).lower())
+                self.assertEqual(codehub_folder_p.resolve(), fake_codehub.resolve())
+
+                projects_p = resolve_system_target("projects folder")
+                self.assertIsNotNone(projects_p)
+                self.assertEqual(projects_p.resolve(), fake_projects.resolve())
 
     def test_drive_and_folder_navigation(self):
-        # Open D drive
-        res_d = self.agent.run_agent_loop("open d drive")
-        self.assertTrue(res_d["success"])
-        self.assertEqual(res_d["steps"][0]["tool"], "open_folder")
-        self.assertIn("D:", res_d["steps"][0]["args"]["folder_path"].upper())
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import patch
 
-        # Go to D drive
-        res_god = self.agent.run_agent_loop("go to d drive")
-        self.assertTrue(res_god["success"])
-        self.assertEqual(res_god["steps"][0]["tool"], "open_folder")
+        drive_letter = "d" if Path("D:\\").exists() else "c"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            fake_cwd = tmp_root / "TARS"
+            fake_codehub = tmp_root / "CodeHub"
+            fake_cwd.mkdir()
+            fake_codehub.mkdir()
 
-        # Open code hub folder
-        res_ch = self.agent.run_agent_loop("open code hub folder")
-        self.assertTrue(res_ch["success"])
-        self.assertEqual(res_ch["steps"][0]["tool"], "open_folder")
+            with patch("tools.os_tools.Path.cwd", return_value=fake_cwd), \
+                 patch("tools.os_tools.os.startfile") as mock_startfile:
+                # Open drive (D: when available, else C:)
+                res_d = self.agent.run_agent_loop(f"open {drive_letter} drive")
+                self.assertTrue(res_d["success"])
+                self.assertEqual(res_d["steps"][0]["tool"], "open_folder")
+                self.assertIn(f"{drive_letter.upper()}:", res_d["steps"][0]["args"]["folder_path"].upper())
 
-        # Go to codehub
-        res_gch = self.agent.run_agent_loop("go to codehub")
-        self.assertTrue(res_gch["success"])
-        self.assertEqual(res_gch["steps"][0]["tool"], "open_folder")
+                # Go to drive
+                res_god = self.agent.run_agent_loop(f"go to {drive_letter} drive")
+                self.assertTrue(res_god["success"])
+                self.assertEqual(res_god["steps"][0]["tool"], "open_folder")
+
+                # Open code hub folder (resolved inside temporary workspace parent)
+                res_ch = self.agent.run_agent_loop("open code hub folder")
+                self.assertTrue(res_ch["success"])
+                self.assertEqual(res_ch["steps"][0]["tool"], "open_folder")
+
+                # Go to codehub
+                res_gch = self.agent.run_agent_loop("go to codehub")
+                self.assertTrue(res_gch["success"])
+                self.assertEqual(res_gch["steps"][0]["tool"], "open_folder")
+
+                self.assertEqual(mock_startfile.call_count, 4)
 
     def test_explorer_gui_hotkeys(self):
         # Go up one level
