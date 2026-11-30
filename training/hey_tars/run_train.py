@@ -31,5 +31,12 @@ source = source.replace(
     "weights = [1]",
 )
 
+# Add conservative L2 regularization (weight decay) to the Adam optimizer to
+# reduce overfitting to triggering speech patterns.
+source = source.replace(
+    "self.optimizer = optim.Adam(self.model.parameters(), lr=0.0001)",
+    "self.optimizer = optim.Adam(self.model.parameters(), lr=0.0001, weight_decay=1e-4)",
+)
+
 namespace = {"__name__": "__main__", "__file__": TRAIN_PATH}
 exec(compile(source, TRAIN_PATH, "exec"), namespace)
