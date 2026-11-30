@@ -1,0 +1,44 @@
+{
+  "positive_manifest": "C:\\Users\\acer\\TARS-AI-Desktop-Assistant\\training\\hey_tars\\datasets\\metadata\\positive_combined_manifest.json",
+  "positive_entries": 1200,
+  "positive_variants": {
+    "augmented": 960,
+    "clean": 240
+  },
+  "positive_sources": 240,
+  "positive_sources_across_splits": 0,
+  "positive_licenses": {
+    "CC BY 4.0": 240,
+    "CC0": 480,
+    "Public domain": 240,
+    "Apache-2.0": 240
+  },
+  "negative_manifests": {
+    "musan_noise_manifest.json": {
+      "entries": 763,
+      "duration_seconds": 18263.995007,
+      "split_counts": {
+        "train": 536,
+        "validation": 116,
+        "test": 111
+      },
+      "licenses": {
+        "CC BY 4.0 / public domain (dataset card states no commercial-use restrictions)": 763
+      }
+    },
+    "librispeech_manifest.json": {
+      "entries": 2620,
+      "duration_seconds": 19452.480628,
+      "split_counts": {
+        "train": 1551,
+        "validation": 702,
+        "test": 367
+      },
+      "licenses": {
+        "CC BY 4.0": 2620
+      }
+    }
+  },
+  "errors": [],
+  "audit_passed": true
+}

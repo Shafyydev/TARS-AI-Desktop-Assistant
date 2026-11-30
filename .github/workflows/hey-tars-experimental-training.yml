@@ -1,0 +1,74 @@
+name: Hey TARS Experimental Training
+
+on:
+  workflow_dispatch:
+
+jobs:
+  experimental-training:
+    name: Experimental Hey TARS training
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Hey TARS training image
+        run: docker build -f training/hey_tars/Dockerfile -t tars-hey-tars-training:cpu .
+
+      - name: Stage experimental datasets
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/prepare_openwakeword_experiment.py \
+              --repo-root /workspace/tars \
+              --positive-manifest training/hey_tars/datasets/metadata/positive_combined_manifest.json \
+              --negative-manifest training/hey_tars/datasets/metadata/musan_noise_manifest.json \
+              --negative-manifest training/hey_tars/datasets/metadata/librispeech_manifest.json \
+              --output-dir /workspace/tars/training/hey_tars/experiments/hey_tars_experimental \
+              --model-name hey_tars_experimental \
+              --steps 2000
+
+      - name: Train experimental model
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/run_train.py \
+              --training_config /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/hey_tars_experimental.yml \
+              --augment_clips \
+              --train_model 2>&1 | tee training/hey_tars/experiments/hey_tars_experimental/training.log
+
+      - name: Evaluate experimental model
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/evaluate_experimental_model.py \
+              --model /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/hey_tars_experimental.onnx \
+              --positive-manifest training/hey_tars/datasets/metadata/positive_combined_manifest.json \
+              --negative-manifest training/hey_tars/datasets/metadata/musan_noise_manifest.json \
+              --negative-manifest training/hey_tars/datasets/metadata/librispeech_manifest.json \
+              --output-json /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/experimental_evaluation.json \
+              --output-markdown /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/experimental_evaluation.md 2>&1 | tee training/hey_tars/experiments/hey_tars_experimental/evaluation.log
+
+      - name: Upload experimental artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hey-tars-experimental-results
+          path: |
+            training/hey_tars/experiments/hey_tars_experimental
+            training/hey_tars/datasets/EXPERIMENTAL_DATASET_AUDIT.md
+            training/hey_tars/datasets/EXPERIMENTAL_DATASET_AUDIT.json
+          if-no-files-found: ignore
