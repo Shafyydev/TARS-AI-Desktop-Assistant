@@ -41,7 +41,7 @@ def _pyttsx3_can_produce_audio():
         engine.stop()
         size = os.path.getsize(path) if os.path.exists(path) else 0
         os.remove(path)
-        return size > 0
+        return size > 1000
     except Exception:
         return False
 
