@@ -129,6 +129,19 @@ jobs:
               --output-json /workspace/tars/training/hey_tars/datasets/EXPERIMENTAL_DATASET_AUDIT.json \
               --output-markdown /workspace/tars/training/hey_tars/datasets/EXPERIMENTAL_DATASET_AUDIT.md
 
+      - name: Mine hard negatives
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/mine_hard_negatives.py \
+              --false-positive-analysis /workspace/tars/training/hey_tars/datasets/metadata/baseline_false_positive_analysis.json \
+              --librispeech-manifest training/hey_tars/datasets/metadata/librispeech_manifest.json \
+              --output /workspace/tars/training/hey_tars/datasets/metadata/librispeech_hard_negatives_manifest.json \
+              --audit-output /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/hard_negative_audit.json
+
       - name: Stage experimental datasets
         run: |
           set -euo pipefail
@@ -141,6 +154,7 @@ jobs:
               --positive-manifest training/hey_tars/datasets/metadata/positive_clean_manifest.json \
               --negative-manifest training/hey_tars/datasets/metadata/musan_noise_manifest.json \
               --negative-manifest training/hey_tars/datasets/metadata/librispeech_manifest.json \
+              --negative-manifest training/hey_tars/datasets/metadata/librispeech_hard_negatives_manifest.json \
               --output-dir /workspace/tars/training/hey_tars/experiments/hey_tars_experimental \
               --model-name hey_tars_experimental \
               --steps 2000
