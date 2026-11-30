@@ -22,5 +22,14 @@ for line in source_lines:
     filtered.append(line)
 
 source = "".join(filtered)
+
+# Correct the negative-weight schedule: the ramp from 1 to max_negative_weight
+# collapses the model to predicting negative for all inputs. Use constant weight
+# 1 for all examples so positives and negatives contribute equally.
+source = source.replace(
+    "weights = np.linspace(1, max_negative_weight, int(steps)).tolist()",
+    "weights = [1]",
+)
+
 namespace = {"__name__": "__main__", "__file__": TRAIN_PATH}
 exec(compile(source, TRAIN_PATH, "exec"), namespace)
