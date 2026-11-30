@@ -75,7 +75,8 @@ def main():
     positive_root = Path(os.path.normpath(positive_manifest_path.parent / Path(positive_manifest.get("root_dir", ".").replace("\\", "/"))))
     positive_staged = 0
     for entry in positive_manifest.get("entries", []):
-        if not entry.get("path", "").startswith("piper_clean/"):
+        basename = Path(entry.get("path", "")).name
+        if not basename.startswith("positive_piper_"):
             continue
         split = entry.get("split")
         if split not in {"train", "test"}:

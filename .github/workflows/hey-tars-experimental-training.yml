@@ -145,6 +145,17 @@ jobs:
               --model-name hey_tars_experimental \
               --steps 2000
 
+      - name: Verify staged positive clips
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/verify_staged_positive_clips.py \
+              --experiment-dir /workspace/tars/training/hey_tars/experiments/hey_tars_experimental \
+              --model-name hey_tars_experimental
+
       - name: Train experimental model
         run: |
           set -euo pipefail
@@ -152,10 +163,10 @@ jobs:
             -v "$GITHUB_WORKSPACE:/workspace/tars" \
             -w /workspace/tars \
             tars-hey-tars-training:cpu \
-            python training/hey_tars/run_train.py \
+            bash -c 'python training/hey_tars/run_train.py \
               --training_config /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/hey_tars_experimental.yml \
               --augment_clips \
-              --train_model 2>&1 | tee training/hey_tars/experiments/hey_tars_experimental/training.log
+              --train_model 2>&1 | tee /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/training.log'
 
       - name: Evaluate experimental model
         run: |
