@@ -11,6 +11,11 @@ APPROVED_VOICES = [
     "en_US-sam-medium",
     "en_US-hifi_tts_92-medium",
     "en_US-kristin-medium",
+    "en_US-kathleen-medium",
+    "en_US-john-medium",
+    "en_US-norman-medium",
+    "en_US-ljspeech-medium",
+    "en_GB-cori-high",
 ]
 
 

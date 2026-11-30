@@ -63,18 +63,52 @@ def reverb(audio, rng):
     return 0.75 * audio + 0.25 * convolved
 
 
+def silence_offset(audio, rng):
+    """Prepend/append variable low-level room tone so speech onset shifts across the 2s window."""
+    pre_samples = int(rng.integers(1600, 7200))   # 100ms - 450ms leading offset
+    post_samples = int(rng.integers(800, 3200))   # 50ms - 200ms trailing offset
+    pre = rng.normal(0.0, 18.0, size=pre_samples)
+    post = rng.normal(0.0, 18.0, size=post_samples)
+    shifted = np.concatenate([pre, audio, post])
+    # Trim excess only from trailing pad if over 30000 samples (leave speech + jitter intact)
+    if len(shifted) > 30400:
+        shifted = shifted[:30400]
+    return shifted
+
+
+def time_scale(audio, rate):
+    """Adjust speaking rate without changing sample rate."""
+    if rate <= 0 or len(audio) < 32:
+        return audio
+    new_len = max(32, int(round(len(audio) / rate)))
+    return signal.resample(audio, new_len)
+
+
 def augment(audio, variant, rng):
-    if variant % 4 == 0:
+    mode = variant % 8
+    if mode == 0:
         gained = audio * 1.15
         return add_noise(gained, 20.0, rng), "gain+noise", "gain=+1.4dB, white noise SNR=20dB"
-    if variant % 4 == 1:
+    if mode == 1:
         reverberated = reverb(audio, rng)
         return add_noise(reverberated, 25.0, rng), "reverb+noise", "exponential reverb, white noise SNR=25dB"
-    if variant % 4 == 2:
+    if mode == 2:
         filtered = lowpass(audio, 3500.0)
         return filtered * 0.9, "lowpass+gain", "4th-order lowpass 3.5kHz, gain=-0.9dB"
-    filtered = highpass(audio, 250.0)
-    return add_noise(filtered * 1.05, 22.0, rng), "highpass+noise", "4th-order highpass 250Hz, white noise SNR=22dB"
+    if mode == 3:
+        filtered = highpass(audio, 250.0)
+        return add_noise(filtered * 1.05, 22.0, rng), "highpass+noise", "4th-order highpass 250Hz, white noise SNR=22dB"
+    if mode == 4:
+        shifted = silence_offset(audio, rng)
+        return add_noise(shifted, 24.0, rng), "silence_offset+ambient", "variable silence pre/post offset, room noise"
+    if mode == 5:
+        faster = time_scale(audio, 1.07)
+        return add_noise(faster * 0.92, 23.0, rng), "tempo_fast+noise", "1.07x cadence, gain=-0.7dB, SNR=23dB"
+    if mode == 6:
+        slower = time_scale(audio, 0.92)
+        return add_noise(reverb(slower, rng), 24.0, rng), "tempo_slow+reverb", "0.92x cadence, exponential reverb, SNR=24dB"
+    mic = lowpass(highpass(audio, 280.0), 3600.0)
+    return add_noise(silence_offset(mic, rng), 18.0, rng), "mic_bandpass+offset+noise", "280-3600Hz mic bandpass, offset, SNR=18dB"
 
 
 def main():

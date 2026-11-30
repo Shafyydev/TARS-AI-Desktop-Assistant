@@ -124,6 +124,9 @@ def main():
     parser.add_argument("--noise-scales", default="0.667", help="Comma-separated Piper noise scales.")
     parser.add_argument("--noise-w-scales", default="0.8", help="Comma-separated Piper noise-w scales.")
     parser.add_argument("--piper-model", help="Path to a Piper ONNX voice model.")
+    parser.add_argument("--label", default="positive", choices=["positive", "negative"], help="Sample label.")
+    parser.add_argument("--filename-prefix", default="", help="Optional filename prefix override.")
+    parser.add_argument("--path-prefix", default="", help="Optional relative path prefix in metadata CSV.")
     parser.add_argument("--metadata-csv", help="Optional metadata CSV path.")
     parser.add_argument("--license", default="UNVERIFIED: local system TTS voice; commercial use not established", help="License/provenance note.")
     parser.add_argument("--source-url", default="", help="Source URL or documentation reference.")
@@ -187,25 +190,31 @@ def main():
                 generate_with_pyttsx3(phrase, voice.id, rate, volume, output_path)
             else:
                 voice = voices[0]
-                length_scale = length_scales[index % len(length_scales)]
-                noise_scale = noise_scales[index % len(noise_scales)]
-                noise_w_scale = noise_w_scales[index % len(noise_w_scales)]
-                volume = volumes[index % len(volumes)]
-                source_id = f"piper:{voice.name}:length_scale={length_scale}:noise_scale={noise_scale}:noise_w_scale={noise_w_scale}:volume={volume}:clip={index}"
+                step_p = len(phrases)
+                length_scale = length_scales[(index // step_p) % len(length_scales)]
+                step_l = step_p * len(length_scales)
+                noise_scale = noise_scales[(index // step_l) % len(noise_scales)]
+                step_n = step_l * len(noise_scales)
+                noise_w_scale = noise_w_scales[(index // step_n) % len(noise_w_scales)]
+                step_nw = step_n * len(noise_w_scales)
+                volume = volumes[(index // step_nw) % len(volumes)]
+                source_id = f"piper:{voice.name}:phrase={phrase}:length_scale={length_scale}:noise_scale={noise_scale}:noise_w_scale={noise_w_scale}:volume={volume}:clip={index}"
                 speaker_id = voice.name
                 voice_name = voice.name
                 backend_name = "piper"
-                notes = "Synthetic TTS positive; engine=piper; permissive Piper voice"
+                notes = f"Synthetic TTS {args.label}; engine=piper; phrase={phrase}"
                 rate = None
                 voice_slug = voice.name.replace("/", "_").replace(" ", "_")
-                output_path = output_dir / f"positive_piper_{voice_slug}_{index:04d}.wav"
+                prefix = args.filename_prefix or f"{args.label}_piper_"
+                output_path = output_dir / f"{prefix}{voice_slug}_{index:04d}.wav"
                 generate_with_piper(phrase, voice, length_scale, noise_scale, noise_w_scale, volume, output_path)
 
             split = args.split if args.split != "auto" else deterministic_split(source_id)
+            rel_path = f"{args.path_prefix.rstrip('/')}/{output_path.name}" if args.path_prefix else output_path.name
             rows.append(
                 {
-                    "path": output_path.name,
-                    "label": "positive",
+                    "path": rel_path,
+                    "label": args.label,
                     "split": split,
                     "source_id": source_id,
                     "speaker_id": speaker_id,

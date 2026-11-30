@@ -1,109 +1,129 @@
 #!/usr/bin/env python3
-"""Mine hard-negative (training/validation) clips from false-triggering speakers.
+"""Mine eligible train-split hard negatives without leaking test or validation clips."""
 
-Prevents data leakage: only train/validation split entries are eligible.
-Held-out test entries are never included.
-"""
+from __future__ import annotations
 
 import argparse
 import json
 from pathlib import Path
+from typing import Any, Dict, List
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Mine hard negatives from triggering speakers.")
+def mine_train_hard_negatives(
+    fp_analysis: Dict[str, Any],
+    manifest: Dict[str, Any],
+) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Select eligible train-split hard negatives while strictly excluding validation and test splits."""
+    trigger_rel_paths = set()
+    triggering_speakers = set()
+
+    for trigger in fp_analysis.get("top_triggers_overall", []):
+        if trigger.get("relative_path"):
+            trigger_rel_paths.add(str(trigger["relative_path"]).replace("\\", "/"))
+        sid = str(trigger.get("source_id") or "")
+        if sid.startswith("librispeech:"):
+            triggering_speakers.add(sid.split(":", 1)[1])
+
+    for info in fp_analysis.get("corpora", {}).values():
+        for trigger in info.get("triggers", []):
+            if trigger.get("relative_path"):
+                trigger_rel_paths.add(str(trigger["relative_path"]).replace("\\", "/"))
+            sid = str(trigger.get("source_id") or "")
+            if sid.startswith("librispeech:"):
+                triggering_speakers.add(sid.split(":", 1)[1])
+
+    eligible_entries: List[Dict[str, Any]] = []
+    seen_ids = set()
+    excluded_validation = 0
+    excluded_test = 0
+    speaker_details: Dict[str, Dict[str, int]] = {}
+
+    for entry in manifest.get("entries", []):
+        rel_path = str(entry.get("path") or "").replace("\\", "/")
+        sid = str(entry.get("source_id") or "")
+        speaker = sid.split(":", 1)[1] if sid.startswith("librispeech:") else str(entry.get("speaker_id") or "")
+        split = str(entry.get("split") or "")
+
+        matched_clip = rel_path in trigger_rel_paths
+        matched_speaker = bool(speaker and speaker in triggering_speakers)
+        if not (matched_clip or matched_speaker):
+            continue
+
+        if split == "test":
+            excluded_test += 1
+            if speaker:
+                speaker_details.setdefault(speaker, {"train": 0, "validation_excluded": 0, "test_excluded": 0})
+                speaker_details[speaker]["test_excluded"] += 1
+            continue
+        if split == "validation":
+            excluded_validation += 1
+            if speaker:
+                speaker_details.setdefault(speaker, {"train": 0, "validation_excluded": 0, "test_excluded": 0})
+                speaker_details[speaker]["validation_excluded"] += 1
+            continue
+        if split != "train":
+            continue
+
+        key = entry.get("id") or rel_path
+        if key in seen_ids:
+            continue
+        seen_ids.add(key)
+        eligible_entries.append(entry)
+        if speaker:
+            speaker_details.setdefault(speaker, {"train": 0, "validation_excluded": 0, "test_excluded": 0})
+            speaker_details[speaker]["train"] += 1
+
+    audit = {
+        "analysis_split": fp_analysis.get("split", "unknown"),
+        "triggering_speakers": sorted(triggering_speakers),
+        "trigger_relative_paths": len(trigger_rel_paths),
+        "speaker_details": speaker_details,
+        "total_eligible_clips": len(eligible_entries),
+        "excluded_validation_clips": excluded_validation,
+        "excluded_test_clips": excluded_test,
+        "leakage_prevention": (
+            "Only entries with split == 'train' are eligible. Both 'validation' and held-out 'test' splits are strictly excluded."
+        ),
+        "warning": (
+            "No eligible train-split hard negatives matched; analysis likely ran on speaker-disjoint test/validation splits."
+            if not eligible_entries
+            else ""
+        ),
+    }
+    return eligible_entries, audit
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Mine train-only hard negatives from false-positive analysis.")
     parser.add_argument("--false-positive-analysis", required=True, help="Path to false_positive_analysis.json.")
     parser.add_argument("--librispeech-manifest", required=True, help="Path to librispeech_manifest.json.")
     parser.add_argument("--output", required=True, help="Output hard-negative manifest path.")
-    parser.add_argument("--audit-output", required=True, help="Output speaker-overlap audit JSON path.")
+    parser.add_argument("--audit-output", required=True, help="Output audit JSON path.")
     args = parser.parse_args()
 
-    with open(args.false_positive_analysis, "r", encoding="utf-8") as handle:
-        fp_analysis = json.load(handle)
+    fp_analysis = json.loads(Path(args.false_positive_analysis).read_text(encoding="utf-8"))
+    manifest = json.loads(Path(args.librispeech_manifest).read_text(encoding="utf-8"))
 
-    with open(args.librispeech_manifest, "r", encoding="utf-8") as handle:
-        manifest = json.load(handle)
-
-    # Identify triggering speakers from the false-positive analysis.
-    triggering_speakers = set()
-    for trigger in fp_analysis.get("top_triggers_overall", []):
-        source_id = trigger.get("source_id", "")
-        if source_id.startswith("librispeech:"):
-            speaker = source_id.split(":", 1)[1]
-            triggering_speakers.add(speaker)
-
-    # Also collect from corpus triggers.
-    for corpus, info in fp_analysis.get("corpora", {}).items():
-        for trigger in info.get("triggers", []):
-            source_id = trigger.get("source_id", "")
-            if source_id.startswith("librispeech:"):
-                triggering_speakers.add(source_id.split(":", 1)[1])
-
-    # Build hard-negative set: train/validation entries from triggering speakers only.
-    eligible_entries = []
-    audit = {
-        "triggering_speakers": sorted(triggering_speakers),
-        "speaker_details": {},
-        "total_eligible_clips": 0,
-        "excluded_test_clips": 0,
-        "leakage_prevention": "Only entries with split in {train, validation} from triggering speakers are included. Test-split entries are excluded.",
-    }
-
-    for entry in manifest.get("entries", []):
-        source_id = entry.get("source_id", "")
-        if not source_id.startswith("librispeech:"):
-            continue
-        speaker = source_id.split(":", 1)[1]
-        if speaker not in triggering_speakers:
-            continue
-        split = entry.get("split", "")
-        if split not in {"train", "validation"}:
-            if split == "test":
-                audit["excluded_test_clips"] += 1
-            continue
-        eligible_entries.append(entry)
-        audit["speaker_details"].setdefault(speaker, {"train": 0, "validation": 0, "test_excluded": 0})
-        audit["speaker_details"][speaker][split if split in {"train", "validation"} else "train"] += 1
-
-    # Count excluded test clips per speaker.
-    for entry in manifest.get("entries", []):
-        source_id = entry.get("source_id", "")
-        if not source_id.startswith("librispeech:"):
-            continue
-        speaker = source_id.split(":", 1)[1]
-        if speaker not in triggering_speakers:
-            continue
-        if entry.get("split") == "test":
-            audit["speaker_details"].setdefault(speaker, {"train": 0, "validation": 0, "test_excluded": 0})
-            audit["speaker_details"][speaker]["test_excluded"] += 1
-
-    audit["total_eligible_clips"] = len(eligible_entries)
-
-    # Write hard-negative manifest (subset of original manifest format).
+    eligible_entries, audit = mine_train_hard_negatives(fp_analysis, manifest)
     hard_manifest = {
         "dataset_name": "librispeech_hard_negatives",
-        "version": "1.0.0",
-        "baseline_commit": "0",
+        "version": "1.1.0",
+        "baseline_commit": manifest.get("baseline_commit", "3a23346"),
         "root_dir": manifest.get("root_dir", "."),
         "entries": eligible_entries,
     }
     output_path = Path(args.output).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(output_path, "w", encoding="utf-8") as handle:
-        json.dump(hard_manifest, handle, indent=2)
-        handle.write("\n")
+    output_path.write_text(json.dumps(hard_manifest, indent=2) + "\n", encoding="utf-8")
 
     audit_path = Path(args.audit_output).resolve()
     audit_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(audit_path, "w", encoding="utf-8") as handle:
-        json.dump(audit, handle, indent=2)
-        handle.write("\n")
+    audit_path.write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
 
-    print(f"Triggering speakers: {sorted(triggering_speakers)}")
-    print(f"Eligible hard-negative clips (train/val only): {len(eligible_entries)}")
-    print(f"Excluded test clips: {audit['excluded_test_clips']}")
-    print(f"Hard-negative manifest: {output_path}")
-    print(f"Speaker audit: {audit_path}")
+    print(f"Eligible hard-negative clips (train only): {len(eligible_entries)}")
+    print(f"Excluded validation clips: {audit['excluded_validation_clips']}, excluded test clips: {audit['excluded_test_clips']}")
+    if audit["warning"]:
+        print(f"WARNING: {audit['warning']}")
 
 
 if __name__ == "__main__":

@@ -47,6 +47,41 @@ APPROVED_VOICES = {
         "attribution": "None required",
         "training_chain": "trained from scratch on LibriVox recordings",
     },
+    "en_US-kathleen-medium": {
+        "license": "CC0 / CC BY 4.0 base (Hi-Fi TTS)",
+        "source_url": "https://github.com/OHF-Voice/voice-datasets",
+        "model_card_url": "https://huggingface.co/rhasspy/piper-voices/raw/main/en/en_US/kathleen/medium/MODEL_CARD",
+        "attribution": "Credit Hi-Fi Multi-Speaker English TTS Dataset and Cori Samuel",
+        "training_chain": "finetuned from en_US-hifi_tts_92-medium (CC BY 4.0) with CC0 dataset",
+    },
+    "en_US-john-medium": {
+        "license": "Public domain",
+        "source_url": "https://librivox.org",
+        "model_card_url": "https://huggingface.co/rhasspy/piper-voices/raw/main/en/en_US/john/medium/MODEL_CARD",
+        "attribution": "None required",
+        "training_chain": "finetuned from Kristin (Public domain LibriVox recordings)",
+    },
+    "en_US-norman-medium": {
+        "license": "Public domain",
+        "source_url": "https://librivox.org",
+        "model_card_url": "https://huggingface.co/rhasspy/piper-voices/raw/main/en/en_US/norman/medium/MODEL_CARD",
+        "attribution": "None required",
+        "training_chain": "trained from scratch on LibriVox recordings",
+    },
+    "en_US-ljspeech-medium": {
+        "license": "Public domain",
+        "source_url": "https://keithito.com/LJ-Speech-Dataset/",
+        "model_card_url": "https://huggingface.co/rhasspy/piper-voices/raw/main/en/en_US/ljspeech/medium/MODEL_CARD",
+        "attribution": "None required",
+        "training_chain": "trained from scratch on LJ Speech (Public domain)",
+    },
+    "en_GB-cori-high": {
+        "license": "Public domain",
+        "source_url": "https://librivox.org",
+        "model_card_url": "https://huggingface.co/rhasspy/piper-voices/raw/main/en/en_GB/cori/high/MODEL_CARD",
+        "attribution": "None required",
+        "training_chain": "trained from scratch on LibriVox recordings (UK English)",
+    },
 }
 
 REJECTED_VOICES = {
