@@ -23,7 +23,9 @@ class TestPhase9To11Hardening(unittest.TestCase):
         from core.voice_listener import VoiceListener
         from core.voice_speaker import VoiceSpeaker
 
-        with patch("core.voice_listener.VoiceListener._init_audio"):
+        with patch("core.voice_listener.VoiceListener._init_audio"), \
+             patch.dict(os.environ, {"PICOVOICE_ACCESS_KEY": ""}, clear=False), \
+             patch("openwakeword.model.Model", side_effect=RuntimeError("offline test")):
             ln = VoiceListener()
             ln._recognizer = None
             ln._microphone = None
@@ -111,6 +113,62 @@ class TestPhase9To11Hardening(unittest.TestCase):
         bad_res = validate_startup_config(config_path=bad_cfg, safety_rules_path=bad_rules)
         self.assertFalse(bad_res["valid"])
         self.assertGreaterEqual(len(bad_res["errors"]), 2)
+
+    def test_05_voice_listener_headless_mic_dedup_and_reinit_recovery(self):
+        import io
+        from contextlib import redirect_stdout
+        from core.voice_listener import VoiceListener
+
+        with patch.dict("core.voice_listener._MIC_UNAVAILABLE_STATE", {"reason": None, "warned": False}), \
+             patch("core.wake_word.WakeWordDetector._init_engine"):
+            buf = io.StringIO()
+            with patch("speech_recognition.Microphone", side_effect=OSError("No Default Input Device Available")) as mock_mic, \
+                 redirect_stdout(buf):
+                ln1 = VoiceListener()
+                ln2 = VoiceListener()
+                ln3 = VoiceListener()
+
+            self.assertFalse(ln1.health_check()["microphone_ready"])
+            self.assertFalse(ln2.health_check()["microphone_ready"])
+            self.assertFalse(ln3.health_check()["microphone_ready"])
+            # Only the first init probes hardware and prints the warning; subsequent inits avoid repeat retry/warning loops
+            self.assertEqual(mock_mic.call_count, 1)
+            warnings_out = [line for line in buf.getvalue().splitlines() if "Microphone init failed" in line]
+            self.assertEqual(len(warnings_out), 1)
+
+            # Real desktop recovery: reinit_microphone() bypasses the unavailable cache and re-probes hardware
+            fake_mic = MagicMock()
+            with patch("speech_recognition.Microphone", return_value=fake_mic) as mock_mic_recover:
+                ok = ln3.reinit_microphone()
+            self.assertTrue(ok)
+            mock_mic_recover.assert_called_once_with(device_index=None)
+            self.assertTrue(ln3.health_check()["microphone_ready"])
+
+    def test_06_voice_speaker_synthesizes_cleanly_inside_running_event_loop(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from core.voice_speaker import VoiceSpeaker
+
+        with patch("core.voice_speaker.VoiceSpeaker._init_pygame"), patch.dict(
+            os.environ,
+            {"ELEVENLABS_API_KEY": "", "ELEVENLABS_API_KEYS": "", "ELEVENLABS_BASE_URL": "", "VOICESTUDIO_URL": ""},
+            clear=False,
+        ):
+            sp = VoiceSpeaker(fast_voice=False)
+
+            async def _invoke_from_running_loop():
+                out_file = self.tmp / "speech.mp3"
+
+                async def _fake_edge(text, out_path):
+                    Path(out_path).write_bytes(b"ID3" + b"\x02" * 64)
+                    return True
+
+                with patch.object(sp, "_synthesize_edge_tts", new=AsyncMock(side_effect=_fake_edge)) as mock_edge:
+                    ok = sp._synthesize_to_file("Systems online.", str(out_file))
+                    self.assertTrue(ok)
+                    self.assertEqual(mock_edge.await_count, 1)
+
+            asyncio.run(_invoke_from_running_loop())
 
 
 if __name__ == "__main__":

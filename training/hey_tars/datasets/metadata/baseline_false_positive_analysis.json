@@ -1,0 +1,283 @@
+{
+  "threshold": 0.5,
+  "corpora": {
+    "musan_noise_manifest": {
+      "entries": 111,
+      "trigger_count": 0,
+      "top_10_max_scores": [
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/musan_noise/noise/free-sound/noise-free-sound-0295.wav",
+          "max_score": 0.38356560468673706,
+          "source_id": "noise/free-sound/noise-free-sound-0295.wav"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/musan_noise/noise/free-sound/noise-free-sound-0406.wav",
+          "max_score": 0.21490809321403503,
+          "source_id": "noise/free-sound/noise-free-sound-0406.wav"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/musan_noise/noise/free-sound/noise-free-sound-0365.wav",
+          "max_score": 0.20980358123779297,
+          "source_id": "noise/free-sound/noise-free-sound-0365.wav"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/musan_noise/noise/free-sound/noise-free-sound-0294.wav",
+          "max_score": 0.20810699462890625,
+          "source_id": "noise/free-sound/noise-free-sound-0294.wav"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/musan_noise/noise/free-sound/noise-free-sound-0551.wav",
+          "max_score": 0.20021435618400574,
+          "source_id": "noise/free-sound/noise-free-sound-0551.wav"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/musan_noise/noise/free-sound/noise-free-sound-0742.wav",
+          "max_score": 0.19983604550361633,
+          "source_id": "noise/free-sound/noise-free-sound-0742.wav"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/musan_noise/noise/free-sound/noise-free-sound-0595.wav",
+          "max_score": 0.19961515069007874,
+          "source_id": "noise/free-sound/noise-free-sound-0595.wav"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/musan_noise/noise/free-sound/noise-free-sound-0410.wav",
+          "max_score": 0.17979449033737183,
+          "source_id": "noise/free-sound/noise-free-sound-0410.wav"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/musan_noise/noise/free-sound/noise-free-sound-0070.wav",
+          "max_score": 0.17963510751724243,
+          "source_id": "noise/free-sound/noise-free-sound-0070.wav"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/musan_noise/noise/free-sound/noise-free-sound-0736.wav",
+          "max_score": 0.17891567945480347,
+          "source_id": "noise/free-sound/noise-free-sound-0736.wav"
+        }
+      ],
+      "triggers": []
+    },
+    "librispeech_manifest": {
+      "entries": 367,
+      "trigger_count": 16,
+      "top_10_max_scores": [
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/260_123288_260-123288-0005.wav",
+          "max_score": 0.8315505981445312,
+          "source_id": "librispeech:260"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/260_123440_260-123440-0018.wav",
+          "max_score": 0.7960156202316284,
+          "source_id": "librispeech:260"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/8224_274384_8224-274384-0000.wav",
+          "max_score": 0.7826845049858093,
+          "source_id": "librispeech:8224"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0026.wav",
+          "max_score": 0.7492873668670654,
+          "source_id": "librispeech:6829"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/260_123288_260-123288-0014.wav",
+          "max_score": 0.7207098007202148,
+          "source_id": "librispeech:260"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/1995_1826_1995-1826-0014.wav",
+          "max_score": 0.7001684308052063,
+          "source_id": "librispeech:1995"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/1995_1826_1995-1826-0018.wav",
+          "max_score": 0.691779613494873,
+          "source_id": "librispeech:1995"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0031.wav",
+          "max_score": 0.6764693856239319,
+          "source_id": "librispeech:6829"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/2961_961_2961-961-0009.wav",
+          "max_score": 0.6737546324729919,
+          "source_id": "librispeech:2961"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0011.wav",
+          "max_score": 0.5710065364837646,
+          "source_id": "librispeech:6829"
+        }
+      ],
+      "triggers": [
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/1995_1826_1995-1826-0014.wav",
+          "max_score": 0.7001684308052063,
+          "source_id": "librispeech:1995"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/1995_1826_1995-1826-0018.wav",
+          "max_score": 0.691779613494873,
+          "source_id": "librispeech:1995"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/1995_1826_1995-1826-0019.wav",
+          "max_score": 0.5478275418281555,
+          "source_id": "librispeech:1995"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/1995_1837_1995-1837-0011.wav",
+          "max_score": 0.5419624447822571,
+          "source_id": "librispeech:1995"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/260_123286_260-123286-0009.wav",
+          "max_score": 0.5192784667015076,
+          "source_id": "librispeech:260"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/260_123288_260-123288-0005.wav",
+          "max_score": 0.8315505981445312,
+          "source_id": "librispeech:260"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/260_123288_260-123288-0014.wav",
+          "max_score": 0.7207098007202148,
+          "source_id": "librispeech:260"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/260_123440_260-123440-0018.wav",
+          "max_score": 0.7960156202316284,
+          "source_id": "librispeech:260"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/2961_961_2961-961-0009.wav",
+          "max_score": 0.6737546324729919,
+          "source_id": "librispeech:2961"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0011.wav",
+          "max_score": 0.5710065364837646,
+          "source_id": "librispeech:6829"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0026.wav",
+          "max_score": 0.7492873668670654,
+          "source_id": "librispeech:6829"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0031.wav",
+          "max_score": 0.6764693856239319,
+          "source_id": "librispeech:6829"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0032.wav",
+          "max_score": 0.5568752288818359,
+          "source_id": "librispeech:6829"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0033.wav",
+          "max_score": 0.501548171043396,
+          "source_id": "librispeech:6829"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/8224_274384_8224-274384-0000.wav",
+          "max_score": 0.7826845049858093,
+          "source_id": "librispeech:8224"
+        },
+        {
+          "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/8230_279154_8230-279154-0007.wav",
+          "max_score": 0.5240753293037415,
+          "source_id": "librispeech:8230"
+        }
+      ]
+    }
+  },
+  "total_triggers": 16,
+  "top_triggers_overall": [
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/260_123288_260-123288-0005.wav",
+      "max_score": 0.8315505981445312,
+      "source_id": "librispeech:260"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/260_123440_260-123440-0018.wav",
+      "max_score": 0.7960156202316284,
+      "source_id": "librispeech:260"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/8224_274384_8224-274384-0000.wav",
+      "max_score": 0.7826845049858093,
+      "source_id": "librispeech:8224"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0026.wav",
+      "max_score": 0.7492873668670654,
+      "source_id": "librispeech:6829"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/260_123288_260-123288-0014.wav",
+      "max_score": 0.7207098007202148,
+      "source_id": "librispeech:260"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/1995_1826_1995-1826-0014.wav",
+      "max_score": 0.7001684308052063,
+      "source_id": "librispeech:1995"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/1995_1826_1995-1826-0018.wav",
+      "max_score": 0.691779613494873,
+      "source_id": "librispeech:1995"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0031.wav",
+      "max_score": 0.6764693856239319,
+      "source_id": "librispeech:6829"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/2961_961_2961-961-0009.wav",
+      "max_score": 0.6737546324729919,
+      "source_id": "librispeech:2961"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0011.wav",
+      "max_score": 0.5710065364837646,
+      "source_id": "librispeech:6829"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0032.wav",
+      "max_score": 0.5568752288818359,
+      "source_id": "librispeech:6829"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/1995_1826_1995-1826-0019.wav",
+      "max_score": 0.5478275418281555,
+      "source_id": "librispeech:1995"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/1995_1837_1995-1837-0011.wav",
+      "max_score": 0.5419624447822571,
+      "source_id": "librispeech:1995"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/8230_279154_8230-279154-0007.wav",
+      "max_score": 0.5240753293037415,
+      "source_id": "librispeech:8230"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/260_123286_260-123286-0009.wav",
+      "max_score": 0.5192784667015076,
+      "source_id": "librispeech:260"
+    },
+    {
+      "path": "/workspace/tars/training/hey_tars/datasets/raw/negative/librispeech/test/6829_68771_6829-68771-0033.wav",
+      "max_score": 0.501548171043396,
+      "source_id": "librispeech:6829"
+    }
+  ]
+}

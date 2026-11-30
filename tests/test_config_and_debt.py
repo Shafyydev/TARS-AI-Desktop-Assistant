@@ -69,7 +69,10 @@ class TestConfigWiringAndTechDebt(unittest.TestCase):
         orch.llm = _FakeLLM(provider=None, model=None)
         orch.llm.provider = "groq"
 
-        with patch(
+        with patch.dict(os.environ, {"TARS_DISABLE_PROVIDER_FAILOVER": "0"}, clear=False), patch(
+            "core.config_loader.get_llm_settings",
+            return_value={"routing": {"fallback_policy": "configured"}},
+        ), patch(
             "core.llm_provider._load_llm_settings",
             return_value={
                 "provider": "groq",

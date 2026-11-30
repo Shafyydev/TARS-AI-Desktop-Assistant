@@ -1406,3 +1406,136 @@ Full Desktop Autonomy & Intelligence Assessment:
 | 2026-11-29 | Stage 3 Planning | Created TARS_MEMORY_RELIABILITY_ROADMAP.md (planning only). Identified 11 reliability gaps (2 High, 5 Medium, 4 Low). No code or DB changes. | Prepare Stage 3 memory reliability remediation plan | TARS_MEMORY_RELIABILITY_ROADMAP.md, TARS_MASTER_CONTEXT.md | Documentation only | N/A (planning) | *Stage 3 planning commit* | checkpoint/before-stage1-security | Verified (docs only) |
 | 2026-11-29 | Stage M1: SQLite Crash Safety | Implemented explicit BEGIN IMMEDIATE transactions with rollback in core/memory.py MemoryStore via _transaction() context manager; set isolation_level=None for autocommit control; refactored all write paths. Added tests/test_memory_m1.py (7 tests). | Atomic transaction safety for memory writes | core/memory.py, tests/test_memory_m1.py, TARS_MASTER_CONTEXT.md | Memory write atomicity improved | 312/312 PASS | *M1 commit* | checkpoint/before-stage1-security | Verified (automated) |
 | 2026-11-29 | Stage M2 Planning | Created TARS_MEMORY_M2_MIGRATION_PLAN.md (planning only). Identified 7 migration gaps. Proposed version-gated, transactional, idempotent migration architecture. No code or DB changes. | Prepare Stage M2 schema migration plan | TARS_MEMORY_M2_MIGRATION_PLAN.md, TARS_MASTER_CONTEXT.md | Documentation only | N/A (planning) | *M2 planning commit* | checkpoint/before-stage1-security | Verified (docs only) |
+| 2026-11-29 | Stage M2: Schema Migration | Implemented version-gated migrations in core/memory.py: _read_schema_version, _migrate 0->1/1->2/2->3, _validate_schema, UnsupportedSchemaVersion. Idempotent init, atomic per-step transactions, fail-closed on unknown future version. Added tests/test_memory_m2.py (10 tests). | Safe schema migration architecture | core/memory.py, tests/test_memory_m2.py, TARS_MASTER_CONTEXT.md | Schema versioning and migration implemented | 322/322 PASS | 36e2d1b | checkpoint/before-stage1-security | Verified (automated) |
+| 2026-11-29 | Stage M3 Planning | Created TARS_MEMORY_M3_ROADMAP.md (planning only). Identified 9 lifecycle/WAL risks (2 High, 4 Medium, 3 Low). Proposed connection lifecycle, checkpoint, and reopen architecture. No code or DB changes. | Prepare Stage M3 connection lifecycle plan | TARS_MEMORY_M3_ROADMAP.md, TARS_MASTER_CONTEXT.md | Documentation only | N/A (planning) | *M3 planning commit* | checkpoint/before-stage1-security | Verified (docs only) |
+| 2026-11-29 | Stage M3: Connection Lifecycle & WAL | Implemented use-after-close guard, reopen, idempotent close with WAL checkpoint, checkpoint(), wal_size(), atexit registration in core/memory.py. Added tests/test_memory_m3.py (13 tests). | Connection lifecycle and WAL management | core/memory.py, tests/test_memory_m3.py, TARS_MASTER_CONTEXT.md | Memory connection lifecycle hardened | 335/335 PASS | bc707e4 | checkpoint/before-stage1-security | Verified (automated) |
+| 2026-11-29 | Stage M4 Planning | Created TARS_MEMORY_M4_ROADMAP.md (planning only). Identified 10 data-integrity gaps (2 High, 4 Medium, 4 Low). Proposed defensive deserialization, input validation, indexes, integrity reporting, backup. No code or DB changes. | Prepare Stage M4 data integrity plan | TARS_MEMORY_M4_ROADMAP.md, TARS_MASTER_CONTEXT.md | Documentation only | N/A (planning) | *M4 planning commit* | checkpoint/before-stage1-security | Verified (docs only) |
+| 2026-11-29 | Stage M4: Data Integrity | Implemented defensive deserialization, input validation, indexes, integrity_report, export_backup, clear_history confirm guard, search_history pagination. Added tests/test_memory_m4.py (16 tests). | Data integrity hardening | core/memory.py, tests/test_memory_m4.py, TARS_MASTER_CONTEXT.md | Memory data integrity improved | 351/351 PASS | f20a96d | checkpoint/before-stage1-security | Verified (automated) |
+| 2026-11-29 | Stage M5 Planning | Created TARS_MEMORY_M5_ROADMAP.md (planning only). Identified 12 gaps (3 High, 5 Medium, 4 Low). Proposed complete backup/restore, path security, retrieval quality, integrity improvements. No code or DB changes. | Prepare Stage M5 backup/restore and retrieval plan | TARS_MEMORY_M5_ROADMAP.md, TARS_MASTER_CONTEXT.md | Documentation only | N/A (planning) | d214bba | checkpoint/before-stage1-security | Verified (docs only) |
+| 2026-11-29 | Stage M5: Backup/Restore & Retrieval | Implemented full 5-table backup with metadata, atomic write, path validation, restore_backup (transactional), detect_corrupt_records, fixed search_history pagination/dedup. Added tests/test_memory_m5.py (17 tests). | Backup/restore and retrieval quality | core/memory.py, tests/test_memory_m5.py, TARS_MASTER_CONTEXT.md | Memory backup/restore and retrieval improved | 368/368 PASS | 5d3436e | checkpoint/before-stage1-security | Verified (automated) |
+| 2026-11-29 | M5 Independent Acceptance | Independently verified 5d3436e and 0de7e46. 17/17 targeted + 368/368 full regression PASS. Backup (5 tables + metadata + atomic write + path traversal guard), transactional restore, corrupt-record detection, pagination/dedup all verified. Residual: symlink traversal not guarded, backup excludes nothing now (all 5), over-dedup possible, no genuine FS-failure test, no FK constraints. | M5 acceptance audit | core/memory.py, tests/test_memory_m5.py, TARS_MASTER_CONTEXT.md | M5 accepted with limitations | 368/368 PASS | 5d3436e | checkpoint/before-stage1-security | ACCEPT WITH LIMITATIONS (automated) |
+| 2026-11-29 | M5 Remediation | Fixed symlink/path traversal (Path.resolve + parts check), restore column compatibility validation, dedup by stable identity (timestamp,role,content), atomic write failure test, fs-failure atomicity test. Added tests/test_memory_m5_remediation.py (6 tests). | M5 remediation pass | core/memory.py, tests/test_memory_m5_remediation.py, TARS_MASTER_CONTEXT.md | M5 remediation complete | 374/374 PASS | 06e7675 | checkpoint/before-m5-remediation | Verified (automated) |
+| 2026-11-29 | M5 Remediation Independent Audit | Independently verified 06e7675 and f74b645. 23/23 targeted + 374/374 full regression PASS. Path traversal, restore compat, dedup, fs-failure atomicity all verified. Residual: symlink resolution partial (is_symlink + parts check, no allowed-root policy), no FK constraints, no genuine FS-failure test, over-dedup low risk. | M5 remediation acceptance audit | core/memory.py, tests/test_memory_m5_remediation.py, TARS_MASTER_CONTEXT.md | M5 remediation accepted with limitations | 374/374 PASS | 06e7675 | checkpoint/before-m5-remediation | ACCEPT WITH LIMITATIONS (automated) |
+| 2026-11-29 | M5 Allowed-Root Remediation | Added allowed_root containment to export_backup/restore_backup (Path.resolve + relative_to check), symlink rejection, intermediate escape test. Added tests/test_m5_allowed_root.py (4 tests). | M5 path security hardening | core/memory.py, tests/test_m5_allowed_root.py, TARS_MASTER_CONTEXT.md | Path containment enforced | 378/378 PASS | d1c51a7 | checkpoint/before-m5-remediation-2 | Verified (automated) |
+| 2026-11-29 | M1-M5 Final Independent Acceptance | Independently verified M1-M5. Memory tests 7+10+13+16+17+6+4 = 73 dedicated memory tests. Full regression 378/378 PASS (92.942s). Backup/restore path security, symlink containment, atomicity, rollback, schema compat all verified. Existing DBs untouched. Provider routing, cost guards unchanged. | Final M1-M5 acceptance audit | core/memory.py, tests/*, TARS_MASTER_CONTEXT.md | M1-M5 accepted with documented limitations | 378/378 PASS | ca8a39f | checkpoint/before-m5-remediation-2 | ACCEPT WITH LIMITATIONS (automated) |
+| 2026-11-29 | M6 Planning | Created TARS_MEMORY_M6_ROADMAP.md (planning only). M1-M5 formally accepted with documented limitations. No implementation. | Prepare M6 full regression and production-readiness validation plan | TARS_MEMORY_M6_ROADMAP.md, TARS_MASTER_CONTEXT.md | Documentation only | N/A (planning) | fa62051 | checkpoint/before-m5-remediation-2 | Verified (docs only) |
+| 2026-11-29 | M6 Final Acceptance | Created TARS_M6_FINAL_ACCEPTANCE_REPORT.md. Full regression 378/378 PASS. 73 memory tests PASS. Backup/restore round-trip verified. Integrity check ok. M1-M6 programme complete. | M6 final acceptance and production-readiness | TARS_M6_FINAL_ACCEPTANCE_REPORT.md, TARS_MASTER_CONTEXT.md | M1-M6 accepted with documented limitations | 378/378 PASS | b61ddff | checkpoint/before-m6 | PASS (automated) |
+| 2026-11-29 | Operational Readiness Planning | Created TARS_OPERATIONAL_READINESS_ROADMAP.md (planning only). Identified 6 operational blockers with execution order, user-side vs code changes, acceptance criteria, dependencies. No code or config changes. | Prepare operational readiness validation plan | TARS_OPERATIONAL_READINESS_ROADMAP.md, TARS_MASTER_CONTEXT.md | Documentation only | N/A (planning) | 2531ad4 | checkpoint/before-m6 | Verified (docs only) |
+| 2026-11-29 | Ops Phase 1 Verification | Verified 6 operational blockers. Git remote already correct (fetch/push succeed). OAuth scope verified clean (no duplicate auth). Tesseract gracefully degrades. Calendar API external. Desktop/Porcupine unchanged. No code modified. | Operational readiness Phase 1 verification | TARS_OPERATIONAL_READINESS_ROADMAP.md, TARS_MASTER_CONTEXT.md | Documentation only | N/A | 1c8d81c | checkpoint/before-ops-phase1 | Verified (docs only) |
+| 2026-11-29 | Tesseract OCR Integration | Added pytesseract>=0.3.10 to requirements.txt. Improved _ocr_find_element in tools/whatsapp_desktop.py to discover Tesseract in common install paths (C:\\Program Files\\Tesseract-OCR) when not on PATH. Graceful degradation preserved. No new tests (OCR path not unit-tested; live validation requires Tesseract binary). | Tesseract OCR availability and discovery | tools/whatsapp_desktop.py, requirements.txt, TARS_MASTER_CONTEXT.md | OCR discovery improved | 378/378 PASS | dbee6ad | checkpoint/before-ops-phase1 | Verified (automated import + full suite) |
+| 2026-11-29 | openWakeWord Integration | Implemented openWakeWord backend in core/wake_word.py (free, no Picovoice key). Default model hey_jarvis_v0.1. Configurable via TARS_WAKE_WORD_MODEL. Added openwakeword and onnxruntime to requirements.txt. Manual activation preserved. Detection tested on silence (no false activation). Custom Hey TARS model requires training. | Free wake-word detection | core/wake_word.py, requirements.txt, tests/test_phase2.py, TARS_MASTER_CONTEXT.md | Wake-word engine openWakeWord integrated | 378/378 PASS | 6e9ffcb | checkpoint/before-ops-phase1 | Verified (automated, silence test) |
+| 2026-11-29 | Hey TARS Training Pipeline | Created hey_tars_training.ipynb (Colab notebook) and TARS_HEY_TARS_TRAINING_SETUP.md. Automates Piper TTS sample generation, negative dataset download, training, ONNX export. Custom Hey TARS model requires user to run notebook. No code changes. | Free openWakeWord custom model training | hey_tars_training.ipynb, TARS_HEY_TARS_TRAINING_SETUP.md, TARS_MASTER_CONTEXT.md | Documentation + training pipeline | N/A | fc4586f | checkpoint/before-ops-phase1 | Verified (docs only) |
+| 2026-11-29 | Notebook JSON Fix | Fixed hey_tars_training.ipynb serialization: replaced Python None with JSON null. Validated with python -m json.tool and nbformat. 8 cells intact. | Notebook Colab compatibility fix | hey_tars_training.ipynb, TARS_MASTER_CONTEXT.md | JSON serialization corrected | N/A | 936a876 | checkpoint/before-ops-phase1 | Verified (json.tool + nbformat) |
+| 2026-11-29 | Notebook Training Pipeline Fix | Replaced placeholder notebook with full openWakeWord training pipeline (22 cells: env setup, data download, Piper TTS, augmentation, training, ONNX export). Verified with json.tool and nbformat. No code changes. | Complete training workflow in notebook | hey_tars_training.ipynb, TARS_HEY_TARS_TRAINING_SETUP.md, TARS_MASTER_CONTEXT.md | Training pipeline complete | N/A | 814ee5b | checkpoint/before-ops-phase1 | Verified (json.tool + nbformat) |
+| 2026-11-29 | Notebook Python Compatibility Fix | Relaxed hard-stop Python version guard to soft warning. Made tensorflow-cpu optional (>=2.16.0, fallback echo). Guarded TFLite conversion in try/except. ONNX model still produced without TensorFlow. Verified json.tool + nbformat. | Python 3.13 compatibility for Colab | hey_tars_training.ipynb, TARS_MASTER_CONTEXT.md | Notebook compatible with Python 3.13 | N/A | ceff403 | checkpoint/before-ops-phase1 | Verified (json.tool + nbformat) |
+
+---
+
+## 3. OpenWakeWord "Hey TARS" Training Pipeline — Session Update (2026-11-30)
+
+### 3.1 Objective
+Train a custom openWakeWord model for "Hey TARS" via Docker/CI with real datasets, moving from a broken pipeline to a learning model.
+
+### 3.2 Key Milestones
+
+| Run | Result |
+|---|---|
+| 46410187774 | FAILED — Piper voice persistence (`/tmp/piper_voices/` ephemeral across containers) |
+| 46413461485 | In progress during fixes; build + acquisition |
+| 46428804089 | Full pipeline SUCCESS (build, acquire, preflight, generate 240, manifest, validate, stage, train, evaluate, upload) |
+| 46436433248 | max_negative_weight 1500?200 experiment; still collapsed (recall 0) |
+| 46441231692 | target_fp 0.2?1000 (disable doubling); still collapsed |
+| 46446431668 | **BEST BASELINE** — neutralized weight ramp (constant 1): recall 1.0, FPR 10.06/hr, precision 0.724, F1 0.84, pos mean 0.908, neg mean 0.046 |
+| 46452783553 | False-positive diagnostic: 16 triggers, all from LibriSpeech speech (speakers 260, 6829, 1995, 8224, 2961, 8230); MUSAN 0 triggers |
+| 46460324972 | Hard-negative oversampling experiment — REGRESSED (FPR 27.03/hr, precision 0.494, F1 0.661). Rejected. |
+| 46473529370 | Regularization (weight decay 1e-4) experiment — REGRESSED (FPR 23.26/hr, precision 0.532, F1 0.694). Reverted. |
+
+### 3.3 Commits (feat/bedrock-claude)
+- `a7df45d` — Piper voice persistence: idempotency, preflight (verify_piper_voices.py), merge script, config-file validation
+- `0239b8e` — positive_clips path resolution + training.log permission (tee inside container)
+- `40b459d` — evaluate held-out filter + evaluation.log permission
+- `3231a78` — max_negative_weight 1500?200
+- `bd31934` — target_fp 0.2?1000 (disable doubling)
+- `354e794` — neutralize negative-weight ramp (constant weight 1) — **the fix that worked**
+- `5f12baf` — speaker-aware hard-negative mining (mine_hard_negatives.py + baseline analysis)
+- `d2d64cf` — false-positive diagnostic (analyze_false_positives.py)
+- `5622738` ? `3a23346` — weight decay experiment + revert
+
+### 3.4 Root cause of model collapse
+OpenWakeWord's `auto_train` ramps negative weights from 1 to `max_negative_weight` (1500) over training steps, then doubles if FPR > 0.2. This suppressed positive learning, collapsing output to ~0.057 for all inputs. Neutralizing the ramp to constant weight 1 restored learning (pos mean 0.908 vs neg mean 0.046).
+
+### 3.5 Best baseline (run 46446431668)
+- Recall @0.5: 1.0
+- FPR: 10.06/hr
+- Precision: 0.724
+- F1: 0.84
+- Training accuracy: 97.7%, recall 71.4%
+
+### 3.6 False-positive diagnosis (run 46452783553)
+- MUSAN noise: 0 triggers
+- LibriSpeech speech: 16/367 clips (speakers 260, 6829, 1995, 8224, 2961, 8230)
+
+### 3.7 Failed experiments
+- Hard-negative oversampling (46460324972): FPR 27.03/hr (worse). Rejected.
+- Weight decay 1e-4 (46473529370): FPR 23.26/hr (worse). Reverted.
+
+### 3.8 Stop condition
+Regularization did not improve. No further experiments launched. Baseline preserved. No TARS integration. No PR opened. Branch `feat/bedrock-claude` not merged to main.
+
+### 3.9 Remaining blocker
+False activations are speech-similarity driven. Candidate next directions: (a) increase positive diversity, (b) larger model/more steps, (c) targeted hard negatives without oversampling. Do not lower detection threshold to manufacture recall.
+
+---
+
+## 4. Rank 1 Wake-Word Remediation & PR #3 CI Test Fix Cycle (2026-12-01)
+
+### 4.1 Branch & Pull Request Context
+- Branch: `feat/bedrock-claude`
+- PR #3: `https://github.com/Shafyydev/TARS-AI-Desktop-Assistant/pull/3` targeting default repository branch `master` (open, unmerged).
+- Preserved existing baseline artifacts (`training/hey_tars/datasets/metadata/baseline_false_positive_analysis.json`, run `46446431668`), runtime configuration (`core/wake_word.py`, `config/settings.yaml`), untracked workspace files, and `stash@{0}`.
+
+### 4.2 Root Causes of the 5 PR #3 CI Failures (All Pre-Existing on `origin/master`)
+Comparing `origin/master..5719fdc` confirmed zero diff in any of the affected source or test files prior to `56ac026`:
+
+1. `tests.test_config_and_debt.TestConfigWiringAndTechDebt.test_02_orchestrator_wires_fallback_models_from_settings`:
+   - `.github/workflows/ci.yml` sets `TARS_DISABLE_PROVIDER_FAILOVER="1"`, causing `core/orchestrator.py` (`_get_fallback_providers`) to short-circuit and return `[]`. The test did not reset `TARS_DISABLE_PROVIDER_FAILOVER` or isolate `core.config_loader.get_llm_settings`.
+2. `tests.test_tools.TestTARS.test_resolve_system_target`:
+   - Hardcoded assertion relying on local developer directory `D:\codehub` (`"codehub"`, `"code hub folder"`), which does not exist on GitHub Actions `windows-latest` (`D:\a\TARS-AI-Desktop-Assistant\TARS-AI-Desktop-Assistant`).
+3. `tests.test_tools.TestTARS.test_drive_and_folder_navigation`:
+   - Invoked `open_folder` against the same missing `codehub` directory on CI.
+4. `tests.test_enhancements.TestFemaleSingleVoiceSpeaker.test_current_voice_state_reports_pygame_envelope_and_resets_on_stop`:
+   - On headless CI with no audio output device, `VoiceSpeaker._init_pygame()` sets `_pygame_initialized = False`. `current_voice_state()` gates `pygame.mixer.music.get_pos()` behind `self._pygame_initialized`, so the mocked `get_pos(70)` call was skipped and fell back to `elap = 0.0` (`0.1` instead of `0.92`).
+5. `tests.test_enhancements.TestFemaleSingleVoiceSpeaker.test_neural_speak_with_listener_does_not_self_barge_in_by_default`:
+   - Two interacting defects: (a) `tests/test_interaction_tools.py` (`test_smart_click_first_result`) did not mock `tools.interaction_tools.browser.browser_click_first_result`, causing real `sync_playwright().start()` execution that leaked an active `<ProactorEventLoop running=True>` on the main thread; (b) in headless CI without `.env` `ELEVENLABS_API_KEY`, `VoiceSpeaker._synthesize_to_file()` reached Edge-TTS and called `loop.run_until_complete(...)` on the main thread, raising `RuntimeError: Cannot run the event loop while another loop is running`, leaving `AsyncMockMixin._execute_mock_call` unawaited, and falling back away from `_play_audio_pygame`.
+
+### 4.3 Microphone Warning Loop & Additional Hardening
+- `core/voice_listener.py`: Added process-level unavailable-device probe cache (`_MIC_PROBE_LOCK`, `_MIC_UNAVAILABLE_STATE`) plus `TARS_DISABLE_MIC` support so headless CI without input devices probes and warns at most once instead of repeating `No Default Input Device Available` probes across dozens of instances. Preserved `_init_audio()` 0-arg signature; `reinit_microphone()` clears the cache and forces a fresh hardware probe so real desktop microphone recovery continues to work.
+- `main.py`: Guarded the voice loop when `status == "Microphone not initialized"` to exit cleanly in headless/non-TTY environments or switch to typed mode instead of spinning in a 50ms retry loop.
+- `tests/test_phase9_to_11_hardening.py`: Stabilized `test_01_voice_listener_and_speaker_health_checks_and_reinit` locally across openWakeWord installations by mocking `openwakeword.model.Model` failure inside the uninitialized assertion block, and added regression tests `test_05_voice_listener_headless_mic_dedup_and_reinit_recovery` and `test_06_voice_speaker_synthesizes_cleanly_inside_running_event_loop`.
+
+### 4.4 Commits on `feat/bedrock-claude`
+- `29bc4b4` - `fix(wake-word): remediate dataset leakage, windowing, reproducibility, and evaluation`
+- `8eccfd1` - `ci(wake-word): wire voice-disjoint Rank 1 pipeline on manual dispatch only`
+- `5719fdc` - `test(wake-word): add Rank 1 remediation regression test suite`
+- `56ac026` - `fix(ci): resolve 5 CI test failures and headless voice/browser leaks`
+
+### 4.5 Verified Test Results
+- Startup config validator: `validate_startup_config()` -> `valid=True`, `errors=[]`.
+- Previously failing 5 tests run individually: `Ran 5 tests in 3.503s - OK` (`0` failures, `0` errors, `0` skipped).
+- Full CI regression suite (14 modules, including 2 new regression guards): `Ran 255 tests in 87.144s - OK` (`0` failures, `0` errors, `0` skipped; `RUNNING_LOOP_AFTER_CI_SUITE: None`).
+- Wake-word pipeline suite (`test_hey_tars_*.py`): `Ran 18 tests in 14.607s - OK` (`0` failures, `0` errors, `0` skipped).
+
+### 4.6 Remaining Tasks
+- Verify remote GitHub Actions `TARS Regression CI` green pass on PR #3 after push.
+- Await explicit user review before merging PR #3 into `master` or manually dispatching `Hey TARS Experimental Training` with Rank 1 fixes.
+- Future wake-word milestones: collect real human spoken positives and calibrate thresholds against real microphone hardware before any runtime integration into `core/wake_word.py` / `config/settings.yaml`.
+
+
+### 4.7 Continuation Verification (2026-12-01)
+- Fresh checkout used because the continuation workspace had no pre-existing repository checkout. Branch eat/bedrock-claude exactly matched origin/feat/bedrock-claude at 8e97cd4; working tree was clean before local verification.
+- PR #3 remains open and targets master. GitHub Actions run 46492558019, job 142108727213 (
+egression-windows) completed SUCCESS. PR merge state is CLEAN; do not merge without explicit user approval.
+- The local Python installation had a third-party regular 	ests package that shadowed this repository's package-less 	ests/ directory. The equivalent test bodies were therefore run from 	ests/ with the repository on PYTHONPATH, rather than treating the resulting collection-only ModuleNotFoundError as a product failure.
+- Wake-word tests were rerun: 	est_hey_tars_dataset_tools, 	est_hey_tars_positive_dataset_tools, 	est_hey_tars_rank1_remediation, and 	est_hey_tars_training_tools -> 18/18 PASS in 24.412s.
+- The 14-module regression group completed locally as 255 tests in 339.887s; 2 failures and 2 errors. This does not supersede the green Windows CI result. Exact local-only findings requiring separate reproduction in a controlled CI-like environment: 	est_priority4_to_6_autonomy.test_01_autonomous_coding_debug_replan_reruns_verification_tests_in_temp_git_repo failed when nested git init exited 128; 	est_agent_acceptance.test_acceptance_c_filesystem_navigation and 	est_tools.test_compound_filesystem_orchestration returned unsuccessful live filesystem-navigation results; and 	est_agent_acceptance.test_acceptance_f_contextual_follow_up reached an existing UnboundLocalError for primary_supports_vision in core/orchestrator.py:1558 under this machine's provider configuration.
+- Decision: no source/test assertions were weakened and no unrelated remediation was committed. The existing CI/headless fixes remain in 56ac026; the recorded handoff state remains in 8e97cd4. Next action is user review of PR #3, or a separately scoped reproduction/fix for the four local-only outcomes if they can be reproduced on windows-latest.

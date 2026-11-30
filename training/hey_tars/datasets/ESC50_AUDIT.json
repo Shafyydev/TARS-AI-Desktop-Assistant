@@ -1,0 +1,43 @@
+{
+  "manifest": "C:\\Users\\acer\\TARS-AI-Desktop-Assistant\\training\\hey_tars\\datasets\\metadata\\esc50_manifest.json",
+  "baseline_commit": "348160a",
+  "dataset_name": "esc50_environmental_negatives",
+  "version": "1.0.0",
+  "license": "CC BY-NC 3.0",
+  "total_clips": 2000,
+  "total_duration_seconds": 10000.0,
+  "total_duration_hours": 2.7777777777777777,
+  "split_stats": {
+    "train": {
+      "clips": 1200,
+      "duration_seconds": 6000.0
+    },
+    "validation": {
+      "clips": 400,
+      "duration_seconds": 2000.0
+    },
+    "test": {
+      "clips": 400,
+      "duration_seconds": 2000.0
+    }
+  },
+  "category_count": 1,
+  "category_stats": {
+    "unknown": {
+      "train": {
+        "clips": 1200,
+        "duration_seconds": 6000.0
+      },
+      "validation": {
+        "clips": 400,
+        "duration_seconds": 2000.0
+      },
+      "test": {
+        "clips": 400,
+        "duration_seconds": 2000.0
+      }
+    }
+  },
+  "errors": [],
+  "validation_passed": true
+}

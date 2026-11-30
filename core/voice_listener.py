@@ -14,6 +14,9 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from core.wake_word import WakeWordDetector
 
 
+_MIC_PROBE_LOCK = threading.Lock()
+_MIC_UNAVAILABLE_STATE: Dict[str, Any] = {"reason": None, "warned": False}
+
 _WHISPER_HALLUCINATIONS = frozenset({
     "thank you",
     "thank you.",
@@ -169,11 +172,26 @@ class VoiceListener:
         self.whisper_model_name = os.getenv("TARS_STT_MODEL", "base").strip()
         self.last_active_time = 0.0
         self.active_dialogue_window_sec = 30.0
+        self._force_mic_probe = False
         self.wake_detector = WakeWordDetector(mic_index=self.mic_index)
         self._init_audio()
 
     def _init_audio(self) -> None:
         """Initializes speech_recognition cleanly, suppressing Python 3.13 stdlib warnings."""
+        if os.getenv("TARS_DISABLE_MIC", "").strip().lower() in {"1", "true", "yes"}:
+            self._recognizer = None
+            self._microphone = None
+            return
+
+        force_probe = bool(getattr(self, "_force_mic_probe", False))
+        self._force_mic_probe = False
+        if not force_probe and self.mic_index is None:
+            with _MIC_PROBE_LOCK:
+                if _MIC_UNAVAILABLE_STATE["reason"] is not None:
+                    self._recognizer = None
+                    self._microphone = None
+                    return
+
         try:
             with warnings.catch_warnings():
                 warnings.filterwarnings("ignore", category=DeprecationWarning)
@@ -193,14 +211,30 @@ class VoiceListener:
                 self._recognizer.dynamic_energy_ratio = 1.6
 
                 self._microphone = sr.Microphone(device_index=self.mic_index)
+                if self.mic_index is None:
+                    with _MIC_PROBE_LOCK:
+                        _MIC_UNAVAILABLE_STATE["reason"] = None
+                        _MIC_UNAVAILABLE_STATE["warned"] = False
         except Exception as e:
-            print(f"[Listener] Warning: Microphone init failed: {e}")
+            msg = str(e)
+            should_warn = True
+            if self.mic_index is None:
+                with _MIC_PROBE_LOCK:
+                    should_warn = force_probe or not _MIC_UNAVAILABLE_STATE["warned"]
+                    _MIC_UNAVAILABLE_STATE["reason"] = msg
+                    _MIC_UNAVAILABLE_STATE["warned"] = True
+            if should_warn:
+                print(f"[Listener] Warning: Microphone init failed: {msg}")
             self._recognizer = None
             self._microphone = None
 
     def reinit_microphone(self) -> bool:
         """Attempts safe audio stream teardown and re-initialization after device disconnects."""
         self.close_stream()
+        if self.mic_index is None:
+            with _MIC_PROBE_LOCK:
+                _MIC_UNAVAILABLE_STATE["reason"] = None
+        self._force_mic_probe = True
         self._init_audio()
         return self._microphone is not None and self._recognizer is not None
 

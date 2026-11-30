@@ -419,6 +419,13 @@ def main() -> None:
                             getattr(listener, "energy_threshold", "?")
                         ))
 
+                        if status == "Microphone not initialized":
+                            if os.getenv("CI") or os.getenv("GITHUB_ACTIONS") or not sys.stdin or not sys.stdin.isatty():
+                                console.print("[yellow]Microphone unavailable in headless/non-interactive environment; exiting voice loop.[/yellow]")
+                                break
+                            console.print("[yellow]Microphone unavailable; switching to typed command mode.[/yellow]")
+                            voice_mode = False
+                            continue
                         if status == "unrecognized":
                             console.print("[dim yellow]⚡ Audio detected, but speech was unclear. Try speaking slightly closer.[/dim yellow]")
                             continue

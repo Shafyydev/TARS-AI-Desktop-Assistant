@@ -34,15 +34,37 @@ class WakeWordDetector:
         self.pa = None
         self.audio_stream = None
         self.engine_name = "none"
+        self.oww_model = None
+        self.oww_model_name = None
+        self.oww_threshold = float(os.getenv("TARS_WAKE_THRESHOLD", "0.5"))
 
         self._init_engine()
 
     def _init_engine(self) -> None:
-        """Initializes Porcupine when a valid key and keyword are configured."""
+        """Initializes openWakeWord (free) or Porcupine (if key available)."""
+        # Prefer openWakeWord (free, no API key) when available.
+        model_path = os.getenv("TARS_WAKE_WORD_MODEL")
+        try:
+            import openwakeword
+            from openwakeword.model import Model
+            if model_path:
+                self.oww_model = Model(wakeword_models=[model_path])
+            else:
+                # Default to bundled hey_jarvis model for infrastructure testing.
+                # A custom "Hey TARS" model must be trained/provided via TARS_WAKE_WORD_MODEL.
+                self.oww_model = Model(wakeword_models=["hey_jarvis_v0.1"])
+            self.oww_model_name = list(self.oww_model.models.keys())[0] if self.oww_model.models else None
+            self.engine_name = "openwakeword"
+            logger.info(f"openWakeWord engine initialized with model: {self.oww_model_name}")
+            return
+        except Exception as e:
+            logger.warning(f"openWakeWord initialization failed: {e}. Trying Porcupine.")
+            self.oww_model = None
+
+        # Fallback to Porcupine if a valid key is configured.
         if self.access_key and self.access_key != "your_picovoice_access_key_here":
             try:
                 import pvporcupine
-                # Verify requested keywords against built-in or keyword paths
                 valid_keywords = []
                 for kw in self.keywords:
                     if kw.lower() in pvporcupine.KEYWORDS:
@@ -64,16 +86,22 @@ class WakeWordDetector:
                 logger.info(f"Porcupine wake-word engine initialized with keywords: {valid_keywords or self.keyword_paths}")
                 return
             except Exception as e:
-                logger.warning(f"Porcupine initialization failed: {e}. Falling back to acoustic VAD.")
+                logger.warning(f"Porcupine initialization failed: {e}. Falling back to unavailable.")
 
-        # Energy/VAD can only detect sound, not a wake word.  Do not present it as
-        # wake-word detection or use it to activate the assistant.
         self.porcupine = None
         self.engine_name = "unavailable"
 
     def is_porcupine_active(self) -> bool:
         """Returns True if the dedicated Porcupine engine is active."""
         return self.porcupine is not None
+
+    def is_openwakeword_active(self) -> bool:
+        """Returns True if the openWakeWord engine is active."""
+        return self.oww_model is not None
+
+    def is_wake_word_active(self) -> bool:
+        """Returns True if any wake-word engine is active."""
+        return self.oww_model is not None or self.porcupine is not None
 
     def start_stream(self) -> bool:
         """Opens PyAudio input stream matching engine sample rate and frame size."""
@@ -84,8 +112,15 @@ class WakeWordDetector:
             import pyaudio
             self.pa = pyaudio.PyAudio()
 
-            sample_rate = self.porcupine.sample_rate if self.porcupine else 16000
-            frame_length = self.porcupine.frame_length if self.porcupine else 512
+            sample_rate = 16000
+            frame_length = 1280
+
+            if self.porcupine:
+                sample_rate = self.porcupine.sample_rate
+                frame_length = self.porcupine.frame_length
+            elif self.oww_model:
+                sample_rate = 16000
+                frame_length = 1280
 
             stream_kwargs = {
                 "rate": sample_rate,
@@ -130,7 +165,12 @@ class WakeWordDetector:
             return False
 
         start_time = time.time()
-        frame_length = self.porcupine.frame_length if self.porcupine else 512
+        if self.porcupine:
+            frame_length = self.porcupine.frame_length
+        elif self.oww_model:
+            frame_length = 1280
+        else:
+            frame_length = 512
 
         try:
             while True:
@@ -143,17 +183,22 @@ class WakeWordDetector:
 
                 pcm = struct.unpack_from(f"{frame_length}h", pcm_bytes)
 
-                if self.porcupine:
+                if self.oww_model is not None:
+                    import numpy as np
+                    audio = np.array(pcm, dtype=np.int16)
+                    prediction = self.oww_model.predict(audio)
+                    score = prediction.get(self.oww_model_name, 0.0) if isinstance(prediction, dict) else 0.0
+                    if score >= self.oww_threshold:
+                        logger.info(f"Wake word detected by openWakeWord ({self.oww_model_name}, score={score:.3f}).")
+                        return True
+                elif self.porcupine:
                     result = self.porcupine.process(pcm)
                     if result >= 0:
                         logger.info("Wake word detected by Porcupine engine.")
                         return True
                 else:
-                    # Acoustic energy threshold detection fallback
-                    energy = sum(abs(x) for x in pcm) / len(pcm)
-                    if energy > 1200:
-                        time.sleep(0.05)
-                        return True
+                    # No wake-word engine available; do not activate on acoustic energy.
+                    return False
 
         except Exception as e:
             logger.error(f"Error during wake word processing: {e}")
@@ -168,4 +213,5 @@ class WakeWordDetector:
             except Exception:
                 pass
             self.porcupine = None
+        self.oww_model = None
 
