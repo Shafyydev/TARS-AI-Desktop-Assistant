@@ -1428,3 +1428,59 @@ Full Desktop Autonomy & Intelligence Assessment:
 | 2026-11-29 | Notebook JSON Fix | Fixed hey_tars_training.ipynb serialization: replaced Python None with JSON null. Validated with python -m json.tool and nbformat. 8 cells intact. | Notebook Colab compatibility fix | hey_tars_training.ipynb, TARS_MASTER_CONTEXT.md | JSON serialization corrected | N/A | 936a876 | checkpoint/before-ops-phase1 | Verified (json.tool + nbformat) |
 | 2026-11-29 | Notebook Training Pipeline Fix | Replaced placeholder notebook with full openWakeWord training pipeline (22 cells: env setup, data download, Piper TTS, augmentation, training, ONNX export). Verified with json.tool and nbformat. No code changes. | Complete training workflow in notebook | hey_tars_training.ipynb, TARS_HEY_TARS_TRAINING_SETUP.md, TARS_MASTER_CONTEXT.md | Training pipeline complete | N/A | 814ee5b | checkpoint/before-ops-phase1 | Verified (json.tool + nbformat) |
 | 2026-11-29 | Notebook Python Compatibility Fix | Relaxed hard-stop Python version guard to soft warning. Made tensorflow-cpu optional (>=2.16.0, fallback echo). Guarded TFLite conversion in try/except. ONNX model still produced without TensorFlow. Verified json.tool + nbformat. | Python 3.13 compatibility for Colab | hey_tars_training.ipynb, TARS_MASTER_CONTEXT.md | Notebook compatible with Python 3.13 | N/A | ceff403 | checkpoint/before-ops-phase1 | Verified (json.tool + nbformat) |
+
+---
+
+## 3. OpenWakeWord "Hey TARS" Training Pipeline — Session Update (2026-11-30)
+
+### 3.1 Objective
+Train a custom openWakeWord model for "Hey TARS" via Docker/CI with real datasets, moving from a broken pipeline to a learning model.
+
+### 3.2 Key Milestones
+
+| Run | Result |
+|---|---|
+| 46410187774 | FAILED — Piper voice persistence (`/tmp/piper_voices/` ephemeral across containers) |
+| 46413461485 | In progress during fixes; build + acquisition |
+| 46428804089 | Full pipeline SUCCESS (build, acquire, preflight, generate 240, manifest, validate, stage, train, evaluate, upload) |
+| 46436433248 | max_negative_weight 1500?200 experiment; still collapsed (recall 0) |
+| 46441231692 | target_fp 0.2?1000 (disable doubling); still collapsed |
+| 46446431668 | **BEST BASELINE** — neutralized weight ramp (constant 1): recall 1.0, FPR 10.06/hr, precision 0.724, F1 0.84, pos mean 0.908, neg mean 0.046 |
+| 46452783553 | False-positive diagnostic: 16 triggers, all from LibriSpeech speech (speakers 260, 6829, 1995, 8224, 2961, 8230); MUSAN 0 triggers |
+| 46460324972 | Hard-negative oversampling experiment — REGRESSED (FPR 27.03/hr, precision 0.494, F1 0.661). Rejected. |
+| 46473529370 | Regularization (weight decay 1e-4) experiment — REGRESSED (FPR 23.26/hr, precision 0.532, F1 0.694). Reverted. |
+
+### 3.3 Commits (feat/bedrock-claude)
+- `a7df45d` — Piper voice persistence: idempotency, preflight (verify_piper_voices.py), merge script, config-file validation
+- `0239b8e` — positive_clips path resolution + training.log permission (tee inside container)
+- `40b459d` — evaluate held-out filter + evaluation.log permission
+- `3231a78` — max_negative_weight 1500?200
+- `bd31934` — target_fp 0.2?1000 (disable doubling)
+- `354e794` — neutralize negative-weight ramp (constant weight 1) — **the fix that worked**
+- `5f12baf` — speaker-aware hard-negative mining (mine_hard_negatives.py + baseline analysis)
+- `d2d64cf` — false-positive diagnostic (analyze_false_positives.py)
+- `5622738` ? `3a23346` — weight decay experiment + revert
+
+### 3.4 Root cause of model collapse
+OpenWakeWord's `auto_train` ramps negative weights from 1 to `max_negative_weight` (1500) over training steps, then doubles if FPR > 0.2. This suppressed positive learning, collapsing output to ~0.057 for all inputs. Neutralizing the ramp to constant weight 1 restored learning (pos mean 0.908 vs neg mean 0.046).
+
+### 3.5 Best baseline (run 46446431668)
+- Recall @0.5: 1.0
+- FPR: 10.06/hr
+- Precision: 0.724
+- F1: 0.84
+- Training accuracy: 97.7%, recall 71.4%
+
+### 3.6 False-positive diagnosis (run 46452783553)
+- MUSAN noise: 0 triggers
+- LibriSpeech speech: 16/367 clips (speakers 260, 6829, 1995, 8224, 2961, 8230)
+
+### 3.7 Failed experiments
+- Hard-negative oversampling (46460324972): FPR 27.03/hr (worse). Rejected.
+- Weight decay 1e-4 (46473529370): FPR 23.26/hr (worse). Reverted.
+
+### 3.8 Stop condition
+Regularization did not improve. No further experiments launched. Baseline preserved. No TARS integration. No PR opened. Branch `feat/bedrock-claude` not merged to main.
+
+### 3.9 Remaining blocker
+False activations are speech-similarity driven. Candidate next directions: (a) increase positive diversity, (b) larger model/more steps, (c) targeted hard negatives without oversampling. Do not lower detection threshold to manufacture recall.
