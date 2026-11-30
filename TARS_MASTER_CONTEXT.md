@@ -1484,3 +1484,48 @@ Regularization did not improve. No further experiments launched. Baseline preser
 
 ### 3.9 Remaining blocker
 False activations are speech-similarity driven. Candidate next directions: (a) increase positive diversity, (b) larger model/more steps, (c) targeted hard negatives without oversampling. Do not lower detection threshold to manufacture recall.
+
+---
+
+## 4. Rank 1 Wake-Word Remediation & PR #3 CI Test Fix Cycle (2026-12-01)
+
+### 4.1 Branch & Pull Request Context
+- Branch: `feat/bedrock-claude`
+- PR #3: `https://github.com/Shafyydev/TARS-AI-Desktop-Assistant/pull/3` targeting default repository branch `master` (open, unmerged).
+- Preserved existing baseline artifacts (`training/hey_tars/datasets/metadata/baseline_false_positive_analysis.json`, run `46446431668`), runtime configuration (`core/wake_word.py`, `config/settings.yaml`), untracked workspace files, and `stash@{0}`.
+
+### 4.2 Root Causes of the 5 PR #3 CI Failures (All Pre-Existing on `origin/master`)
+Comparing `origin/master..5719fdc` confirmed zero diff in any of the affected source or test files prior to `56ac026`:
+
+1. `tests.test_config_and_debt.TestConfigWiringAndTechDebt.test_02_orchestrator_wires_fallback_models_from_settings`:
+   - `.github/workflows/ci.yml` sets `TARS_DISABLE_PROVIDER_FAILOVER="1"`, causing `core/orchestrator.py` (`_get_fallback_providers`) to short-circuit and return `[]`. The test did not reset `TARS_DISABLE_PROVIDER_FAILOVER` or isolate `core.config_loader.get_llm_settings`.
+2. `tests.test_tools.TestTARS.test_resolve_system_target`:
+   - Hardcoded assertion relying on local developer directory `D:\codehub` (`"codehub"`, `"code hub folder"`), which does not exist on GitHub Actions `windows-latest` (`D:\a\TARS-AI-Desktop-Assistant\TARS-AI-Desktop-Assistant`).
+3. `tests.test_tools.TestTARS.test_drive_and_folder_navigation`:
+   - Invoked `open_folder` against the same missing `codehub` directory on CI.
+4. `tests.test_enhancements.TestFemaleSingleVoiceSpeaker.test_current_voice_state_reports_pygame_envelope_and_resets_on_stop`:
+   - On headless CI with no audio output device, `VoiceSpeaker._init_pygame()` sets `_pygame_initialized = False`. `current_voice_state()` gates `pygame.mixer.music.get_pos()` behind `self._pygame_initialized`, so the mocked `get_pos(70)` call was skipped and fell back to `elap = 0.0` (`0.1` instead of `0.92`).
+5. `tests.test_enhancements.TestFemaleSingleVoiceSpeaker.test_neural_speak_with_listener_does_not_self_barge_in_by_default`:
+   - Two interacting defects: (a) `tests/test_interaction_tools.py` (`test_smart_click_first_result`) did not mock `tools.interaction_tools.browser.browser_click_first_result`, causing real `sync_playwright().start()` execution that leaked an active `<ProactorEventLoop running=True>` on the main thread; (b) in headless CI without `.env` `ELEVENLABS_API_KEY`, `VoiceSpeaker._synthesize_to_file()` reached Edge-TTS and called `loop.run_until_complete(...)` on the main thread, raising `RuntimeError: Cannot run the event loop while another loop is running`, leaving `AsyncMockMixin._execute_mock_call` unawaited, and falling back away from `_play_audio_pygame`.
+
+### 4.3 Microphone Warning Loop & Additional Hardening
+- `core/voice_listener.py`: Added process-level unavailable-device probe cache (`_MIC_PROBE_LOCK`, `_MIC_UNAVAILABLE_STATE`) plus `TARS_DISABLE_MIC` support so headless CI without input devices probes and warns at most once instead of repeating `No Default Input Device Available` probes across dozens of instances. Preserved `_init_audio()` 0-arg signature; `reinit_microphone()` clears the cache and forces a fresh hardware probe so real desktop microphone recovery continues to work.
+- `main.py`: Guarded the voice loop when `status == "Microphone not initialized"` to exit cleanly in headless/non-TTY environments or switch to typed mode instead of spinning in a 50ms retry loop.
+- `tests/test_phase9_to_11_hardening.py`: Stabilized `test_01_voice_listener_and_speaker_health_checks_and_reinit` locally across openWakeWord installations by mocking `openwakeword.model.Model` failure inside the uninitialized assertion block, and added regression tests `test_05_voice_listener_headless_mic_dedup_and_reinit_recovery` and `test_06_voice_speaker_synthesizes_cleanly_inside_running_event_loop`.
+
+### 4.4 Commits on `feat/bedrock-claude`
+- `29bc4b4` - `fix(wake-word): remediate dataset leakage, windowing, reproducibility, and evaluation`
+- `8eccfd1` - `ci(wake-word): wire voice-disjoint Rank 1 pipeline on manual dispatch only`
+- `5719fdc` - `test(wake-word): add Rank 1 remediation regression test suite`
+- `56ac026` - `fix(ci): resolve 5 CI test failures and headless voice/browser leaks`
+
+### 4.5 Verified Test Results
+- Startup config validator: `validate_startup_config()` -> `valid=True`, `errors=[]`.
+- Previously failing 5 tests run individually: `Ran 5 tests in 3.503s - OK` (`0` failures, `0` errors, `0` skipped).
+- Full CI regression suite (14 modules, including 2 new regression guards): `Ran 255 tests in 87.144s - OK` (`0` failures, `0` errors, `0` skipped; `RUNNING_LOOP_AFTER_CI_SUITE: None`).
+- Wake-word pipeline suite (`test_hey_tars_*.py`): `Ran 18 tests in 14.607s - OK` (`0` failures, `0` errors, `0` skipped).
+
+### 4.6 Remaining Tasks
+- Verify remote GitHub Actions `TARS Regression CI` green pass on PR #3 after push.
+- Await explicit user review before merging PR #3 into `master` or manually dispatching `Hey TARS Experimental Training` with Rank 1 fixes.
+- Future wake-word milestones: collect real human spoken positives and calibrate thresholds against real microphone hardware before any runtime integration into `core/wake_word.py` / `config/settings.yaml`.
