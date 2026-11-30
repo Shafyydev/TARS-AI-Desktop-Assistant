@@ -1,0 +1,25 @@
+{
+  "archive": "C:\\Users\\acer\\AppData\\Local\\Temp\\kilo\\LibriSpeech-test-clean.tar.gz",
+  "archive_sha256": "39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23",
+  "extracted_dir": "C:\\Users\\acer\\AppData\\Local\\Temp\\kilo\\librispeech_negatives\\extracted",
+  "original_flac_count": 2620,
+  "original_transcript_count": 87,
+  "original_speaker_count": 40,
+  "manifest_entries": 2620,
+  "manifest_speakers": 40,
+  "split_counts": {
+    "train": 1551,
+    "validation": 702,
+    "test": 367
+  },
+  "split_duration_seconds": {
+    "train": 11185.380126,
+    "validation": 5332.330252,
+    "test": 2934.77025
+  },
+  "speakers_across_splits": 0,
+  "duplicate_hashes_across_splits": 0,
+  "source_ids_across_splits": 0,
+  "errors": [],
+  "validation_passed": true
+}

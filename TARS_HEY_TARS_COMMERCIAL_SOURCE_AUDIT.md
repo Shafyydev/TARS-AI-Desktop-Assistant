@@ -62,3 +62,16 @@ This audit records source verification status. It is not legal advice.
 - LibriSpeech test-clean was downloaded, converted, and validated as a CC BY 4.0
   speech-negative corpus.
 - ESC-50 remains available for non-commercial experiments only.
+## Acquisition Status
+
+- Piper approved voices were downloaded and model cards were verified for:
+  - `en_US-joe-medium` (CC0)
+  - `en_US-mike-medium` (CC0)
+  - `en_US-sam-medium` (Apache 2.0)
+  - `en_US-hifi_tts_92-medium` (CC BY 4.0)
+  - `en_US-kristin-medium` (public domain)
+- `en_US-libritts_r-medium` was downloaded for comparison and rejected because it is
+  fine-tuned from lessac.
+- LibriSpeech test-clean was downloaded, converted, and validated as a CC BY 4.0
+  speech-negative corpus.
+- ESC-50 remains available for non-commercial experiments only.
