@@ -72,7 +72,7 @@ def main():
 
     positive_manifest_path = Path(args.positive_manifest).resolve()
     positive_manifest = load_manifest(positive_manifest_path)
-    positive_root = (positive_manifest_path.parent / Path(positive_manifest.get("root_dir", ".").replace("\\", "/"))).resolve()
+    positive_root = Path(os.path.normpath(positive_manifest_path.parent / Path(positive_manifest.get("root_dir", ".").replace("\\", "/"))))
     positive_staged = 0
     for entry in positive_manifest.get("entries", []):
         if not entry.get("path", "").startswith("piper_clean/"):
@@ -91,7 +91,7 @@ def main():
     for negative_manifest_arg in args.negative_manifest:
         negative_manifest_path = Path(negative_manifest_arg).resolve()
         manifest = load_manifest(negative_manifest_path)
-        audio_root = (negative_manifest_path.parent / Path(manifest.get("root_dir", ".").replace("\\", "/"))).resolve()
+        audio_root = Path(os.path.normpath(negative_manifest_path.parent / Path(manifest.get("root_dir", ".").replace("\\", "/"))))
         for index, entry in enumerate(manifest.get("entries", [])):
             split = entry.get("split")
             if split not in {"train", "test"}:

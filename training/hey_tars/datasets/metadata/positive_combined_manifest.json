@@ -1,5 +1,5 @@
 {
-  "root_dir": "..\\raw\\positive",
+  "root_dir": "../raw/positive",
   "dataset_name": "hey_tars_positive_expansion",
   "version": "1.0.0",
   "baseline_commit": "f7f9d51",

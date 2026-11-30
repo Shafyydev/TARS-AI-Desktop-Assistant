@@ -1,5 +1,5 @@
 {
-  "root_dir": "..\\raw\\negative\\musan_noise",
+  "root_dir": "../raw/negative/musan",
   "dataset_name": "musan_noise_negatives",
   "version": "1.0.0",
   "baseline_commit": "d59184a",

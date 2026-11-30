@@ -1,5 +1,5 @@
 {
-  "root_dir": "..\\raw\\negative\\librispeech",
+  "root_dir": "../raw/negative/librispeech",
   "dataset_name": "librispeech_test_clean_negatives",
   "version": "1.0.0",
   "baseline_commit": "d59184a",
