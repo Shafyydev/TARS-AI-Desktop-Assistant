@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Acquire approved Piper TTS voice models and record their license metadata."""
+
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+APPROVED_VOICES = {
+    "en_US-joe-medium": {
+        "license": "CC0",
+        "source_url": "https://github.com/OHF-Voice/voice-datasets",
+        "model_card_url": "https://huggingface.co/rhasspy/piper-voices/raw/main/en/en_US/joe/medium/MODEL_CARD",
+        "attribution": "None required",
+        "training_chain": "rdh (CC0)",
+    },
+    "en_US-mike-medium": {
+        "license": "CC0",
+        "source_url": "https://github.com/OHF-Voice/voice-datasets",
+        "model_card_url": "https://huggingface.co/rhasspy/piper-voices/raw/main/en/en_US/mike/medium/MODEL_CARD",
+        "attribution": "None required",
+        "training_chain": "rdh (CC0)",
+    },
+    "en_US-sam-medium": {
+        "license": "Apache-2.0",
+        "source_url": "https://github.com/Sam-Accenture-Non-Binary-Voice/non-binary-voice-files",
+        "model_card_url": "https://huggingface.co/rhasspy/piper-voices/raw/main/en/en_US/sam/medium/MODEL_CARD",
+        "attribution": "Retain Apache 2.0 notice",
+        "training_chain": "rdh (CC0)",
+    },
+    "en_US-hifi_tts_92-medium": {
+        "license": "CC BY 4.0",
+        "source_url": "https://www.openslr.org/109/",
+        "model_card_url": "https://huggingface.co/rhasspy/piper-voices/raw/main/en/en_US/hifi_tts_92/medium/MODEL_CARD",
+        "attribution": "Credit Hi-Fi Multi-Speaker English TTS Dataset and Cori Samuel",
+        "training_chain": "trained from scratch on Hi-Fi TTS",
+    },
+    "en_US-kristin-medium": {
+        "license": "Public domain",
+        "source_url": "https://librivox.org",
+        "model_card_url": "https://huggingface.co/rhasspy/piper-voices/raw/main/en/en_US/kristin/medium/MODEL_CARD",
+        "attribution": "None required",
+        "training_chain": "trained from scratch on LibriVox recordings",
+    },
+}
+
+REJECTED_VOICES = {
+    "en_US-libritts_r-medium": "Fine-tuned from lessac; lessac training chain is not commercially permissible.",
+    "en_US-lessac-medium": "Lessac corpus is research-only/non-commercial.",
+    "en_US-hfc_female-medium": "CC BY-NC-SA.",
+    "en_US-hfc_male-medium": "CC BY-NC-SA.",
+}
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Acquire approved Piper TTS voices.")
+    parser.add_argument("--output-dir", help="Directory for voice models.")
+    parser.add_argument("--voices", default="en_US-joe-medium,en_US-mike-medium", help="Comma-separated approved voice names.")
+    parser.add_argument("--list", action="store_true", help="List approved and rejected voices.")
+    args = parser.parse_args()
+
+    if args.list:
+        print("APPROVED:")
+        for voice, info in APPROVED_VOICES.items():
+            print(f"  {voice}: {info['license']}")
+        print("REJECTED:")
+        for voice, reason in REJECTED_VOICES.items():
+            print(f"  {voice}: {reason}")
+        return
+
+    if args.output_dir is None:
+        raise SystemExit("--output-dir is required unless --list is used")
+    output_dir = Path(args.output_dir).resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    voices = [voice.strip() for voice in args.voices.split(",") if voice.strip()]
+    unknown = [voice for voice in voices if voice not in APPROVED_VOICES]
+    if unknown:
+        raise SystemExit(f"Unknown or unapproved voices: {', '.join(unknown)}")
+
+    subprocess.run(
+        [sys.executable, "-m", "piper.download_voices", *voices, "--data-dir", str(output_dir)],
+        check=True,
+    )
+
+    acquired = []
+    for voice in voices:
+        model_path = output_dir / f"{voice}.onnx"
+        config_path = output_dir / f"{voice}.onnx.json"
+        if not model_path.is_file() or not config_path.is_file():
+            raise SystemExit(f"Voice files missing after download: {voice}")
+        acquired.append(
+            {
+                "voice": voice,
+                "model_path": str(model_path),
+                "config_path": str(config_path),
+                "sha256": sha256_file(model_path),
+                "license": APPROVED_VOICES[voice]["license"],
+                "source_url": APPROVED_VOICES[voice]["source_url"],
+                "model_card_url": APPROVED_VOICES[voice]["model_card_url"],
+                "attribution": APPROVED_VOICES[voice]["attribution"],
+                "training_chain": APPROVED_VOICES[voice]["training_chain"],
+                "acquired_at_utc": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+
+    manifest_path = output_dir / "piper_voice_acquisition.json"
+    with open(manifest_path, "w", encoding="utf-8") as handle:
+        json.dump({"approved_voices": acquired}, handle, indent=2)
+        handle.write("\n")
+    print(f"Acquired {len(acquired)} approved Piper voices.")
+    print(f"Manifest: {manifest_path}")
+
+
+if __name__ == "__main__":
+    main()
