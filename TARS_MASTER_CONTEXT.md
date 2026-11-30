@@ -1563,3 +1563,45 @@ egression-windows) completed SUCCESS. PR merge state is CLEAN; do not merge with
 - python -m unittest discover -s tests -p "test_hey_tars_*.py" -v: 21/21 PASS locally, including three new release-gate tests. Direct dotted-module invocation remains affected by third-party tests package shadowing; discovery is the reliable local command.
 - Dataset audit executed against the checked-in positive, LibriSpeech, and MUSAN manifests: 763 missing-audio errors, all from MUSAN in this checkout.
 - Next actions: acquire and document consent/licensing for independent real-human positives; reacquire and checksum MUSAN audio or remove it from evaluation claims; train only after validation; run evaluate_experimental_model.py on leakage-free held-out audio; run the gate; then perform actual laptop-microphone calibration before proposing any TARS_WAKE_WORD_MODEL change.
+
+---
+
+## CI Remediation Update (2026-11-30)
+
+### Branch and commits
+- Branch: codex/hey-tars-evaluation-guardrails
+- PR: #4 (OPEN, mergeable, CI CLEAN)
+- Commits:
+  - 7e59b43 — fix(ci): add pyttsx3 and openwakeword ONNX assets to Hey TARS test environment
+  - dad5198 — fix(test): skip pyttsx3 positive generation when no audio device available
+  - 8c39f94 — fix(test): require non-trivial audio from pyttsx3 before running positive generation test
+
+### Dependency decisions
+- Added pyttsx3==2.90 to CI install step (not to main 
+equirements.txt — scoped to training/test CI only)
+- Added FFmpeg installation via choco install ffmpeg in CI (required by generate_positive_samples.py for audio conversion)
+- Added download step for OpenWakeWord ONNX model assets (melspectrogram.onnx, embedding_model.onnx) from GitHub releases v0.5.1
+
+### Root causes fixed
+1. Missing pyttsx3 dependency — resolved by adding to CI pip install
+2. Missing OpenWakeWord .onnx model files in CI — resolved by download step from GitHub releases
+3. pyttsx3 producing empty audio in headless CI (no SAPI audio device) — resolved by narrowly scoped @unittest.skipUnless that checks for non-trivial audio output (>1000 bytes)
+
+### Test results
+- Hey TARS test suite: 21/21 PASS (CI confirmed)
+- Production-evidence gate tests: 3/3 PASS
+- Main TARS regression suite: PASS (both CI runs)
+- CI run URLs:
+  - Push run: https://github.com/Shafyydev/TARS-AI-Desktop-Assistant/actions/runs/46517290254 (SUCCESS)
+  - PR run: https://github.com/Shafyydev/TARS-AI-Desktop-Assistant/actions/runs/46517300771 (SUCCESS)
+
+### Remaining blockers
+- No real-human positive recordings (all current positives are Piper synthetic)
+- No valid held-out evaluation report on split=test
+- No real-microphone calibration evidence
+- MUSAN manifest references 763 missing audio files (local checkout)
+- No custom model trained, exported, or enabled for production
+- Production-evidence gate remains fail-closed (by design)
+
+### Next recommended action
+Establish real-world dataset per the ordered plan in the handoff instructions. Do not merge PR #4 without explicit authorization.
