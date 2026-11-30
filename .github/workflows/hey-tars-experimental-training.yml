@@ -175,13 +175,13 @@ jobs:
             -v "$GITHUB_WORKSPACE:/workspace/tars" \
             -w /workspace/tars \
             tars-hey-tars-training:cpu \
-            python training/hey_tars/evaluate_experimental_model.py \
+            bash -c 'python training/hey_tars/evaluate_experimental_model.py \
               --model /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/hey_tars_experimental.onnx \
               --positive-manifest training/hey_tars/datasets/metadata/positive_clean_manifest.json \
               --negative-manifest training/hey_tars/datasets/metadata/musan_noise_manifest.json \
               --negative-manifest training/hey_tars/datasets/metadata/librispeech_manifest.json \
               --output-json /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/experimental_evaluation.json \
-              --output-markdown /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/experimental_evaluation.md 2>&1 | tee training/hey_tars/experiments/hey_tars_experimental/evaluation.log
+              --output-markdown /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/experimental_evaluation.md 2>&1 | tee /workspace/tars/training/hey_tars/experiments/hey_tars_experimental/evaluation.log'
 
       - name: Upload experimental artifacts
         if: always()

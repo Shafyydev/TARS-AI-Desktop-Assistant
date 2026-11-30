@@ -82,7 +82,7 @@ def main():
 
     positive_entries = [
         entry for entry in positive_manifest.get("entries", [])
-        if entry.get("label") == "positive" and entry.get("split") == "test" and entry.get("path", "").startswith("piper_clean/")
+        if entry.get("label") == "positive" and entry.get("split") == "test" and Path(entry.get("path", "")).name.startswith("positive_piper_")
     ]
     if not positive_entries:
         raise SystemExit("No held-out positive entries found.")
