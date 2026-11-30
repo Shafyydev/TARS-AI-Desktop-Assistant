@@ -117,6 +117,9 @@ def build_entry(path, root, metadata):
         "channels": props["channels"],
         "sample_width_bytes": props["sample_width"],
         "sha256": sha256_file(path),
+        "license": metadata_value(metadata, path, root, "license"),
+        "source_url": metadata_value(metadata, path, root, "source_url"),
+        "acquisition_method": metadata_value(metadata, path, root, "acquisition_method"),
         "notes": metadata_value(metadata, path, root, "notes"),
     }
 
