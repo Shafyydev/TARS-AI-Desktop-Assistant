@@ -19,11 +19,33 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      - name: Install FFmpeg
+        run: choco install ffmpeg -y
+
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install fastapi uvicorn httpx
+          pip install fastapi uvicorn httpx pyttsx3==2.90
+
+      - name: Download OpenWakeWord ONNX model assets
+        run: |
+          python -c "
+          import os, urllib.request
+          import openwakeword
+          base = os.path.join(os.path.dirname(openwakeword.__file__), 'resources', 'models')
+          os.makedirs(base, exist_ok=True)
+          files = ['melspectrogram.onnx', 'embedding_model.onnx']
+          url_base = 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/'
+          for f in files:
+              path = os.path.join(base, f)
+              if not os.path.exists(path):
+                  print(f'Downloading {f}...')
+                  urllib.request.urlretrieve(url_base + f, path)
+                  print(f'  -> {os.path.getsize(path)} bytes')
+              else:
+                  print(f'{f} already present ({os.path.getsize(path)} bytes)')
+          "
 
       - name: Validate startup config
         run: |
