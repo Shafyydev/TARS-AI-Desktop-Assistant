@@ -61,6 +61,17 @@ jobs:
               --voices en_US-joe-medium,en_US-mike-medium,en_US-sam-medium,en_US-hifi_tts_92-medium,en_US-kristin-medium \
               --output-dir /workspace/tars/training/hey_tars/datasets/raw/positive/piper_voices
 
+      - name: Preflight check Piper voices
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/tars" \
+            -w /workspace/tars \
+            tars-hey-tars-training:cpu \
+            python training/hey_tars/verify_piper_voices.py \
+              --voice-dir /workspace/tars/training/hey_tars/datasets/raw/positive/piper_voices \
+              --voices en_US-joe-medium,en_US-mike-medium,en_US-sam-medium,en_US-hifi_tts_92-medium,en_US-kristin-medium
+
       - name: Generate clean positive samples
         run: |
           set -euo pipefail
@@ -85,25 +96,9 @@ jobs:
             -v "$GITHUB_WORKSPACE:/workspace/tars" \
             -w /workspace/tars \
             tars-hey-tars-training:cpu \
-            python - <<'PY'
-            import csv, glob, os
-            clean_dir = "/workspace/tars/training/hey_tars/datasets/raw/positive/piper_clean"
-            files = sorted(glob.glob(os.path.join(clean_dir, "metadata_*.csv")))
-            rows = []
-            header = None
-            for path in files:
-                with open(path, newline="", encoding="utf-8") as handle:
-                    reader = csv.DictReader(handle)
-                    if header is None:
-                        header = reader.fieldnames
-                    rows.extend(reader)
-            output = os.path.join(clean_dir, "positive_clean_metadata.csv")
-            with open(output, "w", newline="", encoding="utf-8") as handle:
-                writer = csv.DictWriter(handle, fieldnames=header)
-                writer.writeheader()
-                writer.writerows(rows)
-            print(f"Wrote {len(rows)} clean metadata rows to {output}")
-            PY
+            python training/hey_tars/merge_positive_metadata.py \
+              --clean-dir /workspace/tars/training/hey_tars/datasets/raw/positive/piper_clean \
+              --output /workspace/tars/training/hey_tars/datasets/raw/positive/piper_clean/positive_clean_metadata.csv
 
       - name: Prepare positive manifest
         run: |
@@ -128,7 +123,7 @@ jobs:
             -w /workspace/tars \
             tars-hey-tars-training:cpu \
             python training/hey_tars/audit_experimental_datasets.py \
-              --positive-manifest training/hey_tars/datasets/metadata/positive_combined_manifest.json \
+              --positive-manifest training/hey_tars/datasets/metadata/positive_clean_manifest.json \
               --negative-manifest training/hey_tars/datasets/metadata/musan_noise_manifest.json \
               --negative-manifest training/hey_tars/datasets/metadata/librispeech_manifest.json \
               --output-json /workspace/tars/training/hey_tars/datasets/EXPERIMENTAL_DATASET_AUDIT.json \

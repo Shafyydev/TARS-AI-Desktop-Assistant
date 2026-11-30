@@ -158,6 +158,9 @@ def main():
         model_path = Path(args.piper_model).resolve()
         if not model_path.is_file():
             raise SystemExit(f"Piper model not found: {model_path}")
+        config_path = model_path.with_suffix(".onnx.json")
+        if not config_path.is_file():
+            raise SystemExit(f"Piper voice config not found: {config_path}")
         voices = [model_path]
 
     metadata_path = Path(args.metadata_csv).resolve() if args.metadata_csv else output_dir / "positive_metadata.csv"

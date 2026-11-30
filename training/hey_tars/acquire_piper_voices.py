@@ -65,11 +65,27 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+def _valid_voice_files(output_dir, voice):
+    model_path = output_dir / f"{voice}.onnx"
+    config_path = output_dir / f"{voice}.onnx.json"
+    return (
+        model_path.is_file()
+        and config_path.is_file()
+        and model_path.stat().st_size > 0
+        and config_path.stat().st_size > 0
+    )
+
+
+def _all_voices_present(output_dir, voices):
+    return all(_valid_voice_files(output_dir, voice) for voice in voices)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Acquire approved Piper TTS voices.")
     parser.add_argument("--output-dir", help="Directory for voice models.")
     parser.add_argument("--voices", default="en_US-joe-medium,en_US-mike-medium", help="Comma-separated approved voice names.")
     parser.add_argument("--list", action="store_true", help="List approved and rejected voices.")
+    parser.add_argument("--force", action="store_true", help="Re-download even if valid voice files already exist.")
     args = parser.parse_args()
 
     if args.list:
@@ -90,33 +106,44 @@ def main():
     if unknown:
         raise SystemExit(f"Unknown or unapproved voices: {', '.join(unknown)}")
 
-    subprocess.run(
-        [sys.executable, "-m", "piper.download_voices", *voices, "--data-dir", str(output_dir)],
-        check=True,
-    )
+    if args.force or not _all_voices_present(output_dir, voices):
+        subprocess.run(
+            [sys.executable, "-m", "piper.download_voices", *voices, "--data-dir", str(output_dir)],
+            check=True,
+        )
+
+        for voice in voices:
+            nested_models = list(output_dir.rglob(f"{voice}.onnx"))
+            if not nested_models:
+                raise SystemExit(f"Voice model not found after download: {voice}")
+            nested_model = nested_models[0]
+            nested_config = nested_model.with_suffix(".onnx.json")
+            if not nested_config.is_file():
+                raise SystemExit(f"Voice config not found after download: {voice}")
+            model_path = output_dir / f"{voice}.onnx"
+            config_path = output_dir / f"{voice}.onnx.json"
+            for source, destination in ((nested_model, model_path), (nested_config, config_path)):
+                if source.resolve() != destination.resolve():
+                    for attempt in range(10):
+                        try:
+                            shutil.copyfile(source, destination)
+                            break
+                        except PermissionError:
+                            if attempt == 9:
+                                raise
+                            time.sleep(0.5)
+                    shutil.copystat(source, destination)
+    else:
+        print("All requested Piper voices already present; skipping download.")
 
     acquired = []
     for voice in voices:
-        nested_models = list(output_dir.rglob(f"{voice}.onnx"))
-        if not nested_models:
-            raise SystemExit(f"Voice model not found after download: {voice}")
-        nested_model = nested_models[0]
-        nested_config = nested_model.with_suffix(".onnx.json")
-        if not nested_config.is_file():
-            raise SystemExit(f"Voice config not found after download: {voice}")
         model_path = output_dir / f"{voice}.onnx"
         config_path = output_dir / f"{voice}.onnx.json"
-        for source, destination in ((nested_model, model_path), (nested_config, config_path)):
-            if source.resolve() != destination.resolve():
-                for attempt in range(10):
-                    try:
-                        shutil.copyfile(source, destination)
-                        break
-                    except PermissionError:
-                        if attempt == 9:
-                            raise
-                        time.sleep(0.5)
-                shutil.copystat(source, destination)
+        if not model_path.is_file() or not config_path.is_file():
+            raise SystemExit(f"Voice files missing: {voice}")
+        if model_path.stat().st_size == 0 or config_path.stat().st_size == 0:
+            raise SystemExit(f"Voice files are empty: {voice}")
         acquired.append(
             {
                 "voice": voice,
