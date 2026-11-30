@@ -1529,3 +1529,13 @@ Comparing `origin/master..5719fdc` confirmed zero diff in any of the affected so
 - Verify remote GitHub Actions `TARS Regression CI` green pass on PR #3 after push.
 - Await explicit user review before merging PR #3 into `master` or manually dispatching `Hey TARS Experimental Training` with Rank 1 fixes.
 - Future wake-word milestones: collect real human spoken positives and calibrate thresholds against real microphone hardware before any runtime integration into `core/wake_word.py` / `config/settings.yaml`.
+
+
+### 4.7 Continuation Verification (2026-12-01)
+- Fresh checkout used because the continuation workspace had no pre-existing repository checkout. Branch eat/bedrock-claude exactly matched origin/feat/bedrock-claude at 8e97cd4; working tree was clean before local verification.
+- PR #3 remains open and targets master. GitHub Actions run 46492558019, job 142108727213 (
+egression-windows) completed SUCCESS. PR merge state is CLEAN; do not merge without explicit user approval.
+- The local Python installation had a third-party regular 	ests package that shadowed this repository's package-less 	ests/ directory. The equivalent test bodies were therefore run from 	ests/ with the repository on PYTHONPATH, rather than treating the resulting collection-only ModuleNotFoundError as a product failure.
+- Wake-word tests were rerun: 	est_hey_tars_dataset_tools, 	est_hey_tars_positive_dataset_tools, 	est_hey_tars_rank1_remediation, and 	est_hey_tars_training_tools -> 18/18 PASS in 24.412s.
+- The 14-module regression group completed locally as 255 tests in 339.887s; 2 failures and 2 errors. This does not supersede the green Windows CI result. Exact local-only findings requiring separate reproduction in a controlled CI-like environment: 	est_priority4_to_6_autonomy.test_01_autonomous_coding_debug_replan_reruns_verification_tests_in_temp_git_repo failed when nested git init exited 128; 	est_agent_acceptance.test_acceptance_c_filesystem_navigation and 	est_tools.test_compound_filesystem_orchestration returned unsuccessful live filesystem-navigation results; and 	est_agent_acceptance.test_acceptance_f_contextual_follow_up reached an existing UnboundLocalError for primary_supports_vision in core/orchestrator.py:1558 under this machine's provider configuration.
+- Decision: no source/test assertions were weakened and no unrelated remediation was committed. The existing CI/headless fixes remain in 56ac026; the recorded handoff state remains in 8e97cd4. Next action is user review of PR #3, or a separately scoped reproduction/fix for the four local-only outcomes if they can be reproduced on windows-latest.
