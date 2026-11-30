@@ -4,6 +4,8 @@
 import argparse
 import hashlib
 import json
+import time
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -95,10 +97,26 @@ def main():
 
     acquired = []
     for voice in voices:
+        nested_models = list(output_dir.rglob(f"{voice}.onnx"))
+        if not nested_models:
+            raise SystemExit(f"Voice model not found after download: {voice}")
+        nested_model = nested_models[0]
+        nested_config = nested_model.with_suffix(".onnx.json")
+        if not nested_config.is_file():
+            raise SystemExit(f"Voice config not found after download: {voice}")
         model_path = output_dir / f"{voice}.onnx"
         config_path = output_dir / f"{voice}.onnx.json"
-        if not model_path.is_file() or not config_path.is_file():
-            raise SystemExit(f"Voice files missing after download: {voice}")
+        for source, destination in ((nested_model, model_path), (nested_config, config_path)):
+            if source.resolve() != destination.resolve():
+                for attempt in range(10):
+                    try:
+                        shutil.copyfile(source, destination)
+                        break
+                    except PermissionError:
+                        if attempt == 9:
+                            raise
+                        time.sleep(0.5)
+                shutil.copystat(source, destination)
         acquired.append(
             {
                 "voice": voice,
