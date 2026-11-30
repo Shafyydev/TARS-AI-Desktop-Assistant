@@ -2,6 +2,7 @@
 """Validate a Hey TARS dataset manifest and its referenced audio files."""
 
 import argparse
+import hashlib
 import json
 import numpy as np
 import wave
@@ -12,7 +13,6 @@ VALID_SPLITS = {"train", "validation", "test"}
 
 
 def sha256_file(path):
-    import hashlib
 
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -149,7 +149,10 @@ def validate_manifest(manifest_path, min_test_positives=1, min_test_negatives=1,
             fingerprints.setdefault(fingerprint, []).append(entry)
         for fingerprint, matches in fingerprints.items():
             hashes = {entry.get("sha256") for entry in matches}
-            if len(matches) > 1 and len(hashes) > 1:
+            sources = {entry.get("source_id") for entry in matches}
+            # Augmented variants of the same source are expected near-duplicates.
+            # Only flag near-duplicates that span distinct source IDs.
+            if len(matches) > 1 and len(hashes) > 1 and len(sources) > 1:
                 errors.append(f"near-duplicate audio detected for fingerprint {fingerprint}: {[entry.get('path') for entry in matches]}")
 
     if split_counts["positive"]["test"] < min_test_positives:

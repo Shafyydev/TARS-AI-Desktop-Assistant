@@ -115,6 +115,7 @@ def main():
     parser.add_argument("--count", type=int, default=10, help="Number of clips to generate.")
     parser.add_argument("--phrase", default="hey tars", help="Wake phrase.")
     parser.add_argument("--phrases", default="", help="Comma-separated wake phrase variants. Overrides --phrase when provided.")
+    parser.add_argument("--phrase-separator", default=",", help="Separator used by --phrases.")
     parser.add_argument("--backend", default="pyttsx3", choices=["pyttsx3", "piper"], help="TTS backend.")
     parser.add_argument("--split", default="auto", choices=sorted(VALID_SPLITS), help="Dataset split.")
     parser.add_argument("--rates", default="130,160,190", help="Comma-separated pyttsx3 speech rates.")
@@ -127,7 +128,7 @@ def main():
     parser.add_argument("--license", default="UNVERIFIED: local system TTS voice; commercial use not established", help="License/provenance note.")
     parser.add_argument("--source-url", default="", help="Source URL or documentation reference.")
     args = parser.parse_args()
-    phrases = [p.strip() for p in args.phrases.split(",") if p.strip()] if args.phrases else [args.phrase]
+    phrases = [p.strip() for p in args.phrases.split(args.phrase_separator) if p.strip()] if args.phrases else [args.phrase]
 
     if args.count <= 0:
         raise SystemExit("--count must be positive")
@@ -187,7 +188,7 @@ def main():
                 noise_scale = noise_scales[index % len(noise_scales)]
                 noise_w_scale = noise_w_scales[index % len(noise_w_scales)]
                 volume = volumes[index % len(volumes)]
-                source_id = f"piper:{voice.name}:length_scale={length_scale}:noise_scale={noise_scale}:noise_w_scale={noise_w_scale}:volume={volume}"
+                source_id = f"piper:{voice.name}:length_scale={length_scale}:noise_scale={noise_scale}:noise_w_scale={noise_w_scale}:volume={volume}:clip={index}"
                 speaker_id = voice.name
                 voice_name = voice.name
                 backend_name = "piper"
