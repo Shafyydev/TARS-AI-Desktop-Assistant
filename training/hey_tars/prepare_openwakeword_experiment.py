@@ -50,7 +50,7 @@ def main():
     parser.add_argument("--model-name", default="hey_tars_experimental")
     parser.add_argument("--steps", type=int, default=2000)
     parser.add_argument("--layer-size", type=int, default=32)
-    parser.add_argument("--max-negative-weight", type=int, default=1500)
+    parser.add_argument("--max-negative-weight", type=int, default=200)
     parser.add_argument("--target-false-positives-per-hour", type=float, default=0.2)
     args = parser.parse_args()
 
