@@ -114,6 +114,7 @@ def main():
     parser.add_argument("--output-dir", required=True, help="Output directory for generated WAV files.")
     parser.add_argument("--count", type=int, default=10, help="Number of clips to generate.")
     parser.add_argument("--phrase", default="hey tars", help="Wake phrase.")
+    parser.add_argument("--phrases", default="", help="Comma-separated wake phrase variants. Overrides --phrase when provided.")
     parser.add_argument("--backend", default="pyttsx3", choices=["pyttsx3", "piper"], help="TTS backend.")
     parser.add_argument("--split", default="auto", choices=sorted(VALID_SPLITS), help="Dataset split.")
     parser.add_argument("--rates", default="130,160,190", help="Comma-separated pyttsx3 speech rates.")
@@ -126,6 +127,7 @@ def main():
     parser.add_argument("--license", default="UNVERIFIED: local system TTS voice; commercial use not established", help="License/provenance note.")
     parser.add_argument("--source-url", default="", help="Source URL or documentation reference.")
     args = parser.parse_args()
+    phrases = [p.strip() for p in args.phrases.split(",") if p.strip()] if args.phrases else [args.phrase]
 
     if args.count <= 0:
         raise SystemExit("--count must be positive")
@@ -163,6 +165,7 @@ def main():
     rows = []
     failures = []
     for index in range(args.count):
+        phrase = phrases[index % len(phrases)]
         try:
             if args.backend == "pyttsx3":
                 voice = voices[index % len(voices)]
@@ -177,7 +180,7 @@ def main():
                 noise_scale = None
                 noise_w_scale = None
                 output_path = output_dir / f"positive_pyttsx3_{index:04d}.wav"
-                generate_with_pyttsx3(args.phrase, voice.id, rate, volume, output_path)
+                generate_with_pyttsx3(phrase, voice.id, rate, volume, output_path)
             else:
                 voice = voices[0]
                 length_scale = length_scales[index % len(length_scales)]
@@ -192,7 +195,7 @@ def main():
                 rate = None
                 voice_slug = voice.name.replace("/", "_").replace(" ", "_")
                 output_path = output_dir / f"positive_piper_{voice_slug}_{index:04d}.wav"
-                generate_with_piper(args.phrase, voice, length_scale, noise_scale, noise_w_scale, volume, output_path)
+                generate_with_piper(phrase, voice, length_scale, noise_scale, noise_w_scale, volume, output_path)
 
             split = args.split if args.split != "auto" else deterministic_split(source_id)
             rows.append(
@@ -202,7 +205,7 @@ def main():
                     "split": split,
                     "source_id": source_id,
                     "speaker_id": speaker_id,
-                    "phrase": args.phrase,
+                    "phrase": phrase,
                     "backend": backend_name,
                     "voice": voice_name,
                     "rate": rate,
