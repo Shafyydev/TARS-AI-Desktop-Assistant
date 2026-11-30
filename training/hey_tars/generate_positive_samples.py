@@ -85,6 +85,8 @@ def main():
     parser.add_argument("--rates", default="130,160,190", help="Comma-separated speech rates.")
     parser.add_argument("--volumes", default="0.8,0.9,1.0", help="Comma-separated volumes.")
     parser.add_argument("--metadata-csv", help="Optional metadata CSV path.")
+    parser.add_argument("--license", default="UNVERIFIED: local system TTS voice; commercial use not established", help="License/provenance note.")
+    parser.add_argument("--source-url", default="", help="Source URL or documentation reference.")
     args = parser.parse_args()
 
     if args.count <= 0:
@@ -130,6 +132,9 @@ def main():
                 "voice": getattr(voice, "name", voice.id),
                 "rate": rate,
                 "volume": volume,
+                "license": args.license,
+                "source_url": args.source_url,
+                "acquisition_method": "synthetic_tts",
                 "notes": "Synthetic TTS positive; engine=pyttsx3; local SAPI voice",
             }
         )
@@ -145,3 +150,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

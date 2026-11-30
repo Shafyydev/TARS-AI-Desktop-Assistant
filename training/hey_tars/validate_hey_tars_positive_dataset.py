@@ -31,7 +31,7 @@ def main():
             raise SystemExit(f"entry {index}: missing speaker_id")
 
     subprocess.run(
-        [sys.executable, str(VALIDATE), "--manifest", str(manifest_path), "--min-test-positives", "0", "--min-test-negatives", "0"],
+        [sys.executable, str(VALIDATE), "--manifest", str(manifest_path), "--min-test-positives", "0", "--min-test-negatives", "0", "--require-license"],
         check=True,
     )
     print("Positive dataset manifest validation passed.")
@@ -39,3 +39,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

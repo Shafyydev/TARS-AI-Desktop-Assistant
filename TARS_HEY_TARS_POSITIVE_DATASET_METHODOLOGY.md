@@ -191,3 +191,7 @@ Result: 2 tests passed.
 - No production model training has been performed.
 - No production threshold has been selected.
 - No TARS integration has been performed.
+
+
+See also: TARS_HEY_TARS_LICENSING_AUDIT.md and TARS_HEY_TARS_DATASET_READINESS.md.
+

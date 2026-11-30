@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import numpy as np
 import wave
 from pathlib import Path
 
@@ -20,7 +21,33 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
-def validate_manifest(manifest_path, min_test_positives=1, min_test_negatives=1):
+def coarse_audio_fingerprint(path):
+    """Return a coarse, optional near-duplicate fingerprint.
+
+    This is intentionally conservative and is only used when explicitly requested.
+    """
+    try:
+        with wave.open(str(path), "rb") as handle:
+            samples = np.frombuffer(handle.readframes(handle.getnframes()), dtype=np.int16)
+    except (OSError, wave.Error):
+        return None
+    if samples.size < 1600:
+        return None
+    frame_size = 1600
+    frame_count = samples.size // frame_size
+    if frame_count == 0:
+        return None
+    trimmed = samples[: frame_count * frame_size].astype(np.float64)
+    frames = trimmed.reshape(frame_count, frame_size)
+    rms_values = np.sqrt(np.mean(frames ** 2, axis=1))
+    peak = float(np.max(rms_values))
+    if peak <= 0:
+        return None
+    normalized = [int(min(7, round(value / peak * 7))) for value in rms_values]
+    return hashlib.sha256((str(frame_count) + ",".join(map(str, normalized))).encode("utf-8")).hexdigest()
+
+
+def validate_manifest(manifest_path, min_test_positives=1, min_test_negatives=1, min_duration_seconds=0.25, max_silence_rms=1.0, require_license=False, near_duplicate_check=False):
     path = Path(manifest_path).resolve()
     with open(path, "r", encoding="utf-8") as handle:
         manifest = json.load(handle)
@@ -52,6 +79,9 @@ def validate_manifest(manifest_path, min_test_positives=1, min_test_negatives=1)
         if split not in VALID_SPLITS:
             errors.append(f"{prefix}: invalid split {split!r}")
 
+        if require_license and not str(entry.get("license") or "").strip():
+            errors.append(f"{prefix}: missing license metadata")
+
         audio_path = audio_root / entry.get("path", "")
         try:
             audio_path.resolve().relative_to(audio_root)
@@ -72,6 +102,15 @@ def validate_manifest(manifest_path, min_test_positives=1, min_test_negatives=1)
                     errors.append(f"{prefix}: expected 16-bit PCM")
                 if handle.getnframes() <= 0:
                     errors.append(f"{prefix}: empty audio")
+                    continue
+                duration_seconds = handle.getnframes() / handle.getframerate()
+                if duration_seconds < min_duration_seconds:
+                    errors.append(f"{prefix}: duration {duration_seconds:.3f}s is shorter than {min_duration_seconds:.3f}s")
+                samples = np.frombuffer(handle.readframes(handle.getnframes()), dtype=np.int16)
+                if samples.size:
+                    rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2)))
+                    if rms < max_silence_rms:
+                        errors.append(f"{prefix}: audio is silent or too quiet (RMS {rms:.3f})")
         except wave.Error as exc:
             errors.append(f"{prefix}: invalid WAV file ({exc})")
             continue
@@ -100,6 +139,19 @@ def validate_manifest(manifest_path, min_test_positives=1, min_test_negatives=1)
         if len(splits) > 1:
             errors.append(f"source_id {source_id!r} appears in multiple splits: {sorted(splits)}")
 
+    if near_duplicate_check:
+        fingerprints = {}
+        for entry in entries:
+            audio_path = (audio_root / Path(entry.get("path", ""))).resolve()
+            fingerprint = coarse_audio_fingerprint(audio_path)
+            if fingerprint is None:
+                continue
+            fingerprints.setdefault(fingerprint, []).append(entry)
+        for fingerprint, matches in fingerprints.items():
+            hashes = {entry.get("sha256") for entry in matches}
+            if len(matches) > 1 and len(hashes) > 1:
+                errors.append(f"near-duplicate audio detected for fingerprint {fingerprint}: {[entry.get('path') for entry in matches]}")
+
     if split_counts["positive"]["test"] < min_test_positives:
         errors.append(f"need at least {min_test_positives} held-out positive test files")
     if split_counts["negative"]["test"] < min_test_negatives:
@@ -113,10 +165,20 @@ def main():
     parser.add_argument("--manifest", required=True, help="Manifest JSON path.")
     parser.add_argument("--min-test-positives", type=int, default=1)
     parser.add_argument("--min-test-negatives", type=int, default=1)
+    parser.add_argument("--min-duration-seconds", type=float, default=0.25)
+    parser.add_argument("--max-silence-rms", type=float, default=1.0)
+    parser.add_argument("--require-license", action="store_true")
+    parser.add_argument("--near-duplicate-check", action="store_true")
     args = parser.parse_args()
 
     errors, split_counts = validate_manifest(
-        args.manifest, args.min_test_positives, args.min_test_negatives
+        args.manifest,
+        args.min_test_positives,
+        args.min_test_negatives,
+        args.min_duration_seconds,
+        args.max_silence_rms,
+        args.require_license,
+        args.near_duplicate_check,
     )
     print("Split counts:")
     for label in sorted(split_counts):
