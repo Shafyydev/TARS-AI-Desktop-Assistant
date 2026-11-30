@@ -75,3 +75,10 @@ This audit records source verification status. It is not legal advice.
 - LibriSpeech test-clean was downloaded, converted, and validated as a CC BY 4.0
   speech-negative corpus.
 - ESC-50 remains available for non-commercial experiments only.
+## Acquisition Status Update
+
+- Acquired 763 MUSAN noise clips from FluidInference/musan.
+- Manifest and validation passed.
+- Skipped 11 clips for duration or silence quality gates.
+- MUSAN noise is CC BY 4.0 / public domain according to the dataset card.
+- ESC-50 remains isolated for non-commercial experiments.
