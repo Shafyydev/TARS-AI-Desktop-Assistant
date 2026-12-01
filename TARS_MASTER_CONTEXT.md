@@ -1605,3 +1605,49 @@ equirements.txt — scoped to training/test CI only)
 
 ### Next recommended action
 Establish real-world dataset per the ordered plan in the handoff instructions. Do not merge PR #4 without explicit authorization.
+
+
+---
+
+## PR #4 Merge Record (2026-12-01)
+
+### Merge details
+- PR: #4 - feat(wake-word): add production evidence gate
+- Merge method: merge commit
+- Merge commit SHA: 86952bc20825de8dea581b3367be30e5c7ac9e93
+- Merged at: 2026-12-01T12:08:24Z
+- Head branch: codex/hey-tars-evaluation-guardrails
+- Head commit: cebe228e71b262e381ee7df7a2ce5513e3b0bc24
+- Base: master
+- Master HEAD after merge: 86952bc20825de8dea581b3367be30e5c7ac9e93
+
+### CI verification (final)
+- Push run: 46520719654 - SUCCESS
+- PR run: 46520730335 - SUCCESS
+- Both regression-windows checks: SUCCESS
+
+### Commits merged (6 total)
+1. 63bfedd - feat(wake-word): add production evidence gate
+2. 7e59b43 - fix(ci): add pyttsx3 and openwakeword ONNX assets
+3. dad5198 - fix(test): skip pyttsx3 positive generation when no audio device
+4. 8c39f94 - fix(test): require non-trivial audio from pyttsx3
+5. cebe228 - docs: record CI remediation results and remaining blockers
+6. 86952bc - Merge pull request #4
+
+### Files added by PR #4
+- training/hey_tars/assess_production_readiness.py (fail-closed production-evidence gate)
+- tests/test_hey_tars_production_readiness.py (3 regression tests, all pass)
+- training/hey_tars/datasets/README.md
+- .github/workflows/ci.yml (updated with Hey TARS test discovery + dependency fixes)
+- TARS_MASTER_CONTEXT.md (updated)
+
+### Remaining Hey TARS production-readiness blockers (unchanged)
+1. No real-human positive recordings (all current positives are Piper synthetic)
+2. No valid held-out evaluation report on split=test
+3. No real-microphone calibration evidence
+4. MUSAN manifest references 763 missing audio files (local checkout)
+5. No custom model trained, exported, or enabled for production
+6. Production-evidence gate remains fail-closed (by design)
+
+### Next recommended action
+Establish real-world dataset per the ordered plan in the handoff instructions.
