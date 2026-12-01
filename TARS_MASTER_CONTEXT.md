@@ -1596,3 +1596,15 @@ claimed. Actual validation clips still require the user to speak and save them.
 
 See PERSONALIZED_ACTIVATION_PLAN.md for the collection workflow. Runtime activation,
 manual fallback and production evidence requirements remain unchanged.
+
+## 36. First saved validation clip checked (2026-12-02)
+
+After the user reported finishing the first take, direct inspection found one
+saved s001_session002 WAV and its metadata, not a completed 20-clip session.
+The three-second clip passed positive audio validation and the in-progress
+personalized metadata check. Its SHA-256 differs from all 30 training clips.
+A partial manifest and checksums are stored beside the new recording in the
+Git-ignored session directory. This establishes one saved validation clip only;
+phrase/identity correctness remains user-reviewed, and no model evaluation or
+speaker-verification result is claimed. The recording window remains open for
+the other 19 takes in this same sitting.
