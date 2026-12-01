@@ -2,9 +2,9 @@ name: TARS Regression CI
 
 on:
   push:
-    branches: [ main, feat/bedrock-claude ]
+    branches: [ master, feat/bedrock-claude, "codex/**" ]
   pull_request:
-    branches: [ main, feat/bedrock-claude ]
+    branches: [ master, feat/bedrock-claude ]
 
 jobs:
   regression-windows:
@@ -19,11 +19,33 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      - name: Install FFmpeg
+        run: choco install ffmpeg -y
+
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install fastapi uvicorn httpx
+          pip install fastapi uvicorn httpx pyttsx3==2.90
+
+      - name: Download OpenWakeWord ONNX model assets
+        run: |
+          python -c "
+          import os, urllib.request
+          import openwakeword
+          base = os.path.join(os.path.dirname(openwakeword.__file__), 'resources', 'models')
+          os.makedirs(base, exist_ok=True)
+          files = ['melspectrogram.onnx', 'embedding_model.onnx']
+          url_base = 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/'
+          for f in files:
+              path = os.path.join(base, f)
+              if not os.path.exists(path):
+                  print(f'Downloading {f}...')
+                  urllib.request.urlretrieve(url_base + f, path)
+                  print(f'  -> {os.path.getsize(path)} bytes')
+              else:
+                  print(f'{f} already present ({os.path.getsize(path)} bytes)')
+          "
 
       - name: Validate startup config
         run: |
@@ -34,3 +56,7 @@ jobs:
           TARS_DISABLE_PROVIDER_FAILOVER: "1"
         run: |
           python -m unittest tests.test_config_and_debt tests.test_phase6_vision tests.test_phase7_reasoning tests.test_phase8_memory tests.test_phase9_to_11_hardening tests.test_priority2_3_recovery tests.test_priority4_to_6_autonomy tests.test_bedrock_provider tests.test_phase2 tests.test_whatsapp_agent tests.test_agent_acceptance tests.test_interaction_tools tests.test_tools tests.test_enhancements
+
+      - name: Run Hey TARS offline training and release-gate tests
+        run: |
+          python -m unittest discover -s tests -p "test_hey_tars_*.py" -v
