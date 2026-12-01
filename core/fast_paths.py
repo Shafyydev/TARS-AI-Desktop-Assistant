@@ -203,6 +203,13 @@ _SYS_KEY_TABLE: Tuple[Tuple[re.Pattern[str], List[str], str], ...] = (
 
 
 def _match_whatsapp_launch_and_click(agent: Any, p_clean: str) -> Optional[Dict[str, Any]]:
+    if p_clean in {"yes", "yes send it", "yes send", "yes please", "yep", "yeah", "sure", "no"}:
+        return {"response": "There is no pending action to confirm. What would you like me to do?",
+                "steps": [], "success": False}
+    state = getattr(agent, "whatsapp_state", None)
+    if p_clean in {"open the first one", "first one", "open first one"} and state is not None and state.search_results:
+        return exec_tool_step(agent, "open_whatsapp_chat", {"contact_name": "first one"},
+                              "Could not verify the selected WhatsApp conversation.")
     if p_clean in {
         "open whatsapp", "launch whatsapp", "start whatsapp",
         "open whatsapp desktop", "launch whatsapp desktop",
@@ -995,39 +1002,13 @@ def _match_math_wiki_spotify_tail(agent: Any, p_clean: str) -> Optional[Dict[str
             return {"response": f"I sent '{message}' to {contact}{extra}.", "steps": [], "success": True}
         return {"response": "I don't have a record of a recently sent WhatsApp message.", "steps": [], "success": True}
 
-    if any("whatsapp" in str(t).lower() for t in tools.get_running_windows()) and p_clean in {
+    if (not agent._should_defer_for_pending_whatsapp_selection("first one", is_followup=True)
+        and any("whatsapp" in str(t).lower() for t in tools.get_running_windows())) and p_clean in {
         "open the first one", "first one", "open first", "open first chat",
         "first chat", "open first result", "first result", "open first one chat",
     }:
-        res = tools.press_keys(["enter"])
-        if not (isinstance(res, dict) and res.get("success")):
-            return {
-                "response": (res.get("error") if isinstance(res, dict) else None) or "Could not open the first chat.",
-                "steps": [{"tool": "press_keys", "args": {"keys": ["enter"]}, "result": res}],
-                "success": False,
-            }
-        time.sleep(0.5)
-        verified = tools.get_active_chat()
-        if isinstance(verified, dict) and verified.get("success") and verified.get("verified"):
-            contact = verified.get("active_chat") or "the first chat"
-            if hasattr(agent, "last_whatsapp_contact"):
-                agent.last_whatsapp_contact = contact
-            return {
-                "response": f"Opened WhatsApp chat with {contact}.",
-                "steps": [
-                    {"tool": "press_keys", "args": {"keys": ["enter"]}, "result": res},
-                    {"tool": "get_active_chat", "args": {}, "result": verified},
-                ],
-                "success": True,
-            }
-        return {
-            "response": "Pressed Enter, but the opened chat could not be verified. Please specify the contact name.",
-            "steps": [
-                {"tool": "press_keys", "args": {"keys": ["enter"]}, "result": res},
-                {"tool": "get_active_chat", "args": {}, "result": verified},
-            ],
-            "success": False,
-        }
+        return exec_tool_step(agent, "open_whatsapp_chat", {"contact_name": "first one"},
+                              "Could not verify the selected WhatsApp conversation.")
 
     if any("whatsapp" in str(t).lower() for t in tools.get_running_windows()):
         contact_cand = re.sub(r"\s+chat$", "", p_clean).strip()

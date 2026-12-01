@@ -1653,3 +1653,68 @@ SpeechBrain 0.5.14 imports locally; checkpoint selection, license review, model
 adapter, measured accuracy, held-out tests and microphone calibration remain
 outstanding. No dependencies were changed or model downloaded. Manual activation,
 fallback, production evidence requirements and all prior unrelated edits remain.
+
+## 39. WhatsApp recipient verification and spoken recovery fix (2026-12-02)
+
+### Report and verified code findings
+
+The user reported a multi-contact self-chat selection, a recipient mismatch on
+send, a bare "yes" being searched as a contact, two failed send aliases in one
+model turn, and long reported tool/TTS times. Code inspection found:
+
+- Header verification skipped `_read_active_chat_header` for embedded WebView
+  roots without a native HWND, despite accessible Contact info header buttons.
+- Verification reused fuzzy search-name matching and could accept a sibling
+  contact. The old missing-metadata branch also returned verified without proof.
+- Recording the ambiguous open-chat failure changed awaiting_user_selection to
+  failed, losing the pending selection state and allowing a blind Enter shortcut.
+- Failed send drafts were not retained for spoken retry; the short contact-name
+  fallback accepted "yes" as a contact. A model could attempt reply_to_message
+  immediately after send_whatsapp_message failed its recipient check.
+- No code evidence supports the model's claim that self-chats are prohibited.
+  The verified implementation failure is not proof of the exact live header
+  contents during the user's session; no live desktop reproduction was performed.
+
+### Resulting behavior
+
+Header checks now read embedded header controls, compare the full selected name
+(including emoji and '(You)'), and refuse unknown/mismatched targets. Search may
+remain fuzzy but sending uses the selected canonical contact only, with another
+header check immediately before Enter. A matching already-open named chat avoids
+the redundant search. Wrong/unreadable headers still prevent sending.
+
+Pending search selections survive ambiguity. "Open the first one" uses the stored
+selection through the verified chat-opening tool, with no blind Enter shortcut.
+Bare yes/no without a pending action cannot be treated as a contact search.
+
+Only a definitively unsent recipient-check failure retains the exact selected
+recipient and verbatim message as a retry draft, for up to 120 seconds. A fresh
+explicit affirmation/retry rechecks it once; cancellation, expiry or a new
+instruction clears it. Unconfirmed delivery is never saved for this retry path.
+Model-initiated send aliases are blocked for the remainder of a turn after a
+recipient-verification failure. Existing confirmation and uncertain-delivery
+duplicate-send guards remain in place. Failure context reports the observed
+error and stops speculative claims that messaging yourself is disallowed.
+
+The console now separately reports time spent in the confirmation callback and
+labels voice TTS time as including playback. This clarifies the existing timing
+measurements; no new real-device latency benchmark or speed claim is made.
+
+### Verification and Git handoff
+
+15 new mocked recovery regressions passed, including button-only embedded
+self-chat headers, sibling-name rejection, stale verification invalidation,
+header changes during typing, exact-draft retry, expired/cancelled drafts,
+uncertain delivery, alias blocking and confirmation timing. Existing checks:
+12 WhatsApp agent tests, 58 interaction tests, 13 Bedrock tests, 8 fast-path tests,
+12 regression-fix tests, 15 security-stage1 tests and 6 voice/hardening tests
+passed (139 focused tests total). Existing fixtures were corrected to expose
+realistic selected header controls instead of relying on the old fail-open path.
+Syntax compilation and diff whitespace checks passed. UI input/send calls in
+the recovery tests are mocked; no real WhatsApp message was sent by this task.
+
+Changes are on codex/whatsapp-recipient-followups. Earlier uncommitted edits were
+preserved and are excluded from this fix's commit. No merge, push or PR publication
+has been performed. Restart TARS to load the changed code, then check contact
+selection first. A user-authorized self-chat send and real timing check remain
+manual acceptance steps; no end-to-end desktop readiness is claimed.

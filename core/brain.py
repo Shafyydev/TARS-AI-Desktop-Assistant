@@ -180,6 +180,8 @@ class TARSAgent:
         self.system_prompt = build_system_prompt(self.settings)
         self.confirmation_callback: Optional[Callable[[str, Dict[str, Any]], bool]] = None
         self.pending_confirmation: Optional[Dict[str, Any]] = None
+        self.pending_whatsapp_retry: Optional[Dict[str, Any]] = None
+        self._confirmation_wait_seconds = 0.0
         self._grant_fast_path_confirmation: bool = False
         self.whatsapp_state = get_whatsapp_state_manager()
         self.last_whatsapp_contact: Optional[str] = None
@@ -379,6 +381,7 @@ class TARSAgent:
         arguments = dict(arguments)
         arguments.pop("_confirmed", None)
         result = self._execute_tool_inner(tool_name, arguments)
+        self._remember_whatsapp_retry(tool_name, arguments, result)
         # Model-visible text from web pages, mail bodies, and files is untrusted input.
         # Wrap it so the model treats it as data instead of instructions.
         if tool_name in self.UNTRUSTED_TOOLS and isinstance(result, dict):
@@ -388,6 +391,56 @@ class TARSAgent:
                     result[key] = f"<untrusted_content>\n{value}\n</untrusted_content>"
         self._log_tool_call(tool_name, arguments, result)
         return result
+
+    def _remember_whatsapp_retry(self, tool_name, arguments, result):
+        if tool_name in {"open_whatsapp_chat", "open_chat", "search_contacts"}:
+            self.pending_whatsapp_retry = None
+        if tool_name not in self.WHATSAPP_EXTERNAL_WRITE_TOOLS:
+            return
+        self.pending_whatsapp_retry = None
+        if (isinstance(result, dict) and result.get("success") is False
+                and result.get("send_attempted") is False and result.get("retryable") is True
+                and str(result.get("verification", "")).upper() in {"MISMATCH", "UNKNOWN"}
+                and result.get("contact") and arguments.get("message")):
+            # Retain only an exact selected recipient and a definitively unsent
+            # draft. Unconfirmed delivery is never eligible for this retry flow.
+            self.pending_whatsapp_retry = {
+                "args": {"contact_name": result["contact"], "message": arguments["message"]},
+                "created_at": time.monotonic(), "error": result.get("error") or "Recipient verification failed.",
+            }
+
+    def _handle_whatsapp_retry(self, prompt):
+        pending = getattr(self, "pending_whatsapp_retry", None)
+        if not pending:
+            return None
+        if time.monotonic() - pending["created_at"] > 120:
+            self.pending_whatsapp_retry = None
+            return None
+        clean = re.sub(r"\s+", " ", re.sub(r"[^a-z\s]", " ", prompt.lower())).strip()
+        if clean in {"no", "cancel", "never mind", "nevermind", "don t retry", "do not retry", "don t send", "do not send"}:
+            self.pending_whatsapp_retry = None
+            return {"response": "Cancelled the unsent WhatsApp draft.", "steps": [], "success": True}
+        if re.match(r"^(?:what (?:happened|went wrong)|why (?:did|didn't|was|is))\b", clean):
+            return {"response": pending["error"], "steps": [], "success": False}
+        affirmative_retry = bool(re.fullmatch(
+            r"(?:yes|yeah|yep|sure|okay|ok)(?:\s+(?:tars|please|send|it|the|message|go|ahead))*", clean))
+        if not (affirmative_retry or clean in {"retry", "try again", "retry send", "send again"}):
+            # A new instruction must not leave an old draft waiting for an
+            # unrelated 'yes' later in the conversation.
+            self.pending_whatsapp_retry = None
+            return None
+        self.pending_whatsapp_retry = None
+        args = dict(pending["args"])
+        # This is a fresh user affirmation of the stored, definitively unsent
+        # draft, just like the existing pending-confirmation path below.
+        result = self._execute_tool_inner("send_whatsapp_message", args, confirmation_granted=True)
+        self._remember_whatsapp_retry("send_whatsapp_message", args, result)
+        self._log_tool_call("send_whatsapp_message", args, result)
+        response, ok = self._reply(result, "WhatsApp send could not be verified.")
+        if ok:
+            self.last_whatsapp_contact = result.get("contact") or args["contact_name"]
+        return {"response": response, "success": ok,
+                "steps": [{"tool": "send_whatsapp_message", "args": args, "result": result}]}
 
     _SHELL_TOOL_ALLOWED_KEYS = {
         "run_powershell": frozenset({"command", "timeout", "cwd"}),
@@ -457,7 +510,11 @@ class TARSAgent:
                     is_confirmed = False
             if not is_confirmed:
                 if self.confirmation_callback is not None:
-                    is_confirmed = bool(self.confirmation_callback(tool_name, arguments))
+                    confirm_started = time.perf_counter()
+                    try:
+                        is_confirmed = bool(self.confirmation_callback(tool_name, arguments))
+                    finally:
+                        self._confirmation_wait_seconds = getattr(self, "_confirmation_wait_seconds", 0.0) + (time.perf_counter() - confirm_started)
                     if not is_confirmed:
                         return {
                             "success": False,
@@ -631,6 +688,7 @@ class TARSAgent:
         2. Knowledge Path: Instant free knowledge retrieval for simple informational queries.
         3. Orchestration Engine: Multi-step task planner, contextual follow-ups, and ReAct tool-calling loop.
         """
+        self._confirmation_wait_seconds = 0.0
         self.memory.add_message("user", user_prompt)
 
         # 0. Check cancellation request
@@ -647,6 +705,7 @@ class TARSAgent:
                 pending = self.pending_confirmation
                 self.pending_confirmation = None
                 tool_res = self._execute_tool_inner(pending["tool"], pending["args"], confirmation_granted=True)
+                self._remember_whatsapp_retry(pending["tool"], pending["args"], tool_res)
                 self._log_tool_call(pending["tool"], pending["args"], tool_res)
                 ok = tool_res.get("success", False) if isinstance(tool_res, dict) else False
                 if ok and pending["tool"] in self.WHATSAPP_EXTERNAL_WRITE_TOOLS:
@@ -693,6 +752,11 @@ class TARSAgent:
                 resp = {"response": "Action cancelled by user.", "steps": [], "success": False}
                 self.memory.add_message("assistant", resp["response"], [])
                 return resp
+
+        retry_result = self._handle_whatsapp_retry(user_prompt)
+        if retry_result is not None:
+            self.memory.add_message("assistant", retry_result["response"], retry_result.get("steps", []))
+            return retry_result
 
         # 1. Check for multi-step compound tasks or contextual follow-ups first
         p_lower = user_prompt.strip().lower()
