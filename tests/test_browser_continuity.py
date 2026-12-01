@@ -157,7 +157,8 @@ class NativeBrowserContinuityTests(unittest.TestCase):
         with patch.object(native, "focus_browser", return_value=window), patch.object(native, "_assert_foreground"), \
              patch("tools.gui_tools.press_keys", return_value={"success": True}) as keys, \
              patch("tools.interaction_tools.copy_to_clipboard", return_value=True), \
-             patch.object(native, "_address", return_value=None), patch.object(native.time, "sleep"):
+             patch.object(native, "_address", return_value="https://github.com/Shafyydev"), \
+             patch.object(native, "_browser_tabs", return_value=[]), patch.object(native.time, "sleep"):
             first = native.navigate("https://github.com/Shafyydev")
             second = native.navigate("https://github.com/pulls")
         self.assertEqual((first["hwnd"], second["hwnd"]), (1, 1))
@@ -165,11 +166,13 @@ class NativeBrowserContinuityTests(unittest.TestCase):
         self.assertEqual(keys.call_args_list, [call(["ctrl", "l"]), call(["ctrl", "v"]), call(["enter"])] * 2)
         self.assertFalse(second["navigation_verified"])
 
-    def test_new_tab_key_requires_explicit_request(self):
+    def test_explicit_new_tab_is_still_supported(self):
         with patch.object(native, "focus_browser", return_value={"hwnd": 1}), patch.object(native, "_assert_foreground"), \
+             patch.object(native, "_confirm_new_tab"), \
              patch("tools.gui_tools.press_keys", return_value={"success": True}) as keys, \
              patch("tools.interaction_tools.copy_to_clipboard", return_value=True), \
-             patch.object(native, "_address", return_value=None), patch.object(native.time, "sleep"):
+             patch.object(native, "_address", return_value=None), \
+             patch.object(native, "_browser_tabs", return_value=[]), patch.object(native.time, "sleep"):
             native.navigate("https://github.com/pulls", new_tab=True)
         self.assertEqual(keys.call_args_list[0], call(["ctrl", "t"]))
 

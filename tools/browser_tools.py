@@ -11,8 +11,8 @@ from typing import Dict, Any, List, Optional, Tuple
 
 def open_url(url: str, new_tab: bool = False) -> Dict[str, Any]:
     """
-    Opens a URL in the existing visible browser's current tab.
-    A new tab is used only when the user explicitly requests one.
+    Opens a URL in that website's reusable tab in the existing browser window.
+    The dashboard and other websites' tabs are protected.
     """
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url

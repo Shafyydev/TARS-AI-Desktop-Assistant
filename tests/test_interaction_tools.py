@@ -225,21 +225,21 @@ class TestInteractionTools(unittest.TestCase):
         self.assertIn("unknown", res["error"].lower())
 
 
-    @patch("tools.interaction_tools.smart_type")
+    @patch("tools.interaction_tools.browser_tools.open_url")
     @patch("tools.interaction_tools.get_active_window_context")
     def test_smart_search_in_browser(self, mock_ctx, mock_type):
         mock_ctx.return_value = {"title": "Brave", "category": "browser", "class_name": "Chrome_WidgetWin_1"}
-        mock_type.return_value = {"success": True}
+        mock_type.side_effect = lambda url: {"success": True, "url": url}
         res = it.smart_search("interstellar", engine="google")
         self.assertTrue(res["success"])
         self.assertIn("google.com/search?q=interstellar", res["url"])
         mock_type.assert_called_once()
 
-    @patch("tools.interaction_tools.smart_type")
+    @patch("tools.interaction_tools.browser_tools.open_url")
     @patch("tools.interaction_tools.get_active_window_context")
     def test_smart_search_youtube_in_browser(self, mock_ctx, mock_type):
         mock_ctx.return_value = {"title": "Brave", "category": "browser", "class_name": "Chrome_WidgetWin_1"}
-        mock_type.return_value = {"success": True}
+        mock_type.side_effect = lambda url: {"success": True, "url": url}
         res = it.smart_search("interstellar trailer", engine="youtube")
         self.assertTrue(res["success"])
         self.assertIn("youtube.com/results?search_query=interstellar+trailer", res["url"])

@@ -328,7 +328,9 @@ def main() -> None:
             except OSError:
                 time.sleep(0.05)
         _dash_srv.reset_ui_open_signal()
-        webbrowser.open(f"http://{_dash_host}:{_dash_port}")
+        from tools.browser_tab_policy import register_dashboard_url
+        register_dashboard_url(f"http://{_dash_host}:{_dash_port}")
+        webbrowser.open(f"http://{_dash_host}:{_dash_port}", new=2)
         console.print(f"[green][+] Web dashboard: http://{_dash_host}:{_dash_port}[/green]")
         # Synchronize intro voice playback to ~0.5s after dashboard mounts & renders in browser.
         _dash_srv.wait_for_ui_open(timeout=2.5)
