@@ -1,6 +1,6 @@
 """Unit tests for TARS execution tools, voice components, and safety layer."""
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from tools.safety import SafetyValidator
 from tools.terminal_tools import run_powershell
 from tools.os_tools import get_system_telemetry
@@ -18,7 +18,8 @@ class TestTARS(unittest.TestCase):
         self.memory = MemoryStore(":memory:")
         self.speaker = VoiceSpeaker()
         self.listener = VoiceListener()
-        self.agent = TARSAgent()
+        with patch("core.brain.MemoryStore", return_value=self.memory):
+            self.agent = TARSAgent()
         self.agent.set_confirmation_callback(lambda tool, args: True)
 
     def test_safe_command(self):
@@ -130,10 +131,14 @@ class TestTARS(unittest.TestCase):
         self.assertIn("TARS", res_who["response"])
 
     def test_github_profile_navigation(self):
+        # Routing is tested without launching or navigating a real user browser.
+        launcher = MagicMock(return_value={"success": True, "message": "Opened GitHub profile."})
+        self.agent.tool_registry["launch_application"] = launcher
         res = self.agent.run_agent_loop("go to my profile github")
         self.assertTrue(res["success"])
         self.assertEqual(res["steps"][0]["tool"], "launch_application")
         self.assertIn("Shafyydev", res["steps"][0]["args"]["app_name"])
+        launcher.assert_called_once()
 
     def test_gui_controls_fast_paths(self):
         # Click

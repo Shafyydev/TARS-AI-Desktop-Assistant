@@ -78,7 +78,7 @@ class TestPhase9To11Hardening(unittest.TestCase):
 
         prof_dir = self.tmp / "BraveProfile"
         ba.browser_close()
-        with patch.dict(os.environ, {"TARS_BROWSER_PROFILE_DIR": str(prof_dir)}, clear=False), patch(
+        with patch.dict(os.environ, {"TARS_BROWSER_PROFILE_DIR": str(prof_dir), "TARS_ALLOW_SEPARATE_BROWSER": "1"}, clear=False), patch(
             "tools.browser_automation.socket.create_connection", side_effect=OSError("no cdp"), create=True
         ) if hasattr(ba, "socket") else patch("socket.create_connection", side_effect=OSError("no cdp")), patch(
             "playwright.sync_api.sync_playwright"

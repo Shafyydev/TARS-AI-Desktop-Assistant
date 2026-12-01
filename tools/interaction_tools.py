@@ -705,7 +705,7 @@ def smart_search(query: str, engine: str = "google") -> Dict[str, Any]:
                     "message": f"Opened a new tab searching {engine.title()} for '{clean_q}'.",
                     "method": "browser:new_tab",
                 }
-        return os_tools.launch_application(search_url)
+        return browser_tools.open_url(search_url, new_tab=True)
 
     if ctx["category"] == "browser":
         # In an active browser: focus URL bar, type search URL, and press Enter

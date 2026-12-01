@@ -1718,3 +1718,50 @@ preserved and are excluded from this fix's commit. No merge, push or PR publicat
 has been performed. Restart TARS to load the changed code, then check contact
 selection first. A user-authorized self-chat send and real timing check remain
 manual acceptance steps; no end-to-end desktop readiness is claimed.
+
+## 42. Visible Brave window and same-tab continuity (2026-12-02)
+
+The user requested English replies and browser work in the existing visible
+window/current tab: GitHub profile followed by pull requests must not silently
+launch a separate Brave instance, profile, or tab. This preference is now also
+recorded in AGENTS.md and the runtime personality instructions.
+
+Code inspection found that absent CDP access caused _ensure_browser to launch
+a dedicated or ephemeral automation browser. CDP attachment chose the first tab
+and could create a new context/page; ordinary URL launches used Windows/default
+browser opening separately from automation. These paths explain the reported
+extra-browser behavior; no new live GitHub acceptance result is claimed.
+
+Default behavior now reuses an existing focused CDP tab and verifies that it is
+in the foreground browser. It creates no context/page when attaching. If DOM
+access is unavailable, URL navigation and whole-page reading use the same visible
+browser through native address-bar and accessibility controls. Keyboard input
+requires verified foreground HWND/process; browser file dialogs are excluded.
+The native path reports whether URL navigation was actually verified rather than
+claiming a page loaded solely because Enter was pressed. No visible browser, an
+unreadable page, or unsupported CSS controls yields an explicit error with
+desktop-tool guidance; it does not launch another automation profile.
+
+GitHub/profile and ordinary URL launches share that route. Existing browser app
+commands focus their open window. A _blank HTTP link is followed in the current
+tab. Explicit user requests for a new tab still work. Closing/resetting a CDP
+attachment detaches without closing the user's browser. Legacy separate-profile
+automation now requires TARS_ALLOW_SEPARATE_BROWSER=1; default/example value is 0.
+Existing legacy profile/headless flags alone do not enable a separate launch.
+GitHub/pull-request workflows expose native UI tools when DOM access is absent.
+
+Verification: 17 new mocked continuity tests, 20 desktop/browser tests, 6 voice
+hardening tests, 7 recovery tests, 13 Bedrock tests, 58 interaction tests, 15
+WhatsApp recovery tests, 12 regression-fix tests, 8 fast-path tests, 2 browser
+enhancement tests and the corrected GitHub routing test passed (159 focused
+checks across these runs). An initial full tools run had 53 passes and one
+failure in the old live GitHub test; that fixture now mocks navigation and uses
+in-memory agent persistence, and passed separately after correction. The new
+continuity tests mock all browser/desktop I/O. Syntax and diff checks passed.
+Manual same-window/tab behavior and real navigation timing remain to be checked
+after restarting TARS; this is not a production or live-device readiness claim.
+
+Changes are prepared on codex/brave-same-tab in the original checkout so its
+next restart loads the fix. Unrelated training edits are preserved and excluded.
+Publication integrates current remote work in a clean checkout; master is not
+merged or force-pushed. Raw voice recordings remain private.
