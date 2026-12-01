@@ -1,0 +1,103 @@
+# Personal Hey TARS activation: verified collection workflow
+
+Updated 2026-12-02. Personal household experiment; activation readiness is unproven.
+
+## Intended behavior
+
+Detect the wake phrase, then verify the speaker against s001 enrollment audio.
+Only both passing may start a conversation. s002 and s003 saying the same phrase
+are rejection examples for speaker verification. After activation, conversation
+is open to everyone. Manual activation and existing fallback remain available.
+Runtime currently has phrase detection only; no speaker verifier is integrated.
+
+## Existing evidence
+
+30 WAV recordings exist under `datasets/raw/positive/train`: ten each for s001,
+s002 and s003, all named session001. All 30 have distinct SHA-256 hashes and pass
+the existing positive audio validator. They remain train-only; do not randomly
+divide this session across train, validation and test.
+
+The user confirmed permission from all three participants in the Codex chat on
+2026-12-02. Metadata records that confirmation as
+`participant-permission-confirmed-by-user`; it does not claim a signed consent
+document exists. Device, room, distance, and exact phrase variant are unverified.
+Speaker identities and the phrase are user-supplied, not inferred from filenames
+or independently verified by an acoustic model.
+
+## CSV and manifest contract
+
+`datasets/metadata/positive_human_metadata.csv` has one row per existing WAV.
+`path` is relative to `datasets/raw/positive`, using forward slashes, e.g.
+`train/positive_human_s001_session001_001.wav`.
+
+- All clips retain `label=positive`: they contain the wake phrase for stage one.
+- s001: `target_speaker=true`, `speaker_role=target`.
+- s002/s003: `target_speaker=false`, `speaker_role=non_target_same_phrase`.
+- `session_id` and `source_id` use speaker-qualified IDs such as `s001_session001`.
+- `phrase_variant=Hey TARS` records the user-reported phrase; notes explicitly
+  state that the exact variant was not verified.
+- `recording_type=human_recording`, `acquisition_method=human_recording`.
+- Keep ordinary background and near-miss phrase negatives in separate manifests.
+
+Preparation scans recursively; it does not limit discovery to CSV rows. Review
+the input directory before regenerating. CSV matching tries absolute path, then
+filename, then input-root-relative path. Use unique filenames and exact relative
+paths. A folder named `train` does not assign a split: explicit CSV `split` wins;
+otherwise a hash of `source_id` determines it. Never rely on that fallback here.
+
+Preparation computes IDs, audio properties and hashes. It preserves the existing
+license/source/acquisition/notes fields and the five optional fields added for
+this workflow: recording_type, target_speaker, speaker_role, phrase_variant,
+session_id. Other arbitrary CSV columns are not automatically preserved.
+
+## Reproduce validation from the repository root
+
+```powershell
+python training/hey_tars/prepare_hey_tars_dataset.py --input-dir training/hey_tars/datasets/raw/positive --metadata-csv training/hey_tars/datasets/metadata/positive_human_metadata.csv --output training/hey_tars/datasets/metadata/positive_human_manifest.json --dataset-name hey_tars_household_session001 --baseline-commit 8e97cd4
+python training/hey_tars/validate_hey_tars_positive_dataset.py --manifest training/hey_tars/datasets/metadata/positive_human_manifest.json
+python training/hey_tars/validate_personalized_activation_dataset.py --manifest training/hey_tars/datasets/metadata/positive_human_manifest.json --target-speaker s001 --allow-incomplete-splits
+```
+
+Omitting `--allow-incomplete-splits` currently fails as expected: both roles lack
+validation and test coverage. Collection validation is not a model evaluation.
+Generic positive validation accepts all three speakers; it neither verifies
+speaker identity nor proves consent. Notes do not control model behavior.
+
+## Next collection and evaluation
+
+Suggested household pilot totals (collection goals, not acceptance evidence):
+
+| Speaker | Train | Validation | Test | Total | Additional clips |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| s001 | 60 | 20 | 20 | 100 | 90 |
+| s002 | 20 | 10 | 20 | 50 | 40 |
+| s003 | 20 | 10 | 20 | 50 | 40 |
+
+The next session can collect s001_session002: 20 validation clips, in a fresh
+recording sitting, with quiet close and modest-distance speech. Record actual
+conditions and allocate the whole session to validation. Collect new s002 and
+s003 validation sessions of ten clips each. Later test sessions must be recorded
+separately and never used for enrollment, training or threshold selection. Do
+not move existing session001 clips to fill quotas. Reusing these same speakers
+is deliberate for a household experiment; it is not unknown-speaker testing.
+
+Select and pin an offline speaker-verifier checkpoint only after checking local
+dependencies and its model license. The previous ECAPA suggestion is a candidate,
+not a verified best model on this machine. Enroll using s001 train clips only;
+calibrate the phrase and verification thresholds using validation clips only.
+Report stage-one recall, final target activation rate, per-speaker false accepts,
+sample counts, and background false activations per real audio hour. Test an
+unrestricted post-activation conversation and manual activation separately.
+Do not fabricate scores or equate zero errors in a small sample with certainty.
+
+Legacy staging/evaluation scripts do not implement two-stage speaker verification;
+some experimental positive selection is restricted to `positive_piper_` files.
+Passing this manifest to them does not produce personalized-activation evidence.
+
+## Production boundary
+
+Production evidence requirements remain separate and unchanged. Three household
+speakers do not satisfy a general multi-speaker production evidence requirement.
+`assess_production_readiness.py` is referenced in older documents but is absent
+from this checkout; do not claim a gate execution. No model was trained, downloaded
+or integrated during this metadata task. Raw audio remains ignored by Git.

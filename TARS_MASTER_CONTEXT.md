@@ -634,7 +634,7 @@ flowchart TD
 | 2026-11-29 (14:18) | Autonomy Validation â€” Priority 1 | Fixed `_analyze_scene` & `visual_verify` Gemini/OpenRouter native dispatch (`_analyze_with_vision_provider`), exposed `run_visual_task`, added `V4_closed_loop_visual_controller` | Eliminate `groq` coercion bug in visual adapters and wire closed-loop visual execution as an agent tool | `core/visual_agent.py`, `core/brain.py`, `core/orchestrator.py`, `tools/__init__.py`, `tests/test_phase6_vision.py`, `tests/interactive_phase6_vision_acceptance.py` | Full vision provider dispatch & `100`-tool exposure (`MODEL_TOOL_NAMES`) | `28/28` (`test_phase6_vision` + `test_bedrock_provider`); `--with-bedrock` desktop acceptance `BLOCKED_BY_SANDBOX_DESKTOP` | `4d66d31` | `checkpoint/before-priority2-3-recovery` (`4d66d31`) | Partial (Unit tested; V1-V4 Desktop Pending) |
 | 2026-11-29 (14:28) | Autonomy Validation â€” Priorities 2â€“3 | Bumped `MemoryStore` to `SCHEMA_VERSION=3` (`active_task_checkpoints`), added `TaskState.from_dict`, `build_replan_prompt`, `_execute_plan_state`, `resume_interrupted_task`, `IsHungAppWindow` (`check_application_health`, `focus_window` refusal), `_run_with_browser_recovery` across Playwright tools, fixed `/api/status`, added `/api/tasks` & `/api/diagnostics`, suppressed `distutils` warning in `VoiceListener` | Enable mid-run crash recovery, adaptive replanning, hung-window protection, Playwright auto-recovery, and clean dashboard telemetry | `core/memory.py`, `core/task_state.py`, `core/planner.py`, `core/orchestrator.py`, `tools/gui_tools.py`, `tools/browser_automation.py`, `tools/__init__.py`, `core/brain.py`, `dashboard/server.py`, `core/voice_listener.py`, `tests/test_priority2_3_recovery.py` | Live checkpoint persistence + bounded adaptive recovery + resilient Win32/Playwright guards | **`250/250`** CI PASS (`111.831s`), `7/7` new recovery tests | `aa0a0bb` | `checkpoint/before-priority4-coding` (`aa0a0bb`) | Verified (Unit & Integration) |
 | 2026-11-29 (14:33) | Autonomy Validation â€” Priorities 4â€“6 & CI | Fixed `_execute_plan_state` post-fix verification re-run signature limit (`sig_counts < 2` with intervening step) & captured `run_powershell` `stderr`/`stdout` in replan errors; added `tests/test_priority4_to_6_autonomy.py` & updated `.github/workflows/ci.yml`; ran Priority 4 coding benchmark, Priority 5 live probes, Priority 6 560-op 2-wave soak | Priority 4 exposed that strict `tried_sigs` dropped post-patch `unittest` re-runs; establish automated soak/coding/readiness CI and probe real external limits | `core/orchestrator.py`, `tests/test_priority4_to_6_autonomy.py`, `.github/workflows/ci.yml` | Adaptive replan now supports diagnose -> fail -> fix -> re-test -> pass loops mathematically bounded `<=2` | **`253/253`** CI PASS (`98.473s`); `--diagnostics` PASS; `edge-tts -> Groq Whisper` `684.22 ms`; Gmail read PASS; Calendar `403` blocked; Soak `560` ops PASS (`+0.86 MB` RSS, `0` handles) | `264058a` | `checkpoint/after-autonomy-validation` (`264058a`) | Verified |
-| 2026-11-29 (post-14:53) | Permanent Project Documentation | Created [TARS_MASTER_CONTEXT.md](file:///D:/codehub/TARS/TARS_MASTER_CONTEXT.md) with full reconstructed Git history, `A`–`L` subsystem architectures, `7` Mermaid diagrams, `10` ADRs, legacy doc discrepancies, current-state tracker, and append-only changelog | Establish a single canonical technical & handoff reference for all future development and ChatGPT sessions | `TARS_MASTER_CONTEXT.md` | Pure documentation commit (zero code or config side effects) | Verified every file, LOC, tool count, Git hash, checkpoint, and `253/253` suite evidence directly | *Standalone docs commit following `264058a`* | Preserves `checkpoint/after-autonomy-validation` (`264058a`) | Verified |
+| 2026-11-29 (post-14:53) | Permanent Project Documentation | Created [TARS_MASTER_CONTEXT.md](file:///D:/codehub/TARS/TARS_MASTER_CONTEXT.md) with full reconstructed Git history, `A`â€“`L` subsystem architectures, `7` Mermaid diagrams, `10` ADRs, legacy doc discrepancies, current-state tracker, and append-only changelog | Establish a single canonical technical & handoff reference for all future development and ChatGPT sessions | `TARS_MASTER_CONTEXT.md` | Pure documentation commit (zero code or config side effects) | Verified every file, LOC, tool count, Git hash, checkpoint, and `253/253` suite evidence directly | *Standalone docs commit following `264058a`* | Preserves `checkpoint/after-autonomy-validation` (`264058a`) | Verified |
 | 2026-11-29 | Autonomy Remediation Planning | Created `TARS_AUTONOMY_REMEDIATION_ROADMAP.md` with evidence-backed gap inventory (22 gaps), severity/priority matrix, root-cause analysis, 6-stage implementation roadmap, file/module impact analysis, regression/security risks, validation strategy, measurable completion criteria, blockers/dependencies, and definition of full autonomy readiness. Updated this changelog. No application code modified. | Produce prioritized remediation plan from `TARS_FULL_AUTONOMY_ASSESSMENT.md` (commit `2d35a73`) per analysis-only phase | `TARS_AUTONOMY_REMEDIATION_ROADMAP.md`, `TARS_MASTER_CONTEXT.md` | Pure documentation commit (zero code or config side effects); records assessment commit `2d35a73` | No tests run (analysis/planning phase only) | *Standalone docs commit following `2d35a73`* | Preserves `checkpoint/after-autonomy-validation` (`264058a`) | Verified (docs only) |
 | 2026-11-29 | Stage 1: Security & Reliability | Implemented SEC-01 (launch command metachar validation in _spawn_launch_process), SEC-02 (confirmation-gate propagation audit), SEC-03 (safety audit trail in 	ools/safety.py: _record_audit, get_safety_audit_log, clear_safety_audit_log). | Eliminate shell injection surface; strengthen safety traceability | 	ools/os_tools.py, 	ools/safety.py, TARS_MASTER_CONTEXT.md | Hardened launch validation; added safety audit trail | Full suite 270/270 PASS | *Stage 1 commit* | checkpoint/before-stage1-security | Verified |
 
@@ -706,30 +706,30 @@ Evidence collected:
 
 ### 10.4 Recommended Next Milestones
 
-Milestone 1 — Integration Hygiene (Low Risk)
+Milestone 1 â€” Integration Hygiene (Low Risk)
 - Merge or reconcile `master` WhatsApp stateful work into `feat/bedrock-claude`.
 - Fix `test_snap_window_valid_mocked`.
 - Run full regression suite and record exact pass/fail counts.
 
-Milestone 2 — Interactive Desktop Acceptance (High Impact, Environment-Dependent)
+Milestone 2 â€” Interactive Desktop Acceptance (High Impact, Environment-Dependent)
 - Run `python tests\interactive_phase6_vision_acceptance.py --with-bedrock` on unlocked `WinSta0\Default`.
 - Record signed V1-V4 evidence.
 - Do not report sandbox execution as physical acceptance.
 
-Milestone 3 — WhatsApp Agent State (High Impact)
+Milestone 3 â€” WhatsApp Agent State (High Impact)
 - Implement observed/verified task state for search results, selected contact, active chat, and pending action.
 - Add contextual follow-up resolution ("first chat", "that person", "his last message").
 - Add regression tests for ambiguous contacts and follow-up references.
 
-Milestone 4 — Voice Hardware Acceptance (Medium/High Impact)
+Milestone 4 â€” Voice Hardware Acceptance (Medium/High Impact)
 - Complete physical microphone, speaker, barge-in, and wake-word tests.
 - Route voice commands through the same orchestration and safety pipeline.
 
-Milestone 5 — Security Audit (High Risk Reduction)
+Milestone 5 â€” Security Audit (High Risk Reduction)
 - Audit command execution, filesystem boundaries, credentials, prompt injection, browser content, tool permissions, and confirmation bypasses.
 - Add regression tests for fail-closed behavior.
 
-Milestone 6 — Production Hardening and Documentation
+Milestone 6 â€” Production Hardening and Documentation
 - Fix dashboard CORS for `:8765`.
 - Synchronize README with current architecture.
 - Update `TARS_Master_Roadmap.md` with evidence-backed capability classifications.
@@ -1166,7 +1166,7 @@ Full regression suite: 270 tests OK.
 
 ### 19.2 Final Decision
 
-**GO — Claude Opus is approved for controlled production promotion behind explicit configuration.**
+**GO â€” Claude Opus is approved for controlled production promotion behind explicit configuration.**
 
 Conditions:
 - Groq remains the immediate rollback provider.
@@ -1373,10 +1373,10 @@ TARS is a Windows desktop AI assistant with voice/text control, tool orchestrati
 
 ### 26.5 Recent Key Commits
 
-- `a213de9` — feat(provider): promote Claude Opus to primary with Groq automatic fallback
-- `ff58de9` — docs: record Claude Opus production promotion
-- `f5e2c83` — docs: add final production readiness report
-- `945d1ce` — fix: verify first WhatsApp chat and improve voice confirmation
+- `a213de9` â€” feat(provider): promote Claude Opus to primary with Groq automatic fallback
+- `ff58de9` â€” docs: record Claude Opus production promotion
+- `f5e2c83` â€” docs: add final production readiness report
+- `945d1ce` â€” fix: verify first WhatsApp chat and improve voice confirmation
 
 ### 26.6 Current Branch and State
 
@@ -1431,7 +1431,7 @@ Full Desktop Autonomy & Intelligence Assessment:
 
 ---
 
-## 3. OpenWakeWord "Hey TARS" Training Pipeline — Session Update (2026-11-30)
+## 3. OpenWakeWord "Hey TARS" Training Pipeline â€” Session Update (2026-11-30)
 
 ### 3.1 Objective
 Train a custom openWakeWord model for "Hey TARS" via Docker/CI with real datasets, moving from a broken pipeline to a learning model.
@@ -1440,26 +1440,26 @@ Train a custom openWakeWord model for "Hey TARS" via Docker/CI with real dataset
 
 | Run | Result |
 |---|---|
-| 46410187774 | FAILED — Piper voice persistence (`/tmp/piper_voices/` ephemeral across containers) |
+| 46410187774 | FAILED â€” Piper voice persistence (`/tmp/piper_voices/` ephemeral across containers) |
 | 46413461485 | In progress during fixes; build + acquisition |
 | 46428804089 | Full pipeline SUCCESS (build, acquire, preflight, generate 240, manifest, validate, stage, train, evaluate, upload) |
 | 46436433248 | max_negative_weight 1500?200 experiment; still collapsed (recall 0) |
 | 46441231692 | target_fp 0.2?1000 (disable doubling); still collapsed |
-| 46446431668 | **BEST BASELINE** — neutralized weight ramp (constant 1): recall 1.0, FPR 10.06/hr, precision 0.724, F1 0.84, pos mean 0.908, neg mean 0.046 |
+| 46446431668 | **BEST BASELINE** â€” neutralized weight ramp (constant 1): recall 1.0, FPR 10.06/hr, precision 0.724, F1 0.84, pos mean 0.908, neg mean 0.046 |
 | 46452783553 | False-positive diagnostic: 16 triggers, all from LibriSpeech speech (speakers 260, 6829, 1995, 8224, 2961, 8230); MUSAN 0 triggers |
-| 46460324972 | Hard-negative oversampling experiment — REGRESSED (FPR 27.03/hr, precision 0.494, F1 0.661). Rejected. |
-| 46473529370 | Regularization (weight decay 1e-4) experiment — REGRESSED (FPR 23.26/hr, precision 0.532, F1 0.694). Reverted. |
+| 46460324972 | Hard-negative oversampling experiment â€” REGRESSED (FPR 27.03/hr, precision 0.494, F1 0.661). Rejected. |
+| 46473529370 | Regularization (weight decay 1e-4) experiment â€” REGRESSED (FPR 23.26/hr, precision 0.532, F1 0.694). Reverted. |
 
 ### 3.3 Commits (feat/bedrock-claude)
-- `a7df45d` — Piper voice persistence: idempotency, preflight (verify_piper_voices.py), merge script, config-file validation
-- `0239b8e` — positive_clips path resolution + training.log permission (tee inside container)
-- `40b459d` — evaluate held-out filter + evaluation.log permission
-- `3231a78` — max_negative_weight 1500?200
-- `bd31934` — target_fp 0.2?1000 (disable doubling)
-- `354e794` — neutralize negative-weight ramp (constant weight 1) — **the fix that worked**
-- `5f12baf` — speaker-aware hard-negative mining (mine_hard_negatives.py + baseline analysis)
-- `d2d64cf` — false-positive diagnostic (analyze_false_positives.py)
-- `5622738` ? `3a23346` — weight decay experiment + revert
+- `a7df45d` â€” Piper voice persistence: idempotency, preflight (verify_piper_voices.py), merge script, config-file validation
+- `0239b8e` â€” positive_clips path resolution + training.log permission (tee inside container)
+- `40b459d` â€” evaluate held-out filter + evaluation.log permission
+- `3231a78` â€” max_negative_weight 1500?200
+- `bd31934` â€” target_fp 0.2?1000 (disable doubling)
+- `354e794` â€” neutralize negative-weight ramp (constant weight 1) â€” **the fix that worked**
+- `5f12baf` â€” speaker-aware hard-negative mining (mine_hard_negatives.py + baseline analysis)
+- `d2d64cf` â€” false-positive diagnostic (analyze_false_positives.py)
+- `5622738` ? `3a23346` â€” weight decay experiment + revert
 
 ### 3.4 Root cause of model collapse
 OpenWakeWord's `auto_train` ramps negative weights from 1 to `max_negative_weight` (1500) over training steps, then doubles if FPR > 0.2. This suppressed positive learning, collapsing output to ~0.057 for all inputs. Neutralizing the ramp to constant weight 1 restored learning (pos mean 0.908 vs neg mean 0.046).
@@ -1529,3 +1529,46 @@ Comparing `origin/master..5719fdc` confirmed zero diff in any of the affected so
 - Verify remote GitHub Actions `TARS Regression CI` green pass on PR #3 after push.
 - Await explicit user review before merging PR #3 into `master` or manually dispatching `Hey TARS Experimental Training` with Rank 1 fixes.
 - Future wake-word milestones: collect real human spoken positives and calibrate thresholds against real microphone hardware before any runtime integration into `core/wake_word.py` / `config/settings.yaml`.
+
+---
+
+## 34. Personalized household activation metadata (2026-12-02)
+
+This entry supersedes historical claims in working notes that no human recordings
+exist. The first search missed ignored WAV files; a direct filesystem search
+confirmed 30 files under `training/hey_tars/datasets/raw/positive/train`, ten each
+for s001, s002 and s003, all session001. No audio was moved or edited.
+
+The user confirmed permission from all three participants on 2026-12-02.
+`positive_human_metadata.csv`, `positive_human_manifest.json` and its `.sha256`
+file now describe those recordings. All 30 have unique hashes and passed the
+existing positive audio validator: 16000 Hz, mono, 16-bit PCM. All remain train.
+Consent is recorded as a user confirmation, not a claim of signed evidence;
+recording conditions and the exact phrase variant remain unverified.
+
+For stage-one phrase detection all entries retain label=positive. Separate
+target_speaker/speaker_role fields identify s001 as target and s002/s003 as
+non_target_same_phrase rejection examples for a future verifier. Preparation
+now preserves recording_type, target_speaker, speaker_role, phrase_variant and
+session_id. The new personalized validator passed with --allow-incomplete-splits;
+strict validation failed as expected for missing validation/test coverage.
+
+Six personalized-contract regression tests and four existing training-tool
+tests passed. These are software checks, not measured speaker-verification
+results. No enrollment, training, model integration or activation-readiness
+claim has been made. Runtime/manual activation/fallback were not modified.
+
+See `training/hey_tars/PERSONALIZED_ACTIVATION_PLAN.md` for exact path/schema
+behavior, reproducible commands, the next recording session and evaluation
+boundaries. Intended runtime remains phrase detection followed by s001 speaker
+verification, with unrestricted conversation after successful activation.
+
+Production evidence requirements remain unchanged. The documented
+assess_production_readiness.py is absent from this checkout; no gate run is
+claimed. The existing experimental scripts do not implement speaker verification.
+
+Work is on codex/personalized-activation-metadata, created from the dirty
+feat/bedrock-claude checkout at 8e97cd4, one commit behind the local remote-tracking
+ref. Existing unrelated edits remain intact. No pull/merge/push has occurred.
+27 stray CP1252 punctuation bytes in this file were converted to UTF-8, after
+saving an exact byte backup outside the repository; all existing text was kept.
