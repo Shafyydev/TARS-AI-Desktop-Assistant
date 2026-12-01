@@ -1750,3 +1750,29 @@ Establish real-world dataset per the ordered plan in the handoff instructions.
 - No real-microphone calibration evidence.
 - Unresolved license for `noise-sound-bible-0000.wav`.
 - Individual FreeSound licenses not verified beyond dataset-level claim.
+
+---
+
+## MUSAN Validator Hardening (2026-12-01)
+
+### Fixes applied
+- Removed no-op license check.
+- Added unique/non-empty ID, safe path, required audio metadata, and top-level value validation.
+- Added speaker_id field requirement.
+- Full-dataset mode now validates sample rate, channels, sample width, frame count, duration tolerance, and SHA-256.
+- Distinguishes missing vs corrupt WAV files.
+- Silence threshold is configurable (--max-silence-rms, default 1.0 RMS).
+- CI step renamed to "MUSAN metadata-only validation (audio files NOT checked)".
+
+### Tests executed
+- Focused MUSAN tests: python -m unittest discover -s tests -p "test_hey_tars_musan_integrity.py" -> 38 tests, OK.
+- Complete Hey TARS suite: python -m unittest discover -s tests -p "test_hey_tars_*.py" -> 59 tests, OK.
+- Metadata-only CLI: passed.
+- Full-dataset CLI: failed explicitly due to 763 missing audio files, as required.
+
+### Remaining blockers
+- 763 MUSAN audio files still missing locally.
+- Held-out negative audio below 3.0-hour production gate.
+- No real-human positive recordings.
+- No real-microphone calibration evidence.
+- Unresolved license for noise-sound-bible-0000.wav.

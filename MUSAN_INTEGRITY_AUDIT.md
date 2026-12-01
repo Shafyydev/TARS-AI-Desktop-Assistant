@@ -210,3 +210,48 @@ requirement. Additional negative audio sources are needed.
 ## 9. Test results
 - MUSAN integrity tests: run after implementation (see commit/PR verification)
 - Hey TARS test suite: run after implementation (see commit/PR verification)
+
+
+## Validator hardening (2026-12-01)
+
+- Removed the no-op license check.
+- Added unique, non-empty entry ID validation.
+- Added safe relative path validation (rejects absolute paths, traversal, and escapes).
+- Added required audio metadata field validation.
+- Added valid dataset_name, version, and baseline_commit checks.
+- Added required speaker_id field checks.
+- Full-dataset mode now compares sample rate, channels, sample width, frame count, and
+  duration (tolerance 0.001s) against the manifest, preserves SHA-256 verification,
+  and uses a configurable silence threshold (`--max-silence-rms`, default 1.0 RMS).
+- Missing files and corrupt WAV files are reported distinctly; validation continues
+  for remaining entries.
+- CI step renamed to "MUSAN metadata-only validation (audio files NOT checked)".
+
+
+## Validator hardening (2026-12-01)
+
+- Removed the no-op license check.
+- Added unique, non-empty entry ID validation.
+- Added safe relative path validation (rejects absolute paths, traversal, and escapes).
+- Added required audio metadata field validation.
+- Added valid dataset_name, version, and baseline_commit checks.
+- Added required speaker_id field checks.
+- Full-dataset mode now compares sample rate, channels, sample width, frame count, and
+  duration (tolerance 0.001s) against the manifest, preserves SHA-256 verification,
+  and uses a configurable silence threshold (`--max-silence-rms`, default 1.0 RMS).
+- Missing files and corrupt WAV files are reported distinctly; validation continues
+  for remaining entries.
+- CI step renamed to "MUSAN metadata-only validation (audio files NOT checked)".
+
+## Validator hardening (2026-12-01)
+
+- Removed the no-op license check.
+- Added unique, non-empty entry ID validation.
+- Added safe relative path validation (rejects absolute paths, traversal, and escapes).
+- Added required audio metadata field validation.
+- Added valid dataset_name, version, and baseline_commit checks.
+- Added required speaker_id field checks.
+- Full-dataset mode now compares sample rate, channels, sample width, frame count, and duration (tolerance 0.001s) against the manifest.
+- Full-dataset mode preserves SHA-256 verification and uses configurable silence threshold (--max-silence-rms, default 1.0 RMS).
+- Missing files and corrupt WAV files are reported distinctly; validation continues for remaining entries.
+- CI step renamed to "MUSAN metadata-only validation (audio files NOT checked)".
