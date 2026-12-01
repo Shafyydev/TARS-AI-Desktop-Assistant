@@ -2062,3 +2062,19 @@ Changes are prepared on codex/brave-same-tab in the original checkout so its
 next restart loads the fix. Unrelated training edits are preserved and excluded.
 Publication integrates current remote work in a clean checkout; master is not
 merged or force-pushed. Raw voice recordings remain private.
+
+## 43. Browser continuity publication handoff (2026-12-02)
+
+The browser fix is applied in D:/codehub/TARS at 22a9889 with address-bar
+verification hardening at c2210e1. Its publication branch is
+codex/brave-same-tab-review, based on the existing PR #6 branch so the new PR
+shows the browser change separately. Incoming production guardrails remain
+unchanged. Earlier unfinished training changes remain in the original checkout.
+
+The clean publication checkout passed eighteen mocked continuity regressions,
+twenty desktop/browser tests, six hardening tests and seven recovery tests.
+The extra eighteenth test ensures a web page's email-address input cannot be
+mistaken for the browser URL bar. CI includes continuity and desktop/browser
+tests. No model training, wake-word runtime change, profile migration, browser
+restart or default-branch merge was performed by this task. New code takes effect
+when the user restarts TARS. Full live visible-browser acceptance remains pending.

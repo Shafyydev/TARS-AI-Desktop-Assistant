@@ -199,6 +199,17 @@ class NativeBrowserContinuityTests(unittest.TestCase):
         self.assertEqual(result["text"], "Your pull requests")
         hidden.descendants.assert_not_called()
 
+    def test_url_verification_ignores_website_email_address_inputs(self):
+        email, address = MagicMock(), MagicMock()
+        email.element_info.name, email.element_info.automation_id = "Email address", "email"
+        address.element_info.name, address.element_info.automation_id = "Address and search bar", "omnibox"
+        address.get_value.return_value = "https://github.com/pulls"
+        window = MagicMock()
+        window.descendants.return_value = [email, address]
+        with patch.object(native, "_uia_window", return_value=window):
+            self.assertEqual(native._address({"hwnd": 1}), "https://github.com/pulls")
+        email.get_value.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
