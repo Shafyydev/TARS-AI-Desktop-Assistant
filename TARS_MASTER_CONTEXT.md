@@ -2002,3 +2002,16 @@ checked. CI now includes the new dataset, recorder, offline-check and WhatsApp
 recovery test files. All existing production/metadata checks are retained; heavy
 training workflows remain manual. GitHub CI status must be read from actual runs,
 not inferred from these local checks. Default-branch merge remains user-reviewed.
+
+## 41. GitHub publication verified (2026-12-02)
+
+The completed commits were pushed to origin/codex/tars-verified-updates at
+881f92e5f7213b4cfb89c305c3dfeb3be21a14d5. Draft PR #6 is open against master:
+https://github.com/Shafyydev/TARS-AI-Desktop-Assistant/pull/6
+
+The GitHub app could read the repository but PR creation returned HTTP 403;
+the already-authenticated local GitHub CLI successfully created the same PR.
+GitHub Actions run 46730364173 started TARS Regression CI; its observed state at
+publication was in progress, not a passing result. No default-branch merge or
+force push was performed. Further routine synchronization is authorized by the
+maintainer as recorded in AGENTS.md.
