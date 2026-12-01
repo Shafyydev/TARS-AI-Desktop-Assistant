@@ -1651,3 +1651,59 @@ Establish real-world dataset per the ordered plan in the handoff instructions. D
 
 ### Next recommended action
 Establish real-world dataset per the ordered plan in the handoff instructions.
+
+
+---
+
+## MUSAN Dataset Integrity Audit (2026-12-01)
+
+### Audit summary
+- All 763 MUSAN audio files are MISSING from the local repository (100% missing)
+- Manifest structure is internally consistent (763 entries, unique paths, unique hashes)
+- SHA-256 checksum file matches manifest (763/763 hashes)
+- Source (FluidInference/musan on HuggingFace) is available and reacquirable
+- SHA-256 hashes verified against downloaded sample (match)
+- Source file count verified: 774 attempted, 763 retained, 11 skipped by quality gates
+
+### Verified findings
+1. Manifest entry count: 763 (matches declared)
+2. Files present: 0, Missing: 763 (100%)
+3. Unique paths: 763, Duplicate paths: 0
+4. Unique hashes: 763, Duplicate hashes: 0
+5. Split distribution: train 536, validation 116, test 111
+6. Categories: free-sound 717, sound-bible 46
+7. Total duration: 18264.0s (5.073 hours)
+8. Test set duration: 0.64 hours (below 3.0h gate requirement)
+9. License: Dataset-level claim is CC BY 4.0 / public domain
+10. Sound-bible files have mixed licenses (Attribution 3.0 + Public Domain)
+11. FreeSound files are all Public Domain
+12. Manifest license field is inaccurate (labels all as CC BY 4.0)
+
+### Unresolved findings
+1. Individual FreeSound file licenses not verified beyond dataset-level claim
+2. Exact count of Attribution 3.0 vs Public Domain sound-bible files is approximate
+3. Manifest license field needs correction
+4. No audio files present to verify WAV properties, duration, or silence
+5. Test set duration (0.64h) is below production gate requirement (3.0h)
+6. Whether 11 skipped files were correctly excluded cannot be verified
+
+### Reacquisition feasibility
+- Source available on HuggingFace: YES
+- Download mechanism: acquire_fluidinference_musan_noise.py (Hugging Face tree API)
+- Estimated: 763 WAV files (~5.07 hours of audio)
+- SHA-256 checksums can verify reacquired files
+- Recommendation: Re-run acquisition script, then validate
+
+### Impact on production-evidence gate
+- Gate requires: min_heldout_negative_hours = 3.0
+- Current MUSAN test set: 0.64 hours
+- Gap: 2.36 hours
+- Additional negative audio sources needed to meet gate requirement
+
+### New files
+- MUSAN_INTEGRITY_AUDIT.md (detailed audit report)
+- tests/test_hey_tars_musan_integrity.py (17 integrity tests, all pass)
+
+### Test results
+- MUSAN integrity tests: 17/17 PASS
+- Hey TARS test suite: 21/21 PASS (unchanged)
