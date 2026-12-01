@@ -76,13 +76,13 @@ Suggested household pilot totals (collection goals, not acceptance evidence):
 | Speaker | Train | Validation | Test | Total | Additional clips |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | s001 | 60 | 20 | 20 | 100 | 90 |
-| s002 | 20 | 10 | 20 | 50 | 40 |
-| s003 | 20 | 10 | 20 | 50 | 40 |
+| s002 | 10 | 20 | 20 | 50 | 40 |
+| s003 | 10 | 20 | 20 | 50 | 40 |
 
 The next session can collect s001_session002: 20 validation clips, in a fresh
 recording sitting, with quiet close and modest-distance speech. Record actual
 conditions and allocate the whole session to validation. Collect new s002 and
-s003 validation sessions of ten clips each. Later test sessions must be recorded
+s003 validation sessions of twenty clips each, per the user's updated request. Later test sessions must be recorded
 separately and never used for enrollment, training or threshold selection. Do
 not move existing session001 clips to fill quotas. Reusing these same speakers
 is deliberate for a household experiment; it is not unknown-speaker testing.
@@ -104,7 +104,7 @@ Passing this manifest to them does not produce personalized-activation evidence.
 
 Run `python training/hey_tars/record_household_session.py` to open the local
 recording window. It starts with s001/session002 and a goal of 20 clips; s002
-and s003 each have a goal of 10. Start each session in a fresh sitting. Enter
+and s003 each now have a goal of 20. Start each session in a fresh sitting. Enter
 the actual room and distance and confirm the current speaker's permission.
 Select the correct speaker before recording. Alternatively, launch with
 `--speaker s002` for the brother or `--speaker s003` for the mother. Press
@@ -131,6 +131,33 @@ For a completed session, prepare its own manifest using that session directory a
 `--input-dir`, its metadata.csv as `--metadata-csv`, and a distinct filename under
 `datasets/metadata/` as `--output`. Then run positive audio validation. Cross-session
 hash and source isolation must be checked before combined model evaluation.
+
+## Offline speaker-check scaffolding
+
+`offline_personalized_verification.py` can audit the current input manifests:
+
+```powershell
+python training/hey_tars/offline_personalized_verification.py --training-manifest training/hey_tars/datasets/metadata/positive_human_manifest.json --evaluation-manifest training/hey_tars/datasets/raw/personalized_sessions/s001_session002/manifest.json
+```
+
+The audit finds ten s001 train enrollment candidates and twenty s001 validation
+clips, reports missing s002/s003 held-out coverage, and explicitly marks that no
+model inference or readiness evaluation took place. It validates referenced
+audio and rejects SHA-256, source or session overlap between training and
+evaluation. Evaluation cannot select the train split.
+
+The reusable functions normalize per-clip embeddings, create a target centroid
+only from s001 train entries, and compare cosine similarity only when the supplied
+phrase score passes its threshold. Invalid scores, embeddings or dimensions
+raise errors. The encoder and phrase scorer are injected callables for a future
+reviewed model adapter. This module does not load a checkpoint, tune thresholds,
+authenticate users, or connect to runtime. Tests use explicitly mocked vectors
+and are not evidence about actual household voice accuracy.
+
+SpeechBrain 0.5.14 imported on this machine, but a pinned/verified local speaker
+checkpoint and its adapter remain to be selected and tested. No new package was
+installed or model downloaded. The reminder to collect twenty fresh validation
+clips each from s002 and s003 is set for 3 December 2026 at 17:00 Asia/Calcutta.
 
 ## Production boundary
 

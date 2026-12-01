@@ -1624,3 +1624,32 @@ can start with the intended household speaker already selected. Five recorder
 tests pass and CLI help was checked. No speaker-model accuracy is claimed.
 Next collection: ten fresh s002 validation clips, then ten s003 validation clips.
 Held-out test sessions and offline two-stage evaluation remain outstanding.
+
+## 38. Offline checks and deferred family collection (2026-12-02)
+
+The user deferred family recordings until tomorrow and explicitly requested 20
+fresh clips each from brother s002 and mother s003. A one-time reminder was
+created and then changed at the user's request to 3 December 2026, 17:00 local
+Asia/Calcutta time. It only reminds the user; it does not open the microphone.
+The next recorder launch targets twenty clips for each household speaker.
+Previously opened recorder windows retain the old goal until relaunched.
+
+Added offline_personalized_verification.py with a model-free input audit and
+tested enrollment/two-stage decision functions. Enrollment accepts s001 training
+entries only. Cross-manifest hash, source and session overlap is rejected.
+The voice embedding scorer only runs after the wake-phrase score passes; invalid
+numeric inputs cannot activate. Encoder/phrase scorer functions must be provided
+by a future reviewed model adapter. No runtime integration was performed.
+
+The audit of the actual manifests found ten s001 train enrollment candidates and
+twenty s001 validation clips, with missing s002/s003 held-out coverage. Its JSON
+report is stored in the ignored s001_session002 directory and explicitly says
+model_inference_performed=false and activation_readiness_established=false.
+All 21 focused software tests passed: six offline decision/input tests, five
+recorder tests, six dataset-contract tests and four existing training-tool tests.
+Mock vectors used in tests are not real voice-verification measurements.
+
+SpeechBrain 0.5.14 imports locally; checkpoint selection, license review, model
+adapter, measured accuracy, held-out tests and microphone calibration remain
+outstanding. No dependencies were changed or model downloaded. Manual activation,
+fallback, production evidence requirements and all prior unrelated edits remain.

@@ -22,7 +22,7 @@ import numpy as np
 
 RATE = 16000
 SECONDS = 3
-SPEAKERS = {"s001": 20, "s002": 10, "s003": 10}
+SPEAKERS = {"s001": 20, "s002": 20, "s003": 20}
 FIELDS = ["path", "label", "split", "source_id", "speaker_id", "license",
           "source_url", "acquisition_method", "recording_type", "target_speaker",
           "speaker_role", "phrase_variant", "session_id", "notes"]
