@@ -9,16 +9,20 @@ from bs4 import BeautifulSoup
 from typing import Dict, Any, List, Optional, Tuple
 
 
-def open_url(url: str) -> Dict[str, Any]:
+def open_url(url: str, new_tab: bool = False) -> Dict[str, Any]:
     """
-    Opens a URL in the user's default web browser.
+    Opens a URL in the existing visible browser's current tab.
+    A new tab is used only when the user explicitly requests one.
     """
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url
 
     try:
-        webbrowser.open(url)
-        return {"success": True, "message": f"Opened {url} in browser."}
+        if new_tab:
+            from tools.browser_session import navigate
+            return navigate(url, new_tab=True)
+        from tools.browser_automation import browser_navigate
+        return browser_navigate(url)
     except Exception as e:
         return {"success": False, "error": f"Failed to open {url}: {str(e)}"}
 
@@ -93,12 +97,13 @@ def search_web(query: str, max_results: int = 5) -> Dict[str, Any]:
     # Fallback to browser search
     encoded_query = urllib.parse.quote_plus(query)
     try:
-        webbrowser.open(f"https://www.google.com/search?q={encoded_query}")
+        opened = open_url(f"https://www.google.com/search?q={encoded_query}")
         return {
-            "success": True,
+            "success": bool(opened.get("success")),
             "query": query,
             "results": [],
-            "message": f"Opened Google search for '{query}' in your default browser."
+            "message": opened.get("message") or opened.get("error"),
+            "error": opened.get("error"),
         }
     except Exception as e:
         return {"success": False, "error": f"Failed to search web: {e}"}

@@ -13,3 +13,6 @@
   evidence. Keep the production evidence gate and manual fallback intact.
 - Update TARS_MASTER_CONTEXT.md with verified outcomes. A passing software test
   is not real-device, dataset, or production-readiness evidence.
+- Browser tasks must reuse the user's visible browser and current tab across
+  follow-ups. Do not silently create another browser, profile, window, or tab.
+  Use a new tab/window only when the user explicitly requests one.

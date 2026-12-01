@@ -358,6 +358,9 @@ def launch_application(app_name: str) -> Dict[str, Any]:
     """
     Launches an application or web destination by common name or executable path.
     """
+    if (app_name or "").strip().lower().startswith(("https://", "http://")):
+        from tools.browser_tools import open_url
+        return open_url(app_name.strip())
     clean_name = _clean_app_target(app_name)
     resolved_folder = None
     fuzzy_app = None if " " in clean_name.strip() else _match_common_app(clean_name)
@@ -386,6 +389,22 @@ def launch_application(app_name: str) -> Dict[str, Any]:
 
         # Fallback to direct Windows start
         cmd = f"start \"\" \"{clean_name}\""
+
+    # Web destinations must share the same visible tab as browser automation.
+    # Windows 'start URL' otherwise opens another tab/window outside task state.
+    if cmd.lower().startswith("start https://") or cmd.lower().startswith("start http://"):
+        from tools.browser_tools import open_url
+        return open_url(cmd.split(" ", 1)[1].strip())
+    if clean_name in {"browser", "web browser", "internet"}:
+        try:
+            from tools.browser_session import focus_browser
+            window = focus_browser()
+            return {"success": True, "hwnd": window["hwnd"], "message": "Focused the existing browser window."}
+        except Exception:
+            return {"success": False, "error": "No existing browser could be focused. Open Brave once, then retry."}
+    if clean_name in {"brave", "chrome", "edge", "firefox"} and _has_visible_window(clean_name):
+        from tools.gui_tools import focus_window
+        return focus_window(clean_name)
 
     # WhatsApp Desktop (Store/WebView2) can remain wedged in the background with
     # WhatsApp.Root.exe alive and zero visible windows; focus if open, otherwise

@@ -393,6 +393,7 @@ class TaskOrchestrator:
         "browser", "brave", "chrome", "edge", "web", "website", "site", "page", "url",
         "link", "tab", "youtube", "google", "search", "selector", "dom",
         "extract", "article", "scrape", "navigate",
+        "github", "gitlab", "pull request",
     )
     _GOOGLE_TRIGGERS = (
         "email", "mail", "gmail", "inbox", "unread", "calendar", "event", "meeting", "schedule", "agenda", "appointment",
@@ -445,6 +446,9 @@ class TaskOrchestrator:
             chosen.update(self.WHATSAPP_MODEL_TOOLS)
         if has_browser:
             chosen.update(self.BROWSER_TOOL_NAMES)
+            chosen.update({"get_ui_elements", "click_ui_element", "type_into_ui_element",
+                           "smart_click", "smart_type", "get_active_window_context",
+                           "focus_window", "press_keys", "scroll_screen", "describe_screen"})
         if any(kw in ctx_text for kw in self._GOOGLE_TRIGGERS):
             chosen.update(self.GOOGLE_WS_TOOL_NAMES)
         if any(kw in ctx_text for kw in self._REMINDER_TRIGGERS):

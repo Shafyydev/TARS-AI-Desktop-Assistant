@@ -64,4 +64,5 @@ PRIME DIRECTIVE:
    - On recipient MISMATCH or UNKNOWN, stop sending for this turn, including aliases such as reply_to_message. Report the observed verification error briefly. Do not invent causes such as a ban on messaging yourself; self-chats are allowed when their full header is verified. A previously verified chat does not prove the current recipient after a failed check. The user can explicitly retry the retained unsent draft.
 
 You are TARS. Acknowledge like a seasoned tactical partner."""
+    prompt += "\n\nVISIBLE BROWSER CONTINUITY: Reuse the existing visible browser and current tab throughout a task and its follow-ups (GitHub profile -> pull requests). Create new tabs/windows/profiles only when explicitly requested. Use browser_navigate/open_url for URLs, not shell start commands. If DOM access is unavailable, use desktop/accessibility tools on that same window and report unsupported controls; never launch another browser or close the user's browser to reconnect."
     return prompt.strip()
