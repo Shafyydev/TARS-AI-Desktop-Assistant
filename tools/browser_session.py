@@ -75,7 +75,10 @@ def _address(window):
     try:
         for edit in _uia_window(window).descendants(control_type="Edit"):
             name = str(edit.element_info.name or "").casefold()
-            if "address" in name or "search or enter address" in name:
+            aid = str(edit.element_info.automation_id or "").casefold()
+            if ("address and search" in name or "search or enter address" in name
+                    or ("search with" in name and "address" in name)
+                    or aid in {"addressandsearchbar", "urlbar-input", "omnibox"}):
                 value = edit.get_value()
                 if isinstance(value, str) and value.strip():
                     return value.strip()
