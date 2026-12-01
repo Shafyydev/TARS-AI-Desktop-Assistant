@@ -1572,3 +1572,27 @@ feat/bedrock-claude checkout at 8e97cd4, one commit behind the local remote-trac
 ref. Existing unrelated edits remain intact. No pull/merge/push has occurred.
 27 stray CP1252 punctuation bytes in this file were converted to UTF-8, after
 saving an exact byte backup outside the repository; all existing text was kept.
+
+## 35. Guided household validation recorder (2026-12-02)
+
+Added `training/hey_tars/record_household_session.py`, a local recording window
+for fresh validation sessions: s001 defaults to 20 clips, s002/s003 to 10 each.
+The user selects the speaker and session, describes actual conditions, confirms
+permission, and clicks Record. After a countdown it captures three seconds at
+16 kHz mono PCM; Listen is required before Save. Retrying drops the unsaved take.
+
+New audio and per-session metadata go into the Git-ignored
+`datasets/raw/personalized_sessions/<speaker>_<session>/` directory. They remain
+isolated from the current train-only collection. Existing session001 is reserved,
+existing files cannot be overwritten, and exact duplicate buffers are rejected.
+Silence, clipping and incomplete captures are rejected. These checks cannot
+establish phrase correctness or speaker identity; the user reviews each take.
+
+Five recorder persistence/quality regression tests passed using artificial test
+buffers in temporary directories. The six personalized dataset tests also pass.
+Tk window creation was checked; real microphone recording/playback has not been
+validated by this development task. No new human dataset or model scores are
+claimed. Actual validation clips still require the user to speak and save them.
+
+See PERSONALIZED_ACTIVATION_PLAN.md for the collection workflow. Runtime activation,
+manual fallback and production evidence requirements remain unchanged.

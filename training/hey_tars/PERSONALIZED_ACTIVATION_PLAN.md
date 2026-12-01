@@ -94,6 +94,36 @@ Legacy staging/evaluation scripts do not implement two-stage speaker verificatio
 some experimental positive selection is restricted to `positive_piper_` files.
 Passing this manifest to them does not produce personalized-activation evidence.
 
+## Guided validation recorder
+
+Run `python training/hey_tars/record_household_session.py` to open the local
+recording window. It starts with s001/session002 and a goal of 20 clips; s002
+and s003 each have a goal of 10. Start each session in a fresh sitting. Enter
+the actual room and distance, confirm the current speaker's permission, press
+Record, wait for the countdown, and say Hey TARS once. Listen before saving;
+use Record again to discard an unsaved take and retry. Update conditions when
+distance or background changes. Keep all takes natural and avoid overlapping
+speech. Selecting a speaker is a user declaration, not voice identification.
+
+Accepted takes are saved as 3-second, 16 kHz mono PCM WAVs with a per-session
+metadata.csv under `datasets/raw/personalized_sessions/<speaker>_<session>/`.
+This isolated directory is ignored by Git and is outside the existing training
+manifest's input root. Existing WAVs are never overwritten. Opening the window
+does not open the microphone; pressing Record does. Closing drops any unsaved
+buffer after confirmation. Partial saved sessions are retained; a new launch
+uses a new session ID rather than silently continuing an old recording sitting.
+
+The recorder rejects silent, clipped or incomplete buffers and requires playback
+before saving. These basic checks cannot establish phrase or identity correctness,
+speaker-verification accuracy, or microphone calibration. Saved audio and metadata
+must be reviewed and prepared as validation-only evidence after collection; do
+not regenerate the shared training manifest with just one session's CSV.
+
+For a completed session, prepare its own manifest using that session directory as
+`--input-dir`, its metadata.csv as `--metadata-csv`, and a distinct filename under
+`datasets/metadata/` as `--output`. Then run positive audio validation. Cross-session
+hash and source isolation must be checked before combined model evaluation.
+
 ## Production boundary
 
 Production evidence requirements remain separate and unchanged. Three household
