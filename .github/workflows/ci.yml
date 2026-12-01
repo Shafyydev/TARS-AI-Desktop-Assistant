@@ -57,6 +57,12 @@ jobs:
         run: |
           python -m unittest tests.test_config_and_debt tests.test_phase6_vision tests.test_phase7_reasoning tests.test_phase8_memory tests.test_phase9_to_11_hardening tests.test_priority2_3_recovery tests.test_priority4_to_6_autonomy tests.test_bedrock_provider tests.test_phase2 tests.test_whatsapp_agent tests.test_agent_acceptance tests.test_interaction_tools tests.test_tools tests.test_enhancements
 
+      - name: MUSAN metadata-only validation (audio files NOT checked)
+        run: |
+          echo "MUSAN validation mode: metadata-only"
+          echo "Audio-file integrity was NOT checked by this step."
+          python training/hey_tars/validate_musan_integrity.py --manifest training/hey_tars/datasets/metadata/musan_noise_manifest.json --mode metadata
+
       - name: Run Hey TARS offline training and release-gate tests
         run: |
           python -m unittest discover -s tests -p "test_hey_tars_*.py" -v

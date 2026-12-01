@@ -1651,3 +1651,128 @@ Establish real-world dataset per the ordered plan in the handoff instructions. D
 
 ### Next recommended action
 Establish real-world dataset per the ordered plan in the handoff instructions.
+
+
+---
+
+## MUSAN Dataset Integrity Audit (2026-12-01)
+
+### Audit summary
+- All 763 MUSAN audio files are MISSING from the local repository (100% missing)
+- Manifest structure is internally consistent (763 entries, unique paths, unique hashes)
+- SHA-256 checksum file matches manifest (763/763 hashes)
+- Source (FluidInference/musan on HuggingFace) is available and reacquirable
+- SHA-256 hashes verified against downloaded sample (match)
+- Source file count verified: 774 attempted, 763 retained, 11 skipped by quality gates
+
+### Verified findings
+1. Manifest entry count: 763 (matches declared)
+2. Files present: 0, Missing: 763 (100%)
+3. Unique paths: 763, Duplicate paths: 0
+4. Unique hashes: 763, Duplicate hashes: 0
+5. Split distribution: train 536, validation 116, test 111
+6. Categories: free-sound 717, sound-bible 46
+7. Total duration: 18264.0s (5.073 hours)
+8. Test set duration: 0.64 hours (below 3.0h gate requirement)
+9. License: Dataset-level claim is CC BY 4.0 / public domain
+10. Sound-bible files have mixed licenses (Attribution 3.0 + Public Domain)
+11. FreeSound files are all Public Domain
+12. Manifest license field is inaccurate (labels all as CC BY 4.0)
+
+### Unresolved findings
+1. Individual FreeSound file licenses not verified beyond dataset-level claim
+2. Exact count of Attribution 3.0 vs Public Domain sound-bible files is approximate
+3. Manifest license field needs correction
+4. No audio files present to verify WAV properties, duration, or silence
+5. Test set duration (0.64h) is below production gate requirement (3.0h)
+6. Whether 11 skipped files were correctly excluded cannot be verified
+
+### Reacquisition feasibility
+- Source available on HuggingFace: YES
+- Download mechanism: acquire_fluidinference_musan_noise.py (Hugging Face tree API)
+- Estimated: 763 WAV files (~5.07 hours of audio)
+- SHA-256 checksums can verify reacquired files
+- Recommendation: Re-run acquisition script, then validate
+
+### Impact on production-evidence gate
+- Gate requires: min_heldout_negative_hours = 3.0
+- Current MUSAN test set: 0.64 hours
+- Gap: 2.36 hours
+- Additional negative audio sources needed to meet gate requirement
+
+### New files
+- MUSAN_INTEGRITY_AUDIT.md (detailed audit report)
+- tests/test_hey_tars_musan_integrity.py (17 integrity tests, all pass)
+
+### Test results
+- MUSAN integrity tests: 17/17 PASS
+- Hey TARS test suite: 21/21 PASS (unchanged)
+
+
+---
+
+## MUSAN Integrity Audit Correction & Hardening (2026-12-01)
+
+### Corrected findings
+- Manifest entries: 763 (unchanged).
+- Split counts: train=536, validation=116, test=111 (corrected from an erroneous 112 test-clip claim in `MUSAN_NOISE_ACQUISITION.md`).
+- Source files: 774 WAVs available upstream (728 free-sound + 46 sound-bible); 763 retained, 11 excluded by quality gates per acquisition documentation.
+- FreeSound files: Public Domain (verified from upstream LICENSE).
+- Sound-bible retained files: 33 Attribution 3.0 (CC BY 3.0), 12 Public Domain, 1 unmapped (`noise-sound-bible-0000.wav` has no upstream LICENSE entry).
+- Manifest license field is a composite corpus-level claim, not per-file license evidence.
+- All 763 MUSAN audio files remain missing locally; 100% missing.
+- Sample hash verified: `noise/free-sound/noise-free-sound-0000.wav` matches expected SHA-256.
+
+### Implementation
+- Added `training/hey_tars/validate_musan_integrity.py` with two modes:
+  - `metadata` (metadata-only): validates manifest, checksum pairing, CSV consistency, category counts, split isolation, licensing metadata, documented invariants. Does not require audio files.
+  - `full` (full-dataset): all metadata checks plus WAV format, duration, silence, and SHA-256 checks; fails explicitly when required files are missing.
+- Hardened `tests/test_hey_tars_musan_integrity.py`:
+  - Exact entry count and split count assertions.
+  - Checksum-to-path pairing validation.
+  - CSV content consistency validation.
+  - Category counts and source-ID split leakage validation.
+  - Full-dataset mode tests using temporary fixtures.
+  - CLI tests verifying reported mode.
+- Updated `MUSAN_INTEGRITY_AUDIT.md` with corrected facts and unresolved licensing evidence.
+- Updated `.github/workflows/ci.yml` to run and report MUSAN metadata-only validation before Hey TARS tests.
+
+### Tests executed
+- Focused MUSAN integrity tests: `python -m unittest discover -s tests -p "test_hey_tars_musan_integrity.py"` -> 16 tests, OK.
+- Complete Hey TARS test suite: `python -m unittest discover -s tests -p "test_hey_tars_*.py"` -> 37 tests, OK.
+- MUSAN metadata-only CLI: passed (`MUSAN integrity validation mode: metadata-only`).
+- MUSAN full-dataset CLI: failed explicitly (`MUSAN integrity validation mode: full-dataset`) with missing audio files, as required.
+
+### Remaining blockers
+- 763 MUSAN audio files still missing locally; full-dataset mode cannot pass until reacquisition.
+- Held-out negative audio below 3.0-hour production gate (MUSAN test = 0.64 h).
+- No real-human positive recordings (all synthetic).
+- No real-microphone calibration evidence.
+- Unresolved license for `noise-sound-bible-0000.wav`.
+- Individual FreeSound licenses not verified beyond dataset-level claim.
+
+---
+
+## MUSAN Validator Hardening (2026-12-01)
+
+### Fixes applied
+- Removed no-op license check.
+- Added unique/non-empty ID, safe path, required audio metadata, and top-level value validation.
+- Added speaker_id field requirement.
+- Full-dataset mode now validates sample rate, channels, sample width, frame count, duration tolerance, and SHA-256.
+- Distinguishes missing vs corrupt WAV files.
+- Silence threshold is configurable (--max-silence-rms, default 1.0 RMS).
+- CI step renamed to "MUSAN metadata-only validation (audio files NOT checked)".
+
+### Tests executed
+- Focused MUSAN tests: python -m unittest discover -s tests -p "test_hey_tars_musan_integrity.py" -> 38 tests, OK.
+- Complete Hey TARS suite: python -m unittest discover -s tests -p "test_hey_tars_*.py" -> 59 tests, OK.
+- Metadata-only CLI: passed.
+- Full-dataset CLI: failed explicitly due to 763 missing audio files, as required.
+
+### Remaining blockers
+- 763 MUSAN audio files still missing locally.
+- Held-out negative audio below 3.0-hour production gate.
+- No real-human positive recordings.
+- No real-microphone calibration evidence.
+- Unresolved license for noise-sound-bible-0000.wav.
