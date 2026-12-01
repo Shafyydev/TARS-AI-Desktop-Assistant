@@ -5,9 +5,11 @@ All keystrokes require the chosen browser HWND to be foreground-verified.
 """
 import time
 import urllib.parse
+from tools.browser_tab_policy import site_key, is_dashboard_url
 
 BROWSER_PROCESSES = {"brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "vivaldi.exe", "opera.exe"}
 _last_hwnd = None
+_site_tabs = {}
 
 
 def visible_browsers():
@@ -71,12 +73,27 @@ def _uia_window(window):
     return Desktop(backend="uia").window(handle=window["hwnd"])
 
 
+def _in_browser_chrome(element):
+    try:
+        parent = element.parent()
+        for _ in range(20):
+            kind = parent.element_info.control_type
+            if kind == "Document":
+                return False
+            if kind == "Window":
+                return True
+            parent = parent.parent()
+    except Exception:
+        pass
+    return False
+
+
 def _address(window):
     try:
         for edit in _uia_window(window).descendants(control_type="Edit"):
             name = str(edit.element_info.name or "").casefold()
             aid = str(edit.element_info.automation_id or "").casefold()
-            if ("address and search" in name or "search or enter address" in name
+            if _in_browser_chrome(edit) and ("address and search" in name or "search or enter address" in name
                     or ("search with" in name and "address" in name)
                     or aid in {"addressandsearchbar", "urlbar-input", "omnibox"}):
                 value = edit.get_value()
@@ -87,6 +104,74 @@ def _address(window):
     return None
 
 
+def _browser_tabs(window):
+    """Browser chrome tabs only; exclude tab roles exposed by web documents."""
+    result = []
+    try:
+        for tab in _uia_window(window).descendants(control_type="TabItem"):
+            if _in_browser_chrome(tab):
+                result.append(tab)
+    except Exception:
+        pass
+    return result
+
+
+def _tab_id(tab):
+    return tuple(tab.element_info.runtime_id)
+
+
+def _select_tab(window, tab):
+    _assert_foreground(window)
+    tab.select()
+    time.sleep(0.08)
+    _assert_foreground(window)
+    if not tab.is_selected():
+        raise RuntimeError("Could not verify the requested browser tab selection.")
+
+
+def _confirm_new_tab(window, previous_ids):
+    for _ in range(8):
+        time.sleep(0.1)
+        _assert_foreground(window)
+        tabs = _browser_tabs(window)
+        if (previous_ids and not is_dashboard_url(_address(window))
+                and any(tab.is_selected() and _tab_id(tab) not in previous_ids for tab in tabs)):
+            return
+        # Some browsers expose the address but not tab controls. Only a known
+        # blank/new-tab page can stand in for a newly selected tab in that case.
+        if not tabs and _address(window) in {"about:blank", "chrome://newtab/", "brave://newtab/", "edge://newtab/", "about:newtab"}:
+            return
+    raise RuntimeError("Could not verify a separate website tab. The dashboard was not navigated; open a website tab manually and retry.")
+
+
+def _reuse_site_tab(window, url):
+    key = site_key(url)
+    current = _address(window)
+    if key == site_key(current) and not is_dashboard_url(current):
+        return True
+    tabs = _browser_tabs(window)
+    original = next((tab for tab in tabs if tab.is_selected()), None)
+    saved = _site_tabs.get((window["hwnd"], key))
+    tabs.sort(key=lambda tab: _tab_id(tab) != saved)
+    found = False
+    try:
+        # Inspect actual address values, never infer site identity from a tab title.
+        for tab in tabs[:40]:
+            try:
+                _select_tab(window, tab)
+                observed = _address(window)
+                if site_key(observed) == key and not is_dashboard_url(observed):
+                    _site_tabs[(window["hwnd"], key)] = _tab_id(tab)
+                    found = True
+                    return True
+            except Exception:
+                continue
+    finally:
+        if not found and original is not None:
+            _select_tab(window, original)
+    return False
+
+
 def navigate(url, new_tab=False):
     from tools import gui_tools
     from tools.interaction_tools import copy_to_clipboard
@@ -94,6 +179,8 @@ def navigate(url, new_tab=False):
     parsed = urllib.parse.urlsplit(clean)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError("Only HTTP/HTTPS browser navigation is supported.")
+    if is_dashboard_url(clean):
+        raise RuntimeError("The dashboard is protected. Use its dedicated tab directly.")
     window = focus_browser()
 
     def keys(values):
@@ -102,20 +189,38 @@ def navigate(url, new_tab=False):
         if not result.get("success"):
             raise RuntimeError(result.get("error") or "Browser keyboard input failed.")
 
-    if new_tab:
+    created = new_tab or not _reuse_site_tab(window, clean)
+    if created:
+        previous_ids = {_tab_id(tab) for tab in _browser_tabs(window)}
         keys(["ctrl", "t"])
+        _confirm_new_tab(window, previous_ids)
+        if is_dashboard_url(_address(window)):
+            raise RuntimeError("The dashboard is still selected. Navigation stopped.")
+    elif is_dashboard_url(_address(window)) or site_key(_address(window)) != site_key(clean):
+        raise RuntimeError("The selected site tab changed. Navigation stopped to protect other tabs.")
     keys(["ctrl", "l"])
     if not copy_to_clipboard(clean):
         raise RuntimeError("Could not prepare the URL for the current browser tab.")
     keys(["ctrl", "v"])
     keys(["enter"])
-    time.sleep(0.15)
-    observed = _address(window)
+    observed = None
+    for _ in range(8):
+        time.sleep(0.15)
+        _assert_foreground(window)
+        observed = _address(window)
+        if observed and observed.rstrip("/") == clean.rstrip("/"):
+            break
+    verified = bool(observed and observed.rstrip("/") == clean.rstrip("/"))
+    if site_key(observed) == site_key(clean) and not is_dashboard_url(observed):
+        for tab in _browser_tabs(window):
+            if tab.is_selected():
+                _site_tabs[(window["hwnd"], site_key(clean))] = _tab_id(tab)
     return {"success": True, "url": observed, "requested_url": clean,
-            "navigation_verified": bool(observed and observed.rstrip("/") == clean.rstrip("/")),
-            "method": "existing_browser:new_tab" if new_tab else "existing_browser:current_tab",
+            "navigation_verified": verified,
+            "method": "existing_browser:new_site_tab" if created else "existing_browser:site_tab",
             "hwnd": window["hwnd"],
-            "message": "Requested navigation in the existing browser's " + ("new tab." if new_tab else "current tab.")}
+            "message": (f"Opened {clean} in its website tab." if verified else
+                        "Navigation requested in a separate website tab; the destination is not yet verified.")}
 
 
 def read_page(selector=None):

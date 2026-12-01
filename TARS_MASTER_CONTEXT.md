@@ -2078,3 +2078,50 @@ mistaken for the browser URL bar. CI includes continuity and desktop/browser
 tests. No model training, wake-word runtime change, profile migration, browser
 restart or default-branch merge was performed by this task. New code takes effect
 when the user restarts TARS. Full live visible-browser acceptance remains pending.
+
+## 44. Protected dashboard, reusable website tabs, and online repository routing (2026-12-02)
+
+The user's latest instruction supersedes section 42's current-tab-everywhere
+policy: keep the dashboard isolated, use the existing visible browser window,
+give each website a separate work tab, and reuse that site's tab for follow-ups.
+GitHub profile -> TARS repository -> pull requests stays in the GitHub tab;
+YouTube uses another tab. English replies remain the user's preference.
+
+The supplied runtime log proves that "Go to the TARS repository" and "Open the
+TARS, Rappo" incorrectly selected open_folder. A new early fast path routes these
+phrases to the verified project GitHub URL before filesystem aliases. Explicit
+local/folder requests retain local routing. Unknown web repositories defer to
+reasoning rather than fuzzy local-folder lookup. Requested browser intent is
+stored separately from verified loaded-page context for GitHub follow-ups.
+
+Shared URL policy protects the default dashboard origin, registered startup
+URLs, and TARS_DASHBOARD_URL. Both dashboard launchers register their URL; main
+startup requests a separate dashboard tab. Native navigation verifies foreground
+HWND/process, checks actual tab addresses, reuses matching website tabs, and
+creates a site tab only when needed. New-tab selection must be observed before
+typing; failure stops with manual fallback guidance. Website-provided controls
+cannot impersonate the browser address bar. Connected navigation checks browser
+window identity, reuses matching site pages in that window, and checks new-tab
+window identity before navigation. Only a newly created unverified blank tab is
+closed on failure; user tabs/browser remain open. Cross-site result links and
+searches use the same policy. The old smart_search address-bar shortcut was also
+removed because it could overwrite the dashboard despite the navigation fix.
+
+Verification: 21 new mocked site-policy/routing tests passed, including the
+reported phrases, dashboard -> GitHub -> repository -> YouTube -> GitHub pulls,
+registry reset, repurposed tabs, unknown addresses, failed new-tab shortcut,
+wrong-window rejection, and unverified navigation reporting. Existing suites
+passed: 17 browser continuity, 20 desktop/browser, 58 interaction, 7 recovery,
+6 voice hardening, 13 Bedrock, and 15 WhatsApp recovery tests. These are software regressions,
+not live Brave acceptance or voice-model readiness. No real browser navigation,
+message sending, dataset training, or new production evidence is claimed here.
+The production evidence gate, manual fallback, unrelated dirty training edits,
+and private raw recordings are preserved. Restart TARS to load the local fix;
+live acceptance still needs the user's normal browser/voice run.
+
+Publication integration preserves sections 40, 41, and 43 from the existing
+review branch and updates PR #7 for this superseding browser policy. The clean
+review checkout also passed 21 site-policy tests, 18 continuity tests (including
+the existing email-address regression), and 7 recovery tests. The new site-policy
+suite is included in Windows CI. Original MUSAN manifest/sidecar hashes still
+match the pre-task snapshot; unfinished training changes were not staged.

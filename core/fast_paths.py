@@ -10,6 +10,7 @@ from __future__ import annotations
 import random
 import re
 import time
+from urllib.parse import urlsplit
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -907,6 +908,10 @@ def _match_whatsapp_and_launch(agent: Any, p_clean: str) -> Tuple[Optional[Dict[
         nav = re.match(r"^(?:go to|navigate to|visit|open up|open|launch|start|take me to|show me|bring up)\s+(?:the\s+)?(?:my\s+)?(.+)", p_clean)
         if nav:
             target = tools.clean_app_target(nav.group(1).strip())
+            if (re.search(r"\b(?:repo|repository|rappo|reppo)\b", target)
+                    and not re.search(r"\b(?:local|folder|directory|disk|drive|explorer)\b|[a-z]:\\", target)):
+                # Unresolved web repositories must not use fuzzy folder aliases.
+                return None, True
             if target in {"the", "a", "an"}:
                 return {"response": "I did not catch which application or chat you want to open.", "steps": [], "success": False}, True
             if any(c in target for c in (" and ", ", and ", ", go to ", ", open ", "then ", "what files are inside", "tell me what", "click")):
@@ -1038,10 +1043,42 @@ def _match_math_wiki_spotify_tail(agent: Any, p_clean: str) -> Optional[Dict[str
     return None
 
 
+def _match_github_navigation(agent: Any, p_clean: str) -> Optional[Dict[str, Any]]:
+    """Resolve web repository intent before fuzzy local-folder aliases."""
+    if re.search(r"\b(?:local|folder|directory|disk|drive|explorer)\b|[a-z]:\\", p_clean):
+        return None
+    command = re.fullmatch(
+        r"(?:go to|navigate to|visit|open up|open|take me to|show me)\s+"
+        r"(?:(?:the|my)\s+)?(.+?)(?:\s+(?:on|in)\s+github)?", p_clean)
+    if not command:
+        return None
+    target = command.group(1)
+    repo = "https://github.com/Shafyydev/TARS-AI-Desktop-Assistant"
+    if re.fullmatch(r"(?:github\s+)?tars(?: ai desktop assistant)?\s+(?:repo|repository|rappo|reppo)", target):
+        return exec_tool_step(agent, "browser_navigate", {"url": repo},
+                              "Requested the TARS repository on GitHub.", use_res_message_first=True)
+    context = getattr(getattr(agent, "orchestrator", None), "context", {})
+    last = context.get("last_browser_requested_url") or context.get("last_browser_url") or ""
+    parts = urlsplit(last)
+    if parts.hostname not in {"github.com", "www.github.com"}:
+        return None
+    if target in {"repo", "repository", "tars repo", "tars repository"}:
+        destination = repo
+    elif target in {"pull requests", "pull request", "prs"}:
+        segments = parts.path.strip("/").split("/")
+        destination = (f"https://github.com/{segments[0]}/{segments[1]}/pulls"
+                       if len(segments) >= 2 else "https://github.com/pulls")
+    else:
+        return None
+    return exec_tool_step(agent, "browser_navigate", {"url": destination},
+                          "Requested GitHub navigation.", use_res_message_first=True)
+
+
 def execute_fast_path(agent: Any, prompt: str) -> Optional[Dict[str, Any]]:
     """Evaluates zero-cost local fast paths in deterministic priority order."""
     p_clean = normalize_fast_path_prompt(prompt)
     for fn in (
+        lambda: _match_github_navigation(agent, p_clean),
         lambda: _match_whatsapp_launch_and_click(agent, p_clean),
         lambda: _match_compound_chains(agent, p_clean),
         lambda: _match_small_talk(agent, p_clean),

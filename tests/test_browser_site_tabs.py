@@ -1,0 +1,257 @@
+"""Dashboard isolation and site continuity; no real browser or desktop input."""
+import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch, call
+
+from tools import browser_session as native, browser_automation as ba
+from tools import browser_tab_policy as policy
+from core import fast_paths
+
+REPO = "https://github.com/Shafyydev/TARS-AI-Desktop-Assistant"
+DASHBOARD = "http://127.0.0.1:8765"
+
+
+class SitePolicyTests(unittest.TestCase):
+    def test_webpage_cannot_impersonate_browser_address_bar(self):
+        fake, real = MagicMock(), MagicMock()
+        for item in (fake, real):
+            item.element_info.name = "Address and search bar"
+            item.element_info.automation_id = "omnibox"
+        fake.parent.return_value.element_info.control_type = "Document"
+        real.parent.return_value.element_info.control_type = "Window"
+        real.get_value.return_value = REPO
+        window = MagicMock()
+        window.descendants.return_value = [fake, real]
+        with patch.object(native, "_uia_window", return_value=window):
+            self.assertEqual(native._address({"hwnd": 1}), REPO)
+        fake.get_value.assert_not_called()
+
+    def test_sites_and_dashboard_identity(self):
+        self.assertEqual(policy.site_key("www.github.com/user"), "github.com")
+        self.assertEqual(policy.site_key("https://youtu.be/123"), "youtube.com")
+        self.assertIsNone(policy.site_key("about:blank"))
+        self.assertIsNone(policy.site_key("not an address"))
+        self.assertTrue(policy.is_dashboard_url(DASHBOARD + "/?view=main"))
+        self.assertFalse(policy.is_dashboard_url("https://github.com/dashboard"))
+        with patch.dict(policy.os.environ, {"TARS_DASHBOARD_URL": "http://localhost:9123"}):
+            self.assertTrue(policy.is_dashboard_url("http://localhost:9123/settings"))
+
+
+class NativeSiteTabsTests(unittest.TestCase):
+    def setUp(self):
+        self.urls = [DASHBOARD]
+        self.active = 0
+        self.clipboard = None
+        self.tabs = []
+        self.add_tab()
+        self.window = {"hwnd": 7, "title": "TARS - Brave"}
+        self.patches = [
+            patch.object(native, "focus_browser", return_value=self.window),
+            patch.object(native, "_assert_foreground"),
+            patch.object(native, "_address", side_effect=lambda _: self.urls[self.active]),
+            patch.object(native, "_browser_tabs", side_effect=lambda _: list(self.tabs)),
+            patch.object(native, "_site_tabs", {}),
+            patch.object(native.time, "sleep"),
+            patch("tools.gui_tools.press_keys", side_effect=self.keys),
+            patch("tools.interaction_tools.copy_to_clipboard", side_effect=self.copy),
+        ]
+        for item in self.patches:
+            item.start()
+        self.addCleanup(lambda: [item.stop() for item in reversed(self.patches)])
+
+    def add_tab(self):
+        index = len(self.tabs)
+        tab = MagicMock()
+        tab.element_info.runtime_id = [index + 100]
+        tab.is_selected.side_effect = lambda: self.active == index
+        tab.select.side_effect = lambda: setattr(self, "active", index)
+        self.tabs.append(tab)
+
+    def copy(self, value):
+        self.clipboard = value
+        return True
+
+    def keys(self, values):
+        if values == ["ctrl", "t"]:
+            self.urls.append("about:blank")
+            self.add_tab()
+            self.active = len(self.urls) - 1
+        elif values == ["enter"]:
+            self.urls[self.active] = self.clipboard
+        return {"success": True}
+
+    def test_dashboard_github_repo_youtube_then_github_reuses_site_tabs(self):
+        native.navigate("https://github.com/Shafyydev")
+        native.navigate(REPO)
+        native.navigate("https://youtube.com")
+        result = native.navigate(REPO + "/pulls")
+        self.assertTrue(result["navigation_verified"])
+        self.assertEqual(self.urls, [DASHBOARD, REPO + "/pulls", "https://youtube.com"])
+        self.assertEqual(self.active, 1)
+        self.assertEqual(result["hwnd"], 7)
+
+    def test_reuses_existing_site_after_registry_reset(self):
+        native.navigate(REPO)
+        native._site_tabs.clear()
+        self.active = 0
+        native.navigate(REPO + "/pulls")
+        self.assertEqual(len(self.urls), 2)
+        self.assertEqual(self.urls[0], DASHBOARD)
+
+    def test_moved_or_repurposed_tab_not_trusted_from_registry(self):
+        native.navigate(REPO)
+        self.urls[1] = "https://example.com"
+        self.active = 0
+        native.navigate(REPO)
+        self.assertEqual(self.urls, [DASHBOARD, "https://example.com", REPO])
+
+    def test_unknown_current_address_creates_site_tab(self):
+        self.urls[0] = None
+        native.navigate(REPO)
+        self.assertEqual(self.urls, [None, REPO])
+
+    def test_dashboard_destination_blocked_before_any_input(self):
+        with patch("tools.gui_tools.press_keys") as keys:
+            with self.assertRaisesRegex(RuntimeError, "protected"):
+                native.navigate(DASHBOARD)
+        keys.assert_not_called()
+
+    def test_unobserved_destination_is_not_claimed_loaded(self):
+        with patch.object(native, "_address", return_value=None):
+            result = native.navigate(REPO)
+        self.assertFalse(result["navigation_verified"])
+        self.assertIn("not yet verified", result["message"])
+
+    def test_failed_new_tab_shortcut_cannot_overwrite_dashboard(self):
+        with patch("tools.gui_tools.press_keys", return_value={"success": True}) as keys:
+            with self.assertRaisesRegex(RuntimeError, "separate website tab"):
+                native.navigate(REPO)
+        self.assertNotIn(call(["ctrl", "l"]), keys.call_args_list)
+        self.assertEqual(self.urls, [DASHBOARD])
+
+
+class ConnectedSiteTabsTests(unittest.TestCase):
+    def setUp(self):
+        self.context = MagicMock()
+        self.dashboard = self.page(DASHBOARD)
+        self.github = self.page(REPO)
+        self.youtube = self.page("https://youtube.com")
+        self.context.pages = [self.dashboard, self.github, self.youtube]
+        self.handles = patch.multiple(ba, _page=None, _context=None)
+        self.handles.start()
+        self.addCleanup(self.handles.stop)
+
+    def page(self, url):
+        value = MagicMock()
+        value.url, value.context = url, self.context
+        value.is_closed.return_value = False
+        value.goto.side_effect = lambda url, **_: setattr(value, "url", url)
+        return value
+
+    def test_dashboard_to_existing_github_then_repo_stays_in_site_tab(self):
+        with patch.object(ba, "_window_id", return_value=10):
+            selected = ba._navigate_site(self.dashboard, REPO + "/pulls")
+        self.assertIs(selected, self.github)
+        self.dashboard.goto.assert_not_called()
+        self.youtube.goto.assert_not_called()
+        self.context.new_page.assert_not_called()
+
+    def test_new_site_tab_must_be_in_same_window(self):
+        new = self.page("about:blank")
+        self.context.new_page.return_value = new
+        with patch.object(ba, "_window_id", return_value=10):
+            self.assertIs(ba._navigate_site(self.dashboard, "https://example.com"), new)
+        self.dashboard.goto.assert_not_called()
+        self.context.new_page.assert_called_once()
+
+    def test_wrong_window_new_blank_tab_closed_without_navigation(self):
+        new = self.page("about:blank")
+        self.context.new_page.return_value = new
+        with patch.object(ba, "_window_id", side_effect=[10, 20]):
+            with self.assertRaisesRegex(RuntimeError, "window"):
+                ba._navigate_site(self.dashboard, "https://example.com")
+        new.goto.assert_not_called()
+        new.close.assert_called_once()
+        self.dashboard.close.assert_not_called()
+
+    def test_existing_site_in_other_window_not_reused(self):
+        new = self.page("about:blank")
+        self.context.new_page.return_value = new
+        with patch.object(ba, "_window_id", side_effect=lambda p: 20 if p is self.github else 10):
+            self.assertIs(ba._navigate_site(self.dashboard, REPO), new)
+        self.github.goto.assert_not_called()
+
+    def test_no_window_identity_uses_native_without_creating_page(self):
+        with patch.object(ba, "_window_id", side_effect=RuntimeError("unavailable")):
+            with self.assertRaises(ba.BrowserReuseRequired):
+                ba._navigate_site(self.dashboard, REPO)
+        self.context.new_page.assert_not_called()
+        self.dashboard.goto.assert_not_called()
+
+    def test_dashboard_work_actions_blocked(self):
+        action = MagicMock()
+        with patch.object(ba, "_ensure_browser", return_value=self.dashboard):
+            with self.assertRaisesRegex(RuntimeError, "protected"):
+                ba._run_with_browser_recovery(action)
+        action.assert_not_called()
+
+    def test_cross_site_link_uses_destination_site_and_returns_that_page(self):
+        link = MagicMock()
+        link.get_attribute.side_effect = lambda key: {"href": "https://youtube.com/watch?v=123", "target": None}.get(key)
+        with patch.object(ba, "_window_id", return_value=10):
+            selected = ba._same_tab_click(self.github, link)
+        self.assertIs(selected, self.youtube)
+        self.github.goto.assert_not_called()
+        link.click.assert_not_called()
+
+
+class RepositoryRoutingTests(unittest.TestCase):
+    def agent(self, last="https://github.com/Shafyydev"):
+        agent = MagicMock()
+        agent.orchestrator.context = {"last_browser_requested_url": last}
+        agent.execute_tool.return_value = {"success": True, "message": "Requested GitHub navigation."}
+        agent._reply.side_effect = lambda result, message: (message, result["success"])
+        return agent
+
+    def test_logged_repo_commands_win_before_any_folder_or_os_lookup(self):
+        for phrase in ("Go to the TARS repository.", "Open the TARS, Rappo.", "Open my TARS repo on GitHub"):
+            agent = self.agent()
+            with patch.object(fast_paths.tools, "resolve_system_target") as folders:
+                result = fast_paths.execute_fast_path(agent, phrase)
+            self.assertTrue(result["success"])
+            agent.execute_tool.assert_called_once_with("browser_navigate", {"url": REPO})
+            folders.assert_not_called()
+
+    def test_explicit_local_intent_not_intercepted_as_web(self):
+        for phrase in ("open the local TARS repository", "open TARS folder", "open d:\\codehub\\tars"):
+            self.assertIsNone(fast_paths._match_github_navigation(self.agent(), phrase))
+
+    def test_repo_pull_requests_stay_under_same_repository(self):
+        agent = self.agent(REPO)
+        fast_paths.execute_fast_path(agent, "Open pull requests")
+        agent.execute_tool.assert_called_once_with("browser_navigate", {"url": REPO + "/pulls"})
+
+    def test_unknown_repository_deferred_without_fuzzy_folder_lookup(self):
+        agent = self.agent()
+        agent._should_route_to_whatsapp_agent.return_value = False
+        with patch.object(fast_paths.tools, "resolve_system_target") as folders:
+            result, stop = fast_paths._match_whatsapp_and_launch(agent, "open unknown repository")
+        self.assertIsNone(result)
+        self.assertTrue(stop)
+        folders.assert_not_called()
+
+    def test_requested_and_verified_urls_are_distinct(self):
+        from core.brain import TARSAgent
+        agent = TARSAgent.__new__(TARSAgent)
+        agent.orchestrator = SimpleNamespace(context={"last_browser_url": "https://old.example"})
+        agent._remember_browser_navigation("browser_navigate", {"url": REPO},
+                                           {"success": True, "requested_url": REPO, "navigation_verified": False})
+        self.assertEqual(agent.orchestrator.context["last_browser_requested_url"], REPO)
+        self.assertIsNone(agent.orchestrator.context["last_browser_url"])
+        agent._remember_browser_navigation("browser_navigate", {"url": REPO},
+                                           {"success": True, "url": REPO, "navigation_verified": True})
+        self.assertEqual(agent.orchestrator.context["last_browser_url"], REPO)
+
+
+if __name__ == "__main__":
+    unittest.main()

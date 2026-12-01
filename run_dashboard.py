@@ -34,6 +34,9 @@ def main() -> None:
         sys.exit(1)
 
     url = f"http://{args.host}:{args.port}"
+    from tools.browser_tab_policy import register_dashboard_url
+    register_dashboard_url(url)
+    os.environ["TARS_DASHBOARD_URL"] = url
     print(f"TARS Dashboard starting at {url}")
     print("Open the URL in your browser. Press Ctrl+C to stop.")
 
