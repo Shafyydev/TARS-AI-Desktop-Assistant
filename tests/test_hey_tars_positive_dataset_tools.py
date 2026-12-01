@@ -24,7 +24,29 @@ def write_wav(path, samples):
         handle.writeframes(samples.astype("<i2").tobytes())
 
 
+
+def _pyttsx3_can_produce_audio():
+    """Check whether pyttsx3 can generate non-empty audio (requires SAPI/audio device)."""
+    try:
+        import pyttsx3, tempfile, os
+        engine = pyttsx3.init()
+        voices = engine.getProperty("voices")
+        if not voices:
+            engine.stop()
+            return False
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
+            path = f.name
+        engine.save_to_file("test", path)
+        engine.runAndWait()
+        engine.stop()
+        size = os.path.getsize(path) if os.path.exists(path) else 0
+        os.remove(path)
+        return size > 1000
+    except Exception:
+        return False
+
 class HeyTarsPositiveDatasetTests(unittest.TestCase):
+    @unittest.skipUnless(_pyttsx3_can_produce_audio(), "pyttsx3 requires an audio device (SAPI) unavailable in headless CI")
     def test_generate_one_positive_sample_and_validate(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_dir = Path(temp_dir) / "positive"

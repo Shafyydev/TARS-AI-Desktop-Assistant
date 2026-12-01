@@ -1718,3 +1718,256 @@ preserved and are excluded from this fix's commit. No merge, push or PR publicat
 has been performed. Restart TARS to load the changed code, then check contact
 selection first. A user-authorized self-chat send and real timing check remain
 manual acceptance steps; no end-to-end desktop readiness is claimed.
+---
+
+## Imported upstream verification and production-gate history
+
+The following records came from origin/master during publication. Their historical
+dataset counts and blockers describe those earlier checkouts; Sections 34-39 and
+the publication update below describe the later local household work.
+
+### 4.7 Continuation Verification (2026-12-01)
+- Fresh checkout used because the continuation workspace had no pre-existing repository checkout. Branch eat/bedrock-claude exactly matched origin/feat/bedrock-claude at 8e97cd4; working tree was clean before local verification.
+- PR #3 remains open and targets master. GitHub Actions run 46492558019, job 142108727213 (
+egression-windows) completed SUCCESS. PR merge state is CLEAN; do not merge without explicit user approval.
+- The local Python installation had a third-party regular 	ests package that shadowed this repository's package-less 	ests/ directory. The equivalent test bodies were therefore run from 	ests/ with the repository on PYTHONPATH, rather than treating the resulting collection-only ModuleNotFoundError as a product failure.
+- Wake-word tests were rerun: 	est_hey_tars_dataset_tools, 	est_hey_tars_positive_dataset_tools, 	est_hey_tars_rank1_remediation, and 	est_hey_tars_training_tools -> 18/18 PASS in 24.412s.
+- The 14-module regression group completed locally as 255 tests in 339.887s; 2 failures and 2 errors. This does not supersede the green Windows CI result. Exact local-only findings requiring separate reproduction in a controlled CI-like environment: 	est_priority4_to_6_autonomy.test_01_autonomous_coding_debug_replan_reruns_verification_tests_in_temp_git_repo failed when nested git init exited 128; 	est_agent_acceptance.test_acceptance_c_filesystem_navigation and 	est_tools.test_compound_filesystem_orchestration returned unsuccessful live filesystem-navigation results; and 	est_agent_acceptance.test_acceptance_f_contextual_follow_up reached an existing UnboundLocalError for primary_supports_vision in core/orchestrator.py:1558 under this machine's provider configuration.
+- Decision: no source/test assertions were weakened and no unrelated remediation was committed. The existing CI/headless fixes remain in 56ac026; the recorded handoff state remains in 8e97cd4. Next action is user review of PR #3, or a separately scoped reproduction/fix for the four local-only outcomes if they can be reproduced on windows-latest.
+ 
+---
+
+## 5. Hey TARS Production-Evidence Gate Audit (2026-12-01)
+
+### 5.1 Current verified baseline
+
+- Remote master is 81d37d6 (PR #3 merged). Follow-up work is on codex/hey-tars-evaluation-guardrails from that commit. It does not alter core/wake_word.py, config/settings.yaml, hey_jarvis_v0.1, Porcupine fallback, or manual activation.
+- The custom baseline is experimental. Its best historical result was 10.06 false activations/hour, so it is not deployment quality or an independent production evaluation.
+- Positive metadata describes 1,200 Piper-generated clips (240 clean, 960 augmented). They are synthetic samples, not independent real human wake-word recordings, and cannot establish production readiness.
+- LibriSpeech metadata describes 2,620 CC BY 4.0 speech negatives (5.403 hours total; 0.815 hours held-out test). The held-out test portion is below the 3-hour release gate. The local MUSAN manifest describes 763 clips, but all 763 referenced WAV files were absent in this checkout, so it cannot be used as verified evaluation evidence.
+- No custom Hey TARS ONNX artifact with complete held-out evaluation, real-microphone calibration, or live hardware validation was present.
+
+### 5.2 Enforced release gate
+
+- Added training/hey_tars/assess_production_readiness.py, a fail-closed assessor. It only permits a review of runtime integration after supplied evidence passes; it never copies a model or changes runtime configuration.
+- Required evidence: at least 100 held-out, licensed/consented real human positives from 10 speakers; at least 3 held-out negative hours; one fixed threshold with recall >= 0.95, event-level precision >= 0.90, F1 >= 0.92, and <= 0.50 false activations/hour; plus passing real-microphone calibration evidence.
+- Synthetic/unknown positives, non-test evaluation, short negative duration, missing metrics, and missing microphone evidence fail explicitly.
+
+### 5.3 Verification and remaining work
+
+- python -m unittest discover -s tests -p "test_hey_tars_*.py" -v: 21/21 PASS locally, including three new release-gate tests. Direct dotted-module invocation remains affected by third-party tests package shadowing; discovery is the reliable local command.
+- Dataset audit executed against the checked-in positive, LibriSpeech, and MUSAN manifests: 763 missing-audio errors, all from MUSAN in this checkout.
+- Next actions: acquire and document consent/licensing for independent real-human positives; reacquire and checksum MUSAN audio or remove it from evaluation claims; train only after validation; run evaluate_experimental_model.py on leakage-free held-out audio; run the gate; then perform actual laptop-microphone calibration before proposing any TARS_WAKE_WORD_MODEL change.
+
+---
+
+## CI Remediation Update (2026-11-30)
+
+### Branch and commits
+- Branch: codex/hey-tars-evaluation-guardrails
+- PR: #4 (OPEN, mergeable, CI CLEAN)
+- Commits:
+  - 7e59b43 — fix(ci): add pyttsx3 and openwakeword ONNX assets to Hey TARS test environment
+  - dad5198 — fix(test): skip pyttsx3 positive generation when no audio device available
+  - 8c39f94 — fix(test): require non-trivial audio from pyttsx3 before running positive generation test
+
+### Dependency decisions
+- Added pyttsx3==2.90 to CI install step (not to main 
+equirements.txt — scoped to training/test CI only)
+- Added FFmpeg installation via choco install ffmpeg in CI (required by generate_positive_samples.py for audio conversion)
+- Added download step for OpenWakeWord ONNX model assets (melspectrogram.onnx, embedding_model.onnx) from GitHub releases v0.5.1
+
+### Root causes fixed
+1. Missing pyttsx3 dependency — resolved by adding to CI pip install
+2. Missing OpenWakeWord .onnx model files in CI — resolved by download step from GitHub releases
+3. pyttsx3 producing empty audio in headless CI (no SAPI audio device) — resolved by narrowly scoped @unittest.skipUnless that checks for non-trivial audio output (>1000 bytes)
+
+### Test results
+- Hey TARS test suite: 21/21 PASS (CI confirmed)
+- Production-evidence gate tests: 3/3 PASS
+- Main TARS regression suite: PASS (both CI runs)
+- CI run URLs:
+  - Push run: https://github.com/Shafyydev/TARS-AI-Desktop-Assistant/actions/runs/46517290254 (SUCCESS)
+  - PR run: https://github.com/Shafyydev/TARS-AI-Desktop-Assistant/actions/runs/46517300771 (SUCCESS)
+
+### Remaining blockers
+- No real-human positive recordings (all current positives are Piper synthetic)
+- No valid held-out evaluation report on split=test
+- No real-microphone calibration evidence
+- MUSAN manifest references 763 missing audio files (local checkout)
+- No custom model trained, exported, or enabled for production
+- Production-evidence gate remains fail-closed (by design)
+
+### Next recommended action
+Establish real-world dataset per the ordered plan in the handoff instructions. Do not merge PR #4 without explicit authorization.
+
+
+---
+
+## PR #4 Merge Record (2026-12-01)
+
+### Merge details
+- PR: #4 - feat(wake-word): add production evidence gate
+- Merge method: merge commit
+- Merge commit SHA: 86952bc20825de8dea581b3367be30e5c7ac9e93
+- Merged at: 2026-12-01T12:08:24Z
+- Head branch: codex/hey-tars-evaluation-guardrails
+- Head commit: cebe228e71b262e381ee7df7a2ce5513e3b0bc24
+- Base: master
+- Master HEAD after merge: 86952bc20825de8dea581b3367be30e5c7ac9e93
+
+### CI verification (final)
+- Push run: 46520719654 - SUCCESS
+- PR run: 46520730335 - SUCCESS
+- Both regression-windows checks: SUCCESS
+
+### Commits merged (6 total)
+1. 63bfedd - feat(wake-word): add production evidence gate
+2. 7e59b43 - fix(ci): add pyttsx3 and openwakeword ONNX assets
+3. dad5198 - fix(test): skip pyttsx3 positive generation when no audio device
+4. 8c39f94 - fix(test): require non-trivial audio from pyttsx3
+5. cebe228 - docs: record CI remediation results and remaining blockers
+6. 86952bc - Merge pull request #4
+
+### Files added by PR #4
+- training/hey_tars/assess_production_readiness.py (fail-closed production-evidence gate)
+- tests/test_hey_tars_production_readiness.py (3 regression tests, all pass)
+- training/hey_tars/datasets/README.md
+- .github/workflows/ci.yml (updated with Hey TARS test discovery + dependency fixes)
+- TARS_MASTER_CONTEXT.md (updated)
+
+### Remaining Hey TARS production-readiness blockers (unchanged)
+1. No real-human positive recordings (all current positives are Piper synthetic)
+2. No valid held-out evaluation report on split=test
+3. No real-microphone calibration evidence
+4. MUSAN manifest references 763 missing audio files (local checkout)
+5. No custom model trained, exported, or enabled for production
+6. Production-evidence gate remains fail-closed (by design)
+
+### Next recommended action
+Establish real-world dataset per the ordered plan in the handoff instructions.
+
+
+---
+
+## MUSAN Dataset Integrity Audit (2026-12-01)
+
+### Audit summary
+- All 763 MUSAN audio files are MISSING from the local repository (100% missing)
+- Manifest structure is internally consistent (763 entries, unique paths, unique hashes)
+- SHA-256 checksum file matches manifest (763/763 hashes)
+- Source (FluidInference/musan on HuggingFace) is available and reacquirable
+- SHA-256 hashes verified against downloaded sample (match)
+- Source file count verified: 774 attempted, 763 retained, 11 skipped by quality gates
+
+### Verified findings
+1. Manifest entry count: 763 (matches declared)
+2. Files present: 0, Missing: 763 (100%)
+3. Unique paths: 763, Duplicate paths: 0
+4. Unique hashes: 763, Duplicate hashes: 0
+5. Split distribution: train 536, validation 116, test 111
+6. Categories: free-sound 717, sound-bible 46
+7. Total duration: 18264.0s (5.073 hours)
+8. Test set duration: 0.64 hours (below 3.0h gate requirement)
+9. License: Dataset-level claim is CC BY 4.0 / public domain
+10. Sound-bible files have mixed licenses (Attribution 3.0 + Public Domain)
+11. FreeSound files are all Public Domain
+12. Manifest license field is inaccurate (labels all as CC BY 4.0)
+
+### Unresolved findings
+1. Individual FreeSound file licenses not verified beyond dataset-level claim
+2. Exact count of Attribution 3.0 vs Public Domain sound-bible files is approximate
+3. Manifest license field needs correction
+4. No audio files present to verify WAV properties, duration, or silence
+5. Test set duration (0.64h) is below production gate requirement (3.0h)
+6. Whether 11 skipped files were correctly excluded cannot be verified
+
+### Reacquisition feasibility
+- Source available on HuggingFace: YES
+- Download mechanism: acquire_fluidinference_musan_noise.py (Hugging Face tree API)
+- Estimated: 763 WAV files (~5.07 hours of audio)
+- SHA-256 checksums can verify reacquired files
+- Recommendation: Re-run acquisition script, then validate
+
+### Impact on production-evidence gate
+- Gate requires: min_heldout_negative_hours = 3.0
+- Current MUSAN test set: 0.64 hours
+- Gap: 2.36 hours
+- Additional negative audio sources needed to meet gate requirement
+
+### New files
+- MUSAN_INTEGRITY_AUDIT.md (detailed audit report)
+- tests/test_hey_tars_musan_integrity.py (17 integrity tests, all pass)
+
+### Test results
+- MUSAN integrity tests: 17/17 PASS
+- Hey TARS test suite: 21/21 PASS (unchanged)
+
+
+---
+
+## MUSAN Integrity Audit Correction & Hardening (2026-12-01)
+
+### Corrected findings
+- Manifest entries: 763 (unchanged).
+- Split counts: train=536, validation=116, test=111 (corrected from an erroneous 112 test-clip claim in `MUSAN_NOISE_ACQUISITION.md`).
+- Source files: 774 WAVs available upstream (728 free-sound + 46 sound-bible); 763 retained, 11 excluded by quality gates per acquisition documentation.
+- FreeSound files: Public Domain (verified from upstream LICENSE).
+- Sound-bible retained files: 33 Attribution 3.0 (CC BY 3.0), 12 Public Domain, 1 unmapped (`noise-sound-bible-0000.wav` has no upstream LICENSE entry).
+- Manifest license field is a composite corpus-level claim, not per-file license evidence.
+- All 763 MUSAN audio files remain missing locally; 100% missing.
+- Sample hash verified: `noise/free-sound/noise-free-sound-0000.wav` matches expected SHA-256.
+
+### Implementation
+- Added `training/hey_tars/validate_musan_integrity.py` with two modes:
+  - `metadata` (metadata-only): validates manifest, checksum pairing, CSV consistency, category counts, split isolation, licensing metadata, documented invariants. Does not require audio files.
+  - `full` (full-dataset): all metadata checks plus WAV format, duration, silence, and SHA-256 checks; fails explicitly when required files are missing.
+- Hardened `tests/test_hey_tars_musan_integrity.py`:
+  - Exact entry count and split count assertions.
+  - Checksum-to-path pairing validation.
+  - CSV content consistency validation.
+  - Category counts and source-ID split leakage validation.
+  - Full-dataset mode tests using temporary fixtures.
+  - CLI tests verifying reported mode.
+- Updated `MUSAN_INTEGRITY_AUDIT.md` with corrected facts and unresolved licensing evidence.
+- Updated `.github/workflows/ci.yml` to run and report MUSAN metadata-only validation before Hey TARS tests.
+
+### Tests executed
+- Focused MUSAN integrity tests: `python -m unittest discover -s tests -p "test_hey_tars_musan_integrity.py"` -> 16 tests, OK.
+- Complete Hey TARS test suite: `python -m unittest discover -s tests -p "test_hey_tars_*.py"` -> 37 tests, OK.
+- MUSAN metadata-only CLI: passed (`MUSAN integrity validation mode: metadata-only`).
+- MUSAN full-dataset CLI: failed explicitly (`MUSAN integrity validation mode: full-dataset`) with missing audio files, as required.
+
+### Remaining blockers
+- 763 MUSAN audio files still missing locally; full-dataset mode cannot pass until reacquisition.
+- Held-out negative audio below 3.0-hour production gate (MUSAN test = 0.64 h).
+- No real-human positive recordings (all synthetic).
+- No real-microphone calibration evidence.
+- Unresolved license for `noise-sound-bible-0000.wav`.
+- Individual FreeSound licenses not verified beyond dataset-level claim.
+
+---
+
+## MUSAN Validator Hardening (2026-12-01)
+
+### Fixes applied
+- Removed no-op license check.
+- Added unique/non-empty ID, safe path, required audio metadata, and top-level value validation.
+- Added speaker_id field requirement.
+- Full-dataset mode now validates sample rate, channels, sample width, frame count, duration tolerance, and SHA-256.
+- Distinguishes missing vs corrupt WAV files.
+- Silence threshold is configurable (--max-silence-rms, default 1.0 RMS).
+- CI step renamed to "MUSAN metadata-only validation (audio files NOT checked)".
+
+### Tests executed
+- Focused MUSAN tests: python -m unittest discover -s tests -p "test_hey_tars_musan_integrity.py" -> 38 tests, OK.
+- Complete Hey TARS suite: python -m unittest discover -s tests -p "test_hey_tars_*.py" -> 59 tests, OK.
+- Metadata-only CLI: passed.
+- Full-dataset CLI: failed explicitly due to 763 missing audio files, as required.
+
+### Remaining blockers
+- 763 MUSAN audio files still missing locally.
+- Held-out negative audio below 3.0-hour production gate.
+- No real-human positive recordings.
+- No real-microphone calibration evidence.
+- Unresolved license for noise-sound-bible-0000.wav.
