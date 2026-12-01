@@ -1971,3 +1971,34 @@ Establish real-world dataset per the ordered plan in the handoff instructions.
 - No real-human positive recordings.
 - No real-microphone calibration evidence.
 - Unresolved license for noise-sound-bible-0000.wav.
+
+## 40. Git publication and synchronization preference (2026-12-02)
+
+The maintainer explicitly authorizes routine fetch, pull, feature-branch push and
+PR creation whenever needed without waiting for further approval. AGENTS.md now
+records that preference, together with preserving unfinished work and asking
+before destructive operations or merging into the default branch.
+
+Publication is prepared on codex/tars-verified-updates in the isolated checkout
+D:/codehub/TARS-publish. It includes the completed household dataset/recording
+tooling and WhatsApp send-recovery commits, merged with origin/master ff6118a.
+The context-file conflict retained both local and upstream histories. Existing
+unfinished files in D:/codehub/TARS were not stashed, overwritten, or published.
+Their substantive context and dataset-file hashes still match the pre-work
+snapshot. No raw audio, database, environment file or credential is in the diff.
+
+The authoritative assess_production_readiness.py is now present in this clean
+checkout, correcting its absence in the older working checkout. Its source,
+runtime wake-word code and settings match origin/master unchanged. Personal
+household evidence does not satisfy the general production gate; real microphone
+calibration and model accuracy remain unproven. The 20 fresh s001 validation WAVs
+remain private in the original checkout; fresh s002/s003 collection is pending.
+
+On the merged clean checkout: six personalized-dataset tests, five recorder
+tests, six offline-check tests, fifteen WhatsApp recovery tests, twelve WhatsApp
+agent tests, three production-readiness tests and thirty-eight MUSAN integrity
+tests passed (85 tests total). YAML workflow structure and diff whitespace were
+checked. CI now includes the new dataset, recorder, offline-check and WhatsApp
+recovery test files. All existing production/metadata checks are retained; heavy
+training workflows remain manual. GitHub CI status must be read from actual runs,
+not inferred from these local checks. Default-branch merge remains user-reviewed.

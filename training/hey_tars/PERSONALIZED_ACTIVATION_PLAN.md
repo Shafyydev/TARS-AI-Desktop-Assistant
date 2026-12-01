@@ -163,6 +163,9 @@ clips each from s002 and s003 is set for 3 December 2026 at 17:00 Asia/Calcutta.
 
 Production evidence requirements remain separate and unchanged. Three household
 speakers do not satisfy a general multi-speaker production evidence requirement.
-`assess_production_readiness.py` is referenced in older documents but is absent
-from this checkout; do not claim a gate execution. No model was trained, downloaded
-or integrated during this metadata task. Raw audio remains ignored by Git.
+`assess_production_readiness.py` was absent from the original dirty checkout.
+The publication branch now includes the authoritative implementation from
+origin/master. Its requirements are unchanged and have not been met by this
+household collection. Do not claim a gate execution or production readiness.
+No model was trained, downloaded or integrated during this metadata task.
+Raw audio remains ignored by Git.
