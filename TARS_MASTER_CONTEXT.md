@@ -1608,3 +1608,19 @@ Git-ignored session directory. This establishes one saved validation clip only;
 phrase/identity correctness remains user-reviewed, and no model evaluation or
 speaker-verification result is claimed. The recording window remains open for
 the other 19 takes in this same sitting.
+
+## 37. Completed s001 validation collection (2026-12-02)
+
+Direct inspection after the user's completion report found 20 WAVs and 20 matching
+metadata rows in s001_session002. All are explicitly assigned to validation.
+The regenerated session manifest passed positive audio validation and in-progress
+personalized metadata validation. The clips have 20 distinct hashes and total
+60 seconds. No hash, source_id or session_id overlaps the original 30 training
+clips, whose file hashes remain unchanged. This replaces the partial session
+status in Section 36. Audio/manifests remain in the Git-ignored session folder.
+
+The recorder now accepts --speaker s002 or --speaker s003 so the next window
+can start with the intended household speaker already selected. Five recorder
+tests pass and CLI help was checked. No speaker-model accuracy is claimed.
+Next collection: ten fresh s002 validation clips, then ten s003 validation clips.
+Held-out test sessions and offline two-stage evaluation remain outstanding.

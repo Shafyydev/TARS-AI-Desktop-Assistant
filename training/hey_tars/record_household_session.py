@@ -100,20 +100,21 @@ def save_clip(session_dir, speaker, session, number, pcm, conditions, device_nam
     return destination
 
 
-def launch(collection_root):
+def launch(collection_root, initial_speaker="s001"):
     import tkinter as tk
     from tkinter import messagebox, ttk
     import pyaudio
 
     window = tk.Tk()
-    window.title("TARS — fresh voice recordings")
+    speaker_names = {"s001": "Your recordings", "s002": "Brother recordings", "s003": "Mother recordings"}
+    window.title("TARS — " + speaker_names[initial_speaker])
     window.geometry("650x500")
     frame = ttk.Frame(window, padding=20)
     frame.pack(fill="both", expand=True)
     ttk.Label(frame, text="Fresh validation recordings", font=("Segoe UI", 17)).pack(anchor="w")
     ttk.Label(frame, text="Say ‘Hey TARS’ once per clip. Record → Listen → Save.\n"
               "Start a new session in a fresh recording sitting.").pack(anchor="w", pady=10)
-    speaker = tk.StringVar(value="s001")
+    speaker = tk.StringVar(value=initial_speaker)
     session = tk.StringVar(value="session002")
     conditions = tk.StringVar(value="")
     agreed = tk.BooleanVar(value=False)
@@ -267,5 +268,6 @@ def launch(collection_root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collection-root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument("--speaker", choices=list(SPEAKERS), default="s001", help="Speaker initially selected in the window.")
     args = parser.parse_args()
-    launch(args.collection_root)
+    launch(args.collection_root, args.speaker)

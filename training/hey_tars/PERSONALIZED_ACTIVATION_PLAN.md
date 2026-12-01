@@ -17,6 +17,12 @@ s002 and s003, all named session001. All 30 have distinct SHA-256 hashes and pas
 the existing positive audio validator. They remain train-only; do not randomly
 divide this session across train, validation and test.
 
+The additional s001_session002 collection is complete: 20 distinct validation
+clips, three seconds each, under `datasets/raw/personalized_sessions/`. Positive
+audio validation and in-progress role validation passed. Hashes, source IDs and
+session IDs do not overlap the training batch. Its manifest is stored beside the
+recordings. s002/s003 validation and all held-out test sessions are still missing.
+
 The user confirmed permission from all three participants in the Codex chat on
 2026-12-02. Metadata records that confirmation as
 `participant-permission-confirmed-by-user`; it does not claim a signed consent
@@ -99,7 +105,9 @@ Passing this manifest to them does not produce personalized-activation evidence.
 Run `python training/hey_tars/record_household_session.py` to open the local
 recording window. It starts with s001/session002 and a goal of 20 clips; s002
 and s003 each have a goal of 10. Start each session in a fresh sitting. Enter
-the actual room and distance, confirm the current speaker's permission, press
+the actual room and distance and confirm the current speaker's permission.
+Select the correct speaker before recording. Alternatively, launch with
+`--speaker s002` for the brother or `--speaker s003` for the mother. Press
 Record, wait for the countdown, and say Hey TARS once. Listen before saving;
 use Record again to discard an unsaved take and retry. Update conditions when
 distance or background changes. Keep all takes natural and avoid overlapping
