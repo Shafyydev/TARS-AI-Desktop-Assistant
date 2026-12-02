@@ -10,7 +10,7 @@ from tools.os_tools import COMMON_APPS
 _SEARCH = re.compile(r"(?:search|find)(?:\s+(?:for\s+)?(.+))?$")
 _NAVIGATE = re.compile(r"(go to|navigate to|visit|take me to|open)(?:\s+the)?\s+(.+)$")
 _LOCAL = re.compile(r"\b(?:local|folder|directory|drive|disk|file explorer)\b|^[a-z]:|^\\\\")
-_FOLLOW_UP = re.compile(r"^(?:search|find|read|reply|show|open|go to|select|click|play|pause|scroll)\b")
+_FOLLOW_UP = re.compile(r"^(?:search|find|read|reply)\b")
 _OTHER_DESTINATION = re.compile(
     r"\b(?:on|in|using|to|open|launch|switch to)\s+(?:the\s+)?"
     r"(?:browser|brave|chrome|edge|firefox|youtube|google|web|gmail|file explorer|terminal)\b"
@@ -51,6 +51,22 @@ def scoped_whatsapp_follow_up(text, workspace):
             and not _LOCAL.search(text) and not _OTHER_DESTINATION.search(text)
             and not re.search(r"\b(?:email|website|https?://|screen|settings)\b", text)
             and not (text.startswith("open ") and text[5:] in COMMON_APPS))
+
+
+def permits_whatsapp_contact_action(text, workspace, state=None):
+    """Require present-turn contact intent; old chat state alone is not intent."""
+    text = text.strip().lower()
+    action = re.search(r"\b(?:open|show|go|search|find|select|click|read|send|message|text|reply|check|list|view|launch|start)\b", text)
+    if action and re.search(r"\b(?:whatsapp|chat|chats|conversation|contact|contacts)\b", text):
+        return True
+    if re.match(r"^(?:please\s+)?(?:send|message|text|reply|msg)\b", text):
+        return True
+    if workspace.get("kind") != "whatsapp":
+        return False
+    if re.match(r"^(?:please\s+)?(?:search|find)\b", text):
+        return True
+    return bool(getattr(state, "search_results", None) and re.fullmatch(
+        r"(?:open\s+|select\s+)?(?:the\s+)?(?:first|second|third|last|other)(?:\s+(?:one|result))?[.!?]*", text))
 
 
 def route(text):
@@ -106,6 +122,4 @@ def route(text):
     scope = current_workspace()
     if scope["kind"] == "browser":
         return "browser_search", {"query": target, "engine": "google"}, f"Searching for {target}."
-    if scope["kind"] == "whatsapp" and not re.search(r"\b(?:first|second|last|it|that)\b", target):
-        return "open_whatsapp_chat", {"contact_name": target}, "Opened the chat."
     return None
