@@ -16,7 +16,8 @@ _OTHER_DESTINATION = re.compile(
     r"(?:browser|brave|chrome|edge|firefox|youtube|google|web|gmail|file explorer|terminal)\b"
 )
 _SITE_ALIASES = {"aws": "https://aws.amazon.com/", "amazon web services": "https://aws.amazon.com/",
-                 "google drive": "https://drive.google.com/"}
+                 "google drive": "https://drive.google.com/", "elevenlabs": "https://elevenlabs.io/",
+                 "eleven labs": "https://elevenlabs.io/", "11 labs": "https://elevenlabs.io/"}
 
 
 def current_workspace():

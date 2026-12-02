@@ -1022,6 +1022,9 @@ def execute_fast_path(agent: Any, prompt: str) -> Optional[Dict[str, Any]]:
     p_clean = normalize_fast_path_prompt(prompt)
     if _NEW_TAB_COMMAND.fullmatch(p_clean):
         return exec_tool_step(agent, "smart_click", {"target": "new tab"}, "Opened a new tab.")
+    if re.fullmatch(r"(?:open|click|select|follow)(?:\s+on)?\s+(?:the\s+)?(?:first|1st|top)\s+(?:link|result|search result)", p_clean):
+        return exec_tool_step(agent, "smart_click", {"target": "first result"},
+                              "Could not identify the first link on the current page.", use_res_message_first=True)
     site_answer = app_routing.answer_site_question(p_clean)
     if site_answer is not None:
         return {"response": site_answer, "steps": [], "success": True}

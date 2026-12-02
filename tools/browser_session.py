@@ -426,6 +426,68 @@ def _video_links(window):
     return candidates
 
 
+def click_first_search_result():
+    """Open the first visible accessible page link in the appropriate site tab."""
+    window = focus_browser()
+    before = _address(window)
+    base_url = before if before and "://" in before else "https://" + (before or "")
+    parsed = urllib.parse.urlsplit(base_url)
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+            or not site_key(before) or is_dashboard_url(before)):
+        raise RuntimeError("The selected website could not be verified. No link was opened.")
+    google_results = site_key(before) == "google.com" and parsed.path == "/search"
+    document = _visible_document(window)
+    viewport = document.rectangle()
+    candidates = []
+    for link in document.descendants(control_type="Hyperlink")[:400]:
+        try:
+            raw = _value(link)
+            if not raw or not link.is_visible() or not link.is_enabled():
+                continue
+            destination = urllib.parse.urljoin(base_url, raw)
+            parts = urllib.parse.urlsplit(destination)
+            if site_key(destination) == "google.com" and parts.path == "/url":
+                destination = (urllib.parse.parse_qs(parts.query).get("q") or
+                               urllib.parse.parse_qs(parts.query).get("url") or [""])[0]
+                parts = urllib.parse.urlsplit(destination)
+            if (parts.scheme not in {"http", "https"} or not parts.hostname or parts.username
+                    or (google_results and site_key(destination) == "google.com") or is_dashboard_url(destination)):
+                continue
+            rect = link.rectangle()
+            if not (rect.width() > 0 and rect.height() > 0 and rect.right > viewport.left
+                    and rect.left < viewport.right and rect.bottom > viewport.top and rect.top < viewport.bottom):
+                continue
+            title = str(link.element_info.name or "").strip()
+            if not title:
+                continue
+            parent = link
+            sponsored = False
+            for _ in range(5):
+                name = str(parent.element_info.name or "").strip().lower()
+                aid = str(parent.element_info.automation_id or "").lower()
+                if name in {"ad", "advertisement", "sponsored"} or "ad-slot" in aid or "promoted" in aid:
+                    sponsored = True
+                    break
+                parent = parent.parent()
+                if parent.element_info.control_type in {"Document", "Window"}:
+                    break
+            if not sponsored:
+                candidates.append((rect.top, rect.left, destination, raw, title, link))
+        except Exception:
+            continue
+    if not candidates:
+        raise RuntimeError("I couldn't identify a visible link. Let the page load and try again.")
+    _, _, destination, raw, title, link = min(candidates, key=lambda item: (item[0], item[1]))
+    _assert_foreground(window)
+    if _address(window) != before or _value(link) != raw or not link.is_visible():
+        raise RuntimeError("The page or link changed before selection. No link was opened.")
+    result = navigate(destination)
+    if result.get("success"):
+        result.update(clicked_title=title, method="existing_browser:accessible_first_link",
+                      message="Opening the first link.")
+    return result
+
+
 def _youtube_search_button(field):
     """Find the Search button next to the autocomplete input, within the page."""
     parent = field.parent()
