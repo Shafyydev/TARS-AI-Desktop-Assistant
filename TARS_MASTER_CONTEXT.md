@@ -2125,3 +2125,71 @@ review checkout also passed 21 site-policy tests, 18 continuity tests (including
 the existing email-address regression), and 7 recovery tests. The new site-policy
 suite is included in Windows CI. Original MUSAN manifest/sidecar hashes still
 match the pre-task snapshot; unfinished training changes were not staged.
+
+## 45. Pinned offline speaker adapter and first real validation diagnostic (2026-12-02)
+
+Resumed personalized Hey TARS after the browser fix. Direct filesystem inspection
+and a fresh input audit reconfirmed 30 original training clips (ten each for s001,
+s002, s003) and 20 s001_session002 validation clips. No newer family validation
+sessions were found. Consent remains the user's prior confirmation for all three;
+no recordings were requested again, relabeled, moved, replaced or fabricated.
+
+Added offline_speaker_encoder.py, diagnose_speaker_validation.py and a reviewed
+speaker_model_lock.json. The candidate is speechbrain/spkrec-ecapa-voxceleb at
+0f99f2d0ebe89ac095bcc5903c4dd8f72b367286. The official model card declares
+Apache-2.0; this does not establish training-data rights or production eligibility.
+The lock pins both artifact sizes and SHA-256 hashes. The approximately 83 MB
+embedding checkpoint and normalization statistics were explicitly downloaded to
+the ignored output/personalized/speaker_model directory and verified before use.
+Tensor-only torch.load(weights_only=True) loads installed-library modules; remote
+Python/HyperPyYAML are not executed. No dependencies were installed or upgraded.
+
+The diagnostic enrolled only the ten s001 train clips and performed real local
+inference on the 20 s001 validation clips. Same-phrase s002/s003 training entries
+were not repurposed as rejection validation. All scored audio hashes were checked
+again after inference. The report is private and ignored by Git at
+training/hey_tars/output/personalized/speaker_validation_s001_session002_run001.json
+(SHA-256 69768ad4ec2e170fec679592fab619f412f21d1e6006c2c892bf83de992728b1).
+It stores actual scores/timing, model identity, input-manifest hashes and installed
+versions. Voice-derived per-clip scores, embeddings and model binaries are not
+published. The observed median encoder processing time was about 1.77 seconds per
+three-second validation clip with two CPU threads in this session; this is a
+diagnostic timing, not an end-to-end wake latency or a controlled benchmark.
+
+A real-clip parity check against installed SpeechBrain 0.5.14's
+EncoderClassifier.encode_batch(normalize=True) produced identical 192-dimensional
+embeddings (maximum absolute difference 0.0). Its private report is
+output/personalized/speaker_adapter_parity_run001.json. This checks adapter
+equivalence on one clip, not speaker-recognition accuracy.
+
+Fourteen new adapter/diagnostic contract tests passed, along with six existing
+offline decision/input tests, six personalized metadata tests and five recorder
+tests. Synthetic buffers/mock vectors in those software tests are not real voice
+accuracy results. The actual model run above is separate evidence. Syntax checks
+passed; an attempt to reuse an existing output filename was rejected and the
+previous report was preserved. Existing library deprecation warnings did not
+prevent this local run; other dependency versions have not been established.
+
+No phrase-model inference, threshold calibration, combined two-stage activation,
+false-accept rate, held-out test result, model training or readiness is claimed.
+The report explicitly leaves phrase_model_inference_performed,
+two_stage_evaluation_performed, threshold_selection_performed and
+activation_readiness_established false and reports missing s002/s003 validation.
+Next: collect twenty fresh validation clips each from s002 and s003 (existing
+reminder: 3 December, 17:00 Asia/Calcutta), validate their independent manifests,
+then review phrase-model inputs and calibrate using validation only. Separate
+test sessions must remain untouched for final evaluation. Runtime remains
+unchanged: the intended final design is s001-only two-stage activation followed
+by unrestricted conversation, with manual activation/fallback retained.
+
+The production evidence gate exists in the publication checkout and is unchanged;
+the old local base lacks that file. No production-gate execution is claimed for
+this diagnostic. Unrelated dirty training edits and all private audio are preserved.
+
+Publication integration retains the existing browser and production-gate work.
+The clean review checkout passed all 31 focused speaker/metadata/recorder tests
+and four existing training-tool tests. The new adapter suite is included in
+Windows CI without downloading weights or requiring personal recordings. A diff
+against the predecessor confirms assess_production_readiness.py, core/wake_word.py,
+core/voice_listener.py and main.py are unchanged by this feature. Real voice
+diagnostics ran only in the original checkout containing the ignored recordings.

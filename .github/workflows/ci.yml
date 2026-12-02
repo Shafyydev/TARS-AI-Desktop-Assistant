@@ -64,6 +64,7 @@ jobs:
           python -m unittest discover -s tests -p "test_personalized_activation_dataset.py" -v
           python -m unittest discover -s tests -p "test_household_recorder.py" -v
           python -m unittest discover -s tests -p "test_offline_personalized_verification.py" -v
+          python -m unittest discover -s tests -p "test_offline_speaker_encoder.py" -v
           python -m unittest discover -s tests -p "test_whatsapp_send_recovery.py" -v
           python -m unittest discover -s tests -p "test_browser_continuity.py" -v
           python -m unittest discover -s tests -p "test_browser_site_tabs.py" -v
