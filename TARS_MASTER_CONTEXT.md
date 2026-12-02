@@ -2572,3 +2572,26 @@ tab and Bedrock provider suites also passed locally. These are software tests,
 not microphone acceptance; an STT error that itself sounds like a clear contact
 command can still be interpreted as one. No runtime voice or model settings,
 private audio, production evidence gate, or manual wake fallback were changed.
+
+## Visible first-link routing (2026-12-02)
+
+The user reported "Go to 11 labs" searching Google and a subsequent "Open the
+first link" searching Google again. The app-relative navigation route consumed
+the latter as a search query before screen or click tools could run. First-link
+and first-result commands now reach smart_click before generic navigation.
+The spoken forms "11 labs", "eleven labs", and "elevenlabs" navigate to the
+verified https://elevenlabs.io/ website using the existing site-tab policy.
+
+When the visible browser has no connected DOM, first-link selection inspects
+visible, enabled accessibility hyperlinks in the selected document, checks the
+page and selected link again, and uses the existing destination-site tab policy.
+The dashboard, changed pages and unverifiable URLs stop the action. On Google
+search pages it excludes Google-internal links and accessible sponsored labels;
+accessibility metadata cannot guarantee that every ad is identified or that a
+page exposes its desired links. No blind Enter or alternate browser is used.
+
+Focused regression tests use mocked browser, accessibility and voice-routing
+interfaces. The screen is not automatically analyzed on every voice command;
+separate screen-description and UI-accessibility tools have their own evidence
+and limitations. No live microphone, current-page or browser click was performed
+in this change. The prior WhatsApp intent guard and private work remain intact.

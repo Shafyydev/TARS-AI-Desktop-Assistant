@@ -519,8 +519,11 @@ def browser_click_first_result(intent_filter: Optional[str] = None) -> Dict[str,
 
     except BrowserReuseRequired:
         if intent_filter != "youtube_video":
-            return {"success": False, "error": "Browser page access is unavailable. Ask to play the first YouTube video for native video selection.",
-                    "requires_native_ui": True}
+            try:
+                from tools.browser_session import click_first_search_result
+                return click_first_search_result()
+            except Exception as exc:
+                return {"success": False, "error": str(exc), "requires_native_ui": True}
         try:
             from tools.browser_session import click_first_video
             return click_first_video()

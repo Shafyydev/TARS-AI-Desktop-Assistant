@@ -76,6 +76,7 @@ jobs:
           python -m unittest discover -s tests -p "test_youtube_screen_recovery.py" -v
           python -m unittest discover -s tests -p "test_app_routing.py" -v
           python -m unittest discover -s tests -p "test_whatsapp_intent_guard.py" -v
+          python -m unittest discover -s tests -p "test_visible_search_results.py" -v
 
       - name: MUSAN metadata-only validation (audio files NOT checked)
         run: |

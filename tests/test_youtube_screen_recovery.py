@@ -157,7 +157,8 @@ class DomYoutubeTests(unittest.TestCase):
 
     def test_generic_result_failure_does_not_select_an_unrelated_youtube_tab(self):
         with patch.object(ba, "_ensure_browser", side_effect=ba.BrowserReuseRequired("no DOM")), \
-                patch.object(native, "click_first_video") as native_click:
+                patch.object(native, "click_first_video") as native_click, \
+                patch.object(native, "click_first_search_result", side_effect=RuntimeError("not a search page")):
             self.assertFalse(ba.browser_click_first_result()["success"])
         native_click.assert_not_called()
 
