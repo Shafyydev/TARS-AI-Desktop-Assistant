@@ -671,22 +671,15 @@ class TARSAgent:
                 or wa_state.workflow_status != "idle"
             )
         )
-        fg_whatsapp = False
-        if not session_active:
-            try:
-                fg = tools.get_active_window()
-                fg_title = str((fg or {}).get("title") or "").lower()
-                fg_proc = str((fg or {}).get("process_name") or (fg or {}).get("app_name") or "").lower()
-                fg_whatsapp = ("whatsapp" in fg_title) or ("whatsapp" in fg_proc)
-            except Exception:
-                fg_whatsapp = False
-        if not (session_active or fg_whatsapp):
-            return False
         if re.search(
             r"\b(?:search|find|read|reply|status|unread|message|messages|chat|conversation|contact|first|second|third|other|previous|last|his|her|their|that)\b",
             p_clean,
         ):
-            return True
+            from core.app_routing import current_workspace
+            foreground = current_workspace()
+            if foreground.get("process"):
+                return foreground.get("kind") == "whatsapp"
+            return session_active
         return False
 
     def _autonomous_local_execute(self, prompt: str) -> Optional[Dict[str, Any]]:

@@ -385,7 +385,11 @@ class TestWhatsAppAgentScenarios(unittest.TestCase):
             "steps": [{"tool": "search_contacts", "args": {"query": "Shafi"}, "result": {"success": True}}],
         }
 
-        self.agent.run_agent_loop("Search for Shafi")
+        mock_contacts = MagicMock(return_value={"success": True})
+        self.agent.tool_registry["search_contacts"] = mock_contacts
+        with patch("core.app_routing.current_workspace", return_value={"kind": "whatsapp"}):
+            self.agent.run_agent_loop("Search for Shafi")
+        mock_contacts.assert_called_once_with(query="shafi")
         mock_smart_search.assert_not_called()
         mock_browser_nav.assert_not_called()
 

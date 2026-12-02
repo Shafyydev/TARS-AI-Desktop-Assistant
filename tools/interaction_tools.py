@@ -53,6 +53,7 @@ PROCESS_CATEGORIES = {
         "devenv.exe", "idea64.exe", "pycharm64.exe", "webstorm64.exe",
     },
     "player": {"spotify.exe", "vlc.exe", "wmplayer.exe", "mpv.exe"},
+    "whatsapp": {"whatsapp.exe", "whatsapp.root.exe"},
 }
 
 
@@ -75,7 +76,7 @@ def _foreground_process() -> tuple:
 def get_active_window_context() -> Dict[str, Any]:
     """
     Returns the title, category, and process info of the currently active foreground window.
-    Categories: 'browser', 'explorer', 'terminal', 'editor', 'player', 'unknown'.
+    Categories: browser, WhatsApp, Explorer, terminal, editor, player or unknown.
 
     The category comes from the *foreground* process.  Scanning every running
     process for a browser used to misclassify a focused terminal as a browser
@@ -98,7 +99,7 @@ def get_active_window_context() -> Dict[str, Any]:
 
     # Title keywords only fill a gap; they never turn a known non-browser
     # foreground app into a browser.
-    if not category:
+    if not category and not process:
         if any(b in title for b in ["brave", "chrome", "firefox", "opera", "youtube"]):
             category = "browser"
         elif any(e in title for e in ["file explorer", "this pc", "documents", "downloads", "desktop"]):
@@ -116,7 +117,28 @@ def get_active_window_context() -> Dict[str, Any]:
         "class_name": class_name,
         "process": process,
         "pid": pid,
+        "hwnd": active.get("hwnd"),
     }
+
+
+def get_active_workspace() -> Dict[str, Any]:
+    """Identify the current workspace using foreground process and browser chrome."""
+    ctx = get_active_window_context()
+    ctx["kind"] = ctx["category"] if ctx.get("process") else "unknown"
+    if ctx.get("process") == "msedgewebview2.exe" and ctx.get("hwnd"):
+        try:
+            from pywinauto import Desktop
+            window = Desktop(backend="uia").window(handle=ctx["hwnd"]).wrapper_object()
+            if _wa.is_whatsapp_desktop_window(window):
+                ctx["kind"] = "whatsapp"
+        except Exception:
+            pass
+    if ctx["kind"] == "browser":
+        from tools.browser_session import active_page_url
+        from tools.browser_tab_policy import is_dashboard_url, site_key
+        url = active_page_url(ctx.get("hwnd"))
+        ctx.update(url=url, site=site_key(url), dashboard=is_dashboard_url(url))
+    return ctx
 
 
 def smart_click(target: str) -> Dict[str, Any]:
@@ -166,7 +188,11 @@ def smart_click(target: str) -> Dict[str, Any]:
             return {"success": True, "message": "Toggled Spotify playback.", "method": "hotkey:space"}
 
     # 2. Search Bar / Address Bar / URL Bar
-    if any(kw in clean_target for kw in ["search", "address", "url", "input", "find"]):
+    if re.fullmatch(r"(?:(?:site|page|app|youtube|whatsapp)\s+)?(?:search|find)(?:\s+(?:bar|box|field|input))?", clean_target):
+        explicit = clean_target.split()[0] if clean_target.split()[0] in {"youtube", "whatsapp"} else None
+        return search_active_workspace(expected=explicit)
+
+    if clean_target in {"address", "address bar", "url", "url bar", "browser address"}:
         if cat == "browser":
             # Focus browser address/search bar (Ctrl+L)
             gui.press_keys(["ctrl", "l"])
@@ -175,14 +201,6 @@ def smart_click(target: str) -> Dict[str, Any]:
             # Focus File Explorer address bar (Alt+D)
             gui.press_keys(["alt", "d"])
             return {"success": True, "message": "Focused File Explorer address bar.", "method": "hotkey:alt+d"}
-        elif cat == "editor":
-            # Find in editor (Ctrl+F)
-            gui.press_keys(["ctrl", "f"])
-            return {"success": True, "message": "Focused editor find bar.", "method": "hotkey:ctrl+f"}
-        else:
-            # Universal fallback: Alt+D focuses address/search in Chrome, Brave, Edge, Firefox, and Explorer
-            gui.press_keys(["alt", "d"])
-            return {"success": True, "message": "Focused active address/search bar.", "method": "hotkey:alt+d"}
 
     # 4. Tab Navigation & Browser Controls
     tab_controls = {
@@ -627,6 +645,40 @@ SITE_HOMEPAGES = {
 }
 
 
+def search_active_workspace(query=None, *, expected=None, expected_hwnd=None, expected_url=None):
+    """Use a search control in the observed app, or stop with its error."""
+    from tools import browser_session
+    ctx = get_active_workspace()
+    kind = ctx["kind"]
+    if (expected_hwnd is not None and ctx.get("hwnd") != expected_hwnd
+            or expected_url is not None and ctx.get("url") != expected_url):
+        return {"success": False, "error": "The active workspace changed. Try the search again."}
+    if expected and expected != ("youtube" if ctx.get("site") == "youtube.com" else kind):
+        return {"success": False, "error": f"Switch to {expected.title()} first."}
+    if kind == "whatsapp":
+        return search_contacts(query) if query else _wa.focus_chat_search()
+    if kind == "browser" and ctx.get("site") and not ctx["dashboard"]:
+        try:
+            return browser_session.search_page(ctx["hwnd"], ctx["url"], query)
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+    if kind == "explorer" and ctx.get("hwnd"):
+        steps = [["ctrl", "e"]]
+        if query:
+            if not copy_to_clipboard(query):
+                return {"success": False, "error": "I couldn't prepare the search text."}
+            steps.extend([["ctrl", "v"], ["enter"]])
+        for keys in steps:
+            foreground = get_active_window_context()
+            if foreground.get("hwnd") != ctx["hwnd"] or foreground.get("category") != "explorer":
+                return {"success": False, "error": "File Explorer lost focus. Try the search again."}
+            result = gui.press_keys(keys)
+            if not result.get("success"):
+                return result
+        return {"success": True, "message": f"Searching for {query}." if query else "Search box ready."}
+    return {"success": False, "error": "Which app or website should I search?"}
+
+
 def _homepage_for(site: str) -> Optional[str]:
     """Returns the home page URL for a bare site name, or None."""
     key = (site or "").strip().lower().removesuffix(".com")
@@ -637,16 +689,16 @@ def _homepage_for(site: str) -> Optional[str]:
     return None
 
 
-def smart_search(query: str, engine: str = "google") -> Dict[str, Any]:
+def smart_search(query: str, engine: str = "active", expected_hwnd: Optional[int] = None,
+                 expected_url: Optional[str] = None) -> Dict[str, Any]:
     """
-    Searches in a protected website tab in the existing browser window.
+    Searches the current app or website by default. Use engine='google' or
+    engine='youtube' only when the user explicitly requests that destination.
 
     A query that is only a site name ("search YouTube") opens that site's home
     page instead of searching for the site's own name.
     """
     clean_q = (query or "").strip()
-    if not clean_q:
-        return {"success": False, "error": "No query provided to search."}
 
     # "search for ttf vasan in youtube in new tab" must open a real new tab; the
     # phrase used to stay inside the query string and was typed into the address
@@ -658,10 +710,15 @@ def smart_search(query: str, engine: str = "google") -> Dict[str, Any]:
     clean_q = re.sub(r"\s*\bnew\s+tab\b", "", clean_q, flags=re.IGNORECASE).strip(" ?.")
 
     # Detect YouTube in query
-    if "youtube" in clean_q.lower() or "youtube" in engine.lower():
+    if re.search(r"\b(?:in|on)\s+youtube$", clean_q, re.IGNORECASE) or engine.lower() == "youtube":
         engine = "youtube"
         # Clean phrases like "on youtube" or "in youtube"
         clean_q = re.sub(r"\b(?:on|in)\s+youtube\b", "", clean_q, flags=re.IGNORECASE).strip()
+
+    if engine == "active" and not wants_new_tab:
+        return search_active_workspace(clean_q or None, expected_hwnd=expected_hwnd, expected_url=expected_url)
+    if engine == "active":
+        engine = "google"
 
     if not clean_q or clean_q.lower() in SITE_HOMEPAGES:
         site = clean_q.lower() or engine.lower()
@@ -681,42 +738,11 @@ def smart_search(query: str, engine: str = "google") -> Dict[str, Any]:
             "method": "site_homepage",
         }
 
-    ctx = get_active_window_context()
-
-    if wants_new_tab:
-        # A new tab is a browser action, never an in-place terminal edit.
-        if engine == "youtube":
-            search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(clean_q)}"
-        else:
-            search_url = f"https://www.google.com/search?q={urllib.parse.quote_plus(clean_q)}"
-        return browser_tools.open_url(search_url, new_tab=True)
-
-    if ctx["category"] == "browser":
-        # Never type over the dashboard or an unrelated site's address bar.
-        if engine == "youtube":
-            search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(clean_q)}"
-        else:
-            search_url = f"https://www.google.com/search?q={urllib.parse.quote_plus(clean_q)}"
-
-        return {**browser_tools.open_url(search_url), "query": clean_q, "engine": engine}
-    elif ctx["category"] == "explorer":
-        # In File Explorer: focus search bar (Ctrl+E) and search
-        gui.press_keys(["ctrl", "e"])
-        time.sleep(0.1)
-        copy_to_clipboard(clean_q)
-        gui.press_keys(["ctrl", "v"])
-        pyautogui.press("enter")
-        return {
-            "success": True,
-            "query": clean_q,
-            "message": f"Searching for '{clean_q}' in File Explorer.",
-            "method": "explorer:in_place_search"
-        }
+    encoded = urllib.parse.quote_plus(clean_q)
+    if engine == "youtube":
+        search_url = f"https://www.youtube.com/results?search_query={encoded}"
     else:
-        # General launch
-        if engine == "youtube":
-            search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(clean_q)}"
-        else:
-            search_url = f"https://www.google.com/search?q={urllib.parse.quote_plus(clean_q)}"
-
-        return browser_tools.open_url(search_url)
+        search_url = f"https://www.google.com/search?q={encoded}"
+    result = (browser_tools.open_url(search_url, new_tab=True) if wants_new_tab
+              else browser_tools.open_url(search_url))
+    return {**result, "query": clean_q, "engine": engine}

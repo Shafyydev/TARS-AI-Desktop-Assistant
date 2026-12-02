@@ -32,6 +32,7 @@ def register_dashboard_url(url):
 def navigation_message(url):
     site = site_key(url)
     label = {"youtube.com": "YouTube", "github.com": "GitHub", "google.com": "Google",
+             "aws.amazon.com": "AWS",
              "duckduckgo.com": "DuckDuckGo", "gmail.com": "Gmail", "mail.google.com": "Gmail"}.get(site, site)
     return f"Opening {label or 'the website'}."
 
