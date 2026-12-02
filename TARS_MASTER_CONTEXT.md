@@ -2353,3 +2353,61 @@ in the ignored original checkout. Live wake code, main voice loop, settings and
 the production-readiness implementation are unchanged; only dataset validation
 was strengthened. The existing PR #9 is updated to cover the full preparation,
 bounded experiment and non-destructive integrity repair scope.
+
+## 48. YouTube first-video selection and screen-reading feedback (2026-12-02)
+
+The user reported that asking to play the first YouTube video failed and that
+TARS could not reliably see the screen. Inspection found that video selection
+only handled YouTube search layouts and could fall through to an arbitrary link;
+smart_click then blindly pressed Enter and reported success after selection failed.
+Screen description also treated an image capture as successful understanding.
+
+Added a direct first-video voice route and shared visible-watch-link selection
+for DOM and native accessibility. It excludes channel/Shorts links, hidden and
+known sponsored candidates, deduplicates video IDs and follows visual order.
+Home, search, channel and watch recommendation layouts use this route. When DOM
+access is unavailable, it selects a verified existing YouTube tab in the same
+browser and uses actual accessibility link values. It does not launch another
+browser, create another profile or navigate over the protected dashboard. Generic
+search failures cannot select an unrelated YouTube tab. Changed links/pages or
+unverified focus stop the action. There is no blind Enter/Space fallback.
+
+Navigation and playback now have separate evidence fields. DOM playback requires
+the video clock to advance; an ad is reported separately. Native playback checks
+the player Pause control plus advancing seek position or selected-tab audio.
+Opening a watch URL alone reports playback unconfirmed. Native player evidence
+does not establish that the intended content has finished buffering or that no
+ad is present. Unavailable controls produce an actionable failure, not success.
+
+Screen captures now have collision-resistant names and active-window identity
+checks around capture. A changed foreground window prevents that image being
+analyzed or attached to the model. Accessibility labels exclude hidden controls
+and prioritize content labels; results explicitly distinguish vision,
+accessibility-only reading and capture without understanding. describe_screen
+fails honestly when neither image analysis nor readable controls are available.
+Added common screen-reading phrases and retained the existing multimodal image
+attachment path, provider selection and settings.
+
+Verification in the original checkout: 21 new fully mocked selection, playback,
+routing and capture-feedback regressions passed, plus 17 browser-continuity,
+21 site-tab, 20 desktop-browser, 58 interaction, 15 vision, seven recovery,
+eight fast-path and one vision-cascade tests (168 total). These checks use mock
+desktop/cloud interfaces and do not establish live voice acceptance. A separate
+real Bedrock image call used only a generated 640x360 red-square/blue-circle
+picture and correctly named both shapes; no desktop capture was uploaded for
+that probe. The configured model was global.anthropic.claude-opus-4-5-20251101-v1:0;
+observed provider latency was 3096.1ms, estimated call cost USD 0.002010.
+
+Before the browser-control tool stopped, a controlled public NASA YouTube search
+in the existing Brave window exposed actual full watch URLs, and selecting the
+first regular link reached its matching watch URL. A fresh accessibility view
+showed the player Pause control and selected-tab Audio playing. This was a
+manual automation observation, not execution of the new TARS voice path. The
+browser-control tool then refused further input because it could not determine
+the current browser URL confidently. No further browser input was attempted;
+the test video may still need manual pausing. Full end-to-end voice playback
+and live screen-reading acceptance remain pending after restarting TARS.
+
+All private recordings, dirty training/metadata edits, Hey TARS production gate,
+manual fallback and runtime wake/session configuration are preserved. This
+browser/screen work makes no new household accuracy or readiness claim.

@@ -46,9 +46,9 @@ class TestInteractionTools(unittest.TestCase):
         mock_ctx.return_value = {"title": "YouTube - Brave", "category": "browser", "class_name": "Chrome_WidgetWin_1"}
         mock_keys.return_value = {"success": True}
         res = it.smart_click("first video")
-        self.assertTrue(res["success"])
-        mock_browser_click.assert_called_once()
-        mock_keys.assert_called_with(["enter"])
+        self.assertFalse(res["success"])
+        mock_browser_click.assert_called_once_with(intent_filter="youtube_video")
+        mock_keys.assert_not_called()
 
     @patch("tools.interaction_tools.gui.press_keys")
     def test_smart_click_tab_shortcuts(self, mock_keys):

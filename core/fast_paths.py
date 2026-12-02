@@ -361,6 +361,9 @@ def _match_small_talk(agent: Any, p_clean: str) -> Optional[Dict[str, Any]]:
 
 
 def _match_gui_input(agent: Any, p_clean: str) -> Optional[Dict[str, Any]]:
+    if re.fullmatch(r"(?:play|open|click|select)(?:\s+on)?\s+(?:the\s+)?(?:first|1st|top)\s+(?:youtube\s+)?video(?:\s+on\s+youtube)?", p_clean):
+        return exec_tool_step(agent, "browser_click_first_result", {"intent_filter": "youtube_video"},
+                              "Could not verify YouTube video playback.", use_res_message_first=True)
     hit = _run_dispatch_table(agent, p_clean, _TAB_AND_MOUSE_TABLE)
     if hit:
         return hit
@@ -587,7 +590,7 @@ def _match_time_memory_vision_timers_ws(agent: Any, prompt: str, p_clean: str) -
         summary = "; ".join(f"{k}: {v}" for k, v in list(prefs.items())[:8])
         return {"response": f"Stored memories: {summary}.", "steps": [], "success": True}
 
-    if re.search(r"^(?:what(?:'s|\s+is)\s+on\s+(?:the|my)\s+screen|describe\s+(?:the\s+|my\s+)?screen|look\s+at\s+(?:the|my)\s+screen|screen\s+summary)$", p_clean):
+    if re.search(r"^(?:what(?:'s|\s+is)\s+on\s+(?:the|my)\s+screen|describe\s+(?:the\s+|my\s+)?screen|look\s+at\s+(?:the|my)\s+screen|(?:see|read|inspect|check)\s+(?:the|my|this)\s+screen|what\s+(?:can|do)\s+you\s+see|screen\s+summary)$", p_clean):
         res = agent.execute_tool("describe_screen", {})
         msg, ok = agent._reply(res, res.get("description", "Screen captured."))
         return {"response": msg, "steps": [{"tool": "describe_screen", "args": {}, "result": res}], "success": ok}

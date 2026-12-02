@@ -394,6 +394,7 @@ class TaskOrchestrator:
         "link", "tab", "youtube", "google", "search", "selector", "dom",
         "extract", "article", "scrape", "navigate",
         "github", "gitlab", "pull request",
+        "video", "first result",
     )
     _GOOGLE_TRIGGERS = (
         "email", "mail", "gmail", "inbox", "unread", "calendar", "event", "meeting", "schedule", "agenda", "appointment",
@@ -441,7 +442,8 @@ class TaskOrchestrator:
                 or getattr(wa_state, "last_search_query", None)
             )
         )
-        has_browser = bool(self.context.get("last_browser_url") or any(kw in ctx_text for kw in self._BROWSER_TRIGGERS))
+        has_browser = bool(self.context.get("last_browser_url") or self.context.get("last_browser_requested_url")
+                           or any(kw in ctx_text for kw in self._BROWSER_TRIGGERS))
         if wa_active or any(kw in ctx_text for kw in self._WHATSAPP_TRIGGERS):
             chosen.update(self.WHATSAPP_MODEL_TOOLS)
         if has_browser:
