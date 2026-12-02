@@ -2411,3 +2411,13 @@ and live screen-reading acceptance remain pending after restarting TARS.
 All private recordings, dirty training/metadata edits, Hey TARS production gate,
 manual fallback and runtime wake/session configuration are preserved. This
 browser/screen work makes no new household accuracy or readiness claim.
+
+Publication-checkout validation passed 153 browser, interaction and vision
+tests together using explicit unittest discovery (the original 152 from these
+six suites plus one existing publication-only continuity regression). The first
+module-qualified invocation could not import the local namespace test modules
+in this Python environment; discovery resolved that test-launch issue. Runtime
+source has no Git content differences from the original checkout. Windows CI
+now explicitly discovers the 21 new mocked regressions. Production-gate source
+has no diff against PR #9; the pre-existing dirty MUSAN metadata hashes remain
+identical to the task-start snapshot. Live voice acceptance is still pending.
