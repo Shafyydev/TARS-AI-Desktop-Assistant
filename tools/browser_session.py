@@ -118,6 +118,20 @@ def _browser_tabs(window):
     return result
 
 
+def active_page_url(hwnd):
+    """Read the current browser address without changing focus or tabs."""
+    if not hwnd:
+        return None
+    window = {"hwnd": hwnd}
+    try:
+        _assert_foreground(window)
+        url = _address(window)
+        _assert_foreground(window)
+        return url
+    except Exception:
+        return None
+
+
 def _tab_id(tab):
     return tuple(tab.element_info.runtime_id)
 
@@ -328,6 +342,54 @@ def _video_links(window):
         except Exception:
             continue
     return candidates
+
+
+def search_page(hwnd, url, query=None):
+    """Focus the web page's own search field and optionally submit a query."""
+    from tools.gui_tools import press_keys
+    from tools.interaction_tools import copy_to_clipboard
+
+    window = {"hwnd": hwnd}
+    site = site_key(url)
+
+    def ensure_page():
+        if not site or is_dashboard_url(url) or active_page_url(hwnd) != url:
+            raise RuntimeError("The active page changed. Try the search again.")
+
+    ensure_page()
+    document = _visible_document(window)
+    fields = []
+    for edit in document.descendants(control_type="Edit"):
+        try:
+            name = str(edit.element_info.name or "").strip().casefold()
+            if (name in {"search", "search box", "search query", "search youtube", "google search"}
+                    or name.startswith(("search this ", "search in "))):
+                if edit.is_visible() and edit.is_enabled():
+                    fields.append(edit)
+        except Exception:
+            continue
+    if len(fields) != 1:
+        raise RuntimeError(f"I couldn't identify one search box on {site}.")
+    field = fields[0]
+    ensure_page()
+    _assert_foreground(window)
+    field.click_input()
+
+    def ensure_focus():
+        ensure_page()
+        if not field.has_keyboard_focus():
+            raise RuntimeError(f"I couldn't focus the search box on {site}.")
+
+    ensure_focus()
+    if not query:
+        return {"success": True, "url": url, "message": "Search box ready."}
+    if not copy_to_clipboard(query):
+        raise RuntimeError("I couldn't prepare the search text.")
+    for keys in (["ctrl", "a"], ["ctrl", "v"], ["enter"]):
+        ensure_focus()
+        if not press_keys(keys).get("success"):
+            raise RuntimeError(f"I couldn't submit the search on {site}.")
+    return {"success": True, "url": url, "query": query, "message": f"Searching for {query}."}
 
 
 def _activate(window, element):

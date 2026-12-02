@@ -172,7 +172,8 @@ class SpokenRecoveryTests(unittest.TestCase):
         state.record_search("Shafyy", [{"name": SELF}, {"name": "Shafyy Scholarship"}])
         opened = Mock(return_value={"success": True, "verified": True, "contact": SELF, "message": "Opened self chat."})
         self.agent.tool_registry["open_whatsapp_chat"] = opened
-        with patch("tools.press_keys") as keys:
+        with patch("tools.press_keys") as keys, \
+                patch("core.app_routing.current_workspace", return_value={"kind": "whatsapp"}):
             result = self.agent.run_agent_loop("Open the first one.")
         self.assertTrue(result["success"])
         opened.assert_called_once_with(contact_name="first one")

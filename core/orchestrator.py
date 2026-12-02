@@ -250,7 +250,7 @@ class TaskOrchestrator:
         "scroll_screen", "switch_window", "focus_window", "check_application_health", "close_active_window",
         "maximize_active_window", "minimize_active_window",
         # Web, Playwright & free knowledge
-        "open_url", "fetch_webpage_summary", "get_free_knowledge", "get_weather",
+        "open_url", "smart_search", "fetch_webpage_summary", "get_free_knowledge", "get_weather",
         "browser_navigate", "browser_click_first_result",
         "browser_find_elements", "browser_click_element", "browser_extract_text",
         "browser_type", "browser_scroll", "browser_history_nav", "browser_get_tabs",
@@ -347,7 +347,7 @@ class TaskOrchestrator:
     })
 
     BROWSER_TOOL_NAMES = frozenset({
-        "open_url", "fetch_webpage_summary",
+        "open_url", "smart_search", "fetch_webpage_summary",
         "browser_navigate", "browser_click_first_result",
         "browser_find_elements", "browser_click_element", "browser_extract_text",
         "browser_type", "browser_scroll", "browser_history_nav", "browser_get_tabs",
@@ -424,6 +424,11 @@ class TaskOrchestrator:
         history: Optional[List[Dict[str, Any]]] = None,
     ) -> frozenset:
         """Selects core + intent-matched domain tools to shrink prompt token bloat cleanly."""
+        scope_request, workspace = getattr(self, "_workspace_request", (None, {}))
+        if request and request == scope_request:
+            from core.app_routing import scoped_whatsapp_follow_up
+            if scoped_whatsapp_follow_up(request.strip().lower(), workspace):
+                return base_pool & (self.WHATSAPP_MODEL_TOOLS | {"cancel_current_task"})
         if not request or os.getenv("TARS_DISABLE_TOOL_FILTERING") == "1":
             return base_pool
 
@@ -442,7 +447,7 @@ class TaskOrchestrator:
                 or getattr(wa_state, "last_search_query", None)
             )
         )
-        has_browser = bool(self.context.get("last_browser_url") or self.context.get("last_browser_requested_url")
+        has_browser = bool(workspace.get("kind") == "browser" or self.context.get("last_browser_url") or self.context.get("last_browser_requested_url")
                            or any(kw in ctx_text for kw in self._BROWSER_TRIGGERS))
         if wa_active or any(kw in ctx_text for kw in self._WHATSAPP_TRIGGERS):
             chosen.update(self.WHATSAPP_MODEL_TOOLS)
@@ -519,6 +524,12 @@ class TaskOrchestrator:
         # A greeting or common word is not a real contact.  A capable model may
         # still try to "send hello ..." to a contact literally named "hello";
         # refuse and ask for a real name instead of firing a message into the void.
+        scope_request, workspace = getattr(self, "_workspace_request", (None, {}))
+        if scope_request:
+            from core.app_routing import scoped_whatsapp_follow_up
+            if (scoped_whatsapp_follow_up(scope_request.strip().lower(), workspace)
+                    and name not in (self.WHATSAPP_ALL_TOOLS | {"cancel_current_task"})):
+                return {"success": False, "error": "This request is scoped to WhatsApp Desktop."}
         args = dict(args or {})
         wa_state = getattr(self.agent, "whatsapp_state", None)
         if name in {"send_whatsapp_message", "send_message", "reply_to_message"}:
@@ -1311,6 +1322,8 @@ class TaskOrchestrator:
         per-step verification -> bounded adaptive re-planning recovery.
         """
         reset_cancellation()
+        from core.app_routing import current_workspace
+        self._workspace_request = (request, current_workspace())
         self._whatsapp_send_failure = None
         task_state = TaskState(request=request, objective=request, plan_source="llm_plan")
         self.current_task = task_state
@@ -1416,6 +1429,10 @@ class TaskOrchestrator:
         from core.vision import multimodal_loop_context
 
         reset_cancellation()
+        from core.app_routing import current_workspace, scoped_whatsapp_follow_up
+        workspace = current_workspace()
+        self._workspace_request = (request, workspace)
+        whatsapp_follow_up = scoped_whatsapp_follow_up(request.strip().lower(), workspace)
         self._active_user_request = request
         self._whatsapp_send_failure = None
         task_state = TaskState(request=request, objective=request)
@@ -1428,17 +1445,20 @@ class TaskOrchestrator:
                 pass
 
         # 1. Check contextual follow-up
-        follow_up_res = self.resolve_follow_up(request)
+        bare_browser_reference = workspace.get("kind") == "browser" and bool(
+            re.fullmatch(r"read\s+(?:it|that)[.!?]?", request.strip(), re.IGNORECASE)
+        )
+        follow_up_res = None if whatsapp_follow_up or bare_browser_reference else self.resolve_follow_up(request)
         if follow_up_res:
             return self._finalize_task(task_state, follow_up_res, plan_source="follow_up")
 
         # 2. Check compound filesystem task pattern
-        fs_res = self.execute_compound_filesystem_task(request, on_status=on_status)
+        fs_res = None if whatsapp_follow_up else self.execute_compound_filesystem_task(request, on_status=on_status)
         if fs_res:
             return self._finalize_task(task_state, fs_res, plan_source="compound_filesystem")
 
         # 3. Check compound browser task pattern
-        browser_res = self.execute_compound_browser_task(request, on_status=on_status)
+        browser_res = None if whatsapp_follow_up else self.execute_compound_browser_task(request, on_status=on_status)
         if browser_res:
             return self._finalize_task(task_state, browser_res, plan_source="compound_browser")
 
@@ -1463,6 +1483,11 @@ class TaskOrchestrator:
         user_prefs = self.agent.memory.get_all_preferences() if hasattr(self.agent, "memory") else None
         tools_list = self._tools_for_provider(request=request, wa_state=wa_state, history=history)
         system_instruction = f"{self.agent.system_prompt}\n\n{build_runtime_context()}"
+        if workspace.get("process"):
+            label = ("WhatsApp Desktop" if workspace["kind"] == "whatsapp"
+                     else workspace.get("site") or workspace["process"])
+            system_instruction += (f"\nForeground workspace: {label}. Resolve app-relative actions against this workspace. "
+                                   "Change apps or websites only when the user names a different destination.")
         if wa_state is not None:
             try:
                 wa_ctx = wa_state.to_prompt_context()

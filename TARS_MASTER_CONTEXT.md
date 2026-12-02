@@ -2474,3 +2474,30 @@ preventing that segment from opening a real tab during automated checks.
 
 Private recordings, dirty training/metadata edits, production evidence gate,
 Hey TARS settings and manual fallback are preserved. No wake readiness claim.
+
+## 51. App-aware command routing (2026-12-02)
+
+Added a command-routing layer that uses the foreground Windows process and, for
+browser searches, the selected tab's verified address. A window title alone
+cannot identify a search target. Explicit destinations retain priority. A bare
+search in YouTube focuses the page's own search input; a query is entered there
+only while its tab and field retain focus. WhatsApp contact searches use the
+existing verified contact tools, and meaningful chat follow-ups keep their model
+tool access scoped to WhatsApp. Background WhatsApp windows or stored contact
+results cannot take priority over a different foreground app.
+
+Known destinations such as AWS resolve to their websites before fuzzy folder
+lookup. Browser navigation uses the existing website tabs, including dashboard
+protection. A missing or ambiguous search box ends the action without sending
+the query to another app. Explicit Google/YouTube searches follow their named
+destination. The current foreground app is also supplied to the planner. Site
+search requires a uniquely identifiable accessible search input; other controls
+and apps still depend on their available tools and accessibility support.
+
+The final focused run passed 101 tests across app routing, WhatsApp interactions
+and send recovery, browser continuity/site tabs, and YouTube/screen recovery.
+The separate interaction suite passed 58 tests. Focused cases exercised app
+switching, AWS routing, foreground/tool restrictions, a changed browser tab,
+and verified keyboard targeting. No live microphone or app acceptance was
+performed. The previous PR #10 Windows run passed at 102f945; this separate
+change requires its own GitHub run. No private data or wake configuration changed.

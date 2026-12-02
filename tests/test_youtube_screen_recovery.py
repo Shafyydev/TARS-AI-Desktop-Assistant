@@ -223,7 +223,8 @@ class VideoRoutingTests(unittest.TestCase):
         agent._reply.side_effect = lambda result, text: (result.get("error") or text, result["success"])
         for text in ("play the first video", "open first video", "click on the first video", "play first video on youtube"):
             agent.execute_tool.reset_mock()
-            result = fast_paths._match_gui_input(agent, text)
+            with patch("core.app_routing.current_workspace", return_value={"kind": "browser", "site": "youtube.com"}):
+                result = fast_paths._match_gui_input(agent, text)
             self.assertFalse(result["success"])
             agent.execute_tool.assert_called_once_with("browser_click_first_result", {"intent_filter": "youtube_video"})
 

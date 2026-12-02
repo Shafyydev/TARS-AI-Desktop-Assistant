@@ -25,15 +25,18 @@ class TestInteractionTools(unittest.TestCase):
     @patch("tools.interaction_tools.get_active_window_context")
     def test_smart_click_search_bar_browser(self, mock_ctx, mock_keys):
         mock_ctx.return_value = {"title": "Brave", "category": "browser", "class_name": "Chrome_WidgetWin_1"}
-        mock_keys.return_value = {"success": True}
-        res = it.smart_click("search bar")
+        with patch.object(it, "get_active_workspace", return_value={"kind": "browser", "hwnd": 7,
+                          "url": "https://youtube.com", "site": "youtube.com", "dashboard": False}), \
+                patch("tools.browser_session.search_page", return_value={"success": True}) as search:
+            res = it.smart_click("search bar")
         self.assertTrue(res["success"])
-        mock_keys.assert_called_with(["ctrl", "l"])
+        search.assert_called_once_with(7, "https://youtube.com", None)
+        mock_keys.assert_not_called()
 
     @patch("tools.interaction_tools.gui.press_keys")
     @patch("tools.interaction_tools.get_active_window_context")
     def test_smart_click_search_bar_explorer(self, mock_ctx, mock_keys):
-        mock_ctx.return_value = {"title": "File Explorer", "category": "explorer", "class_name": "CabinetWClass"}
+        mock_ctx.return_value = {"title": "File Explorer", "category": "explorer", "class_name": "CabinetWClass", "hwnd": 7, "process": "explorer.exe"}
         mock_keys.return_value = {"success": True}
         res = it.smart_click("address bar")
         self.assertTrue(res["success"])
@@ -347,13 +350,12 @@ class TestAgentInteractionIntegration(unittest.TestCase):
         mock_search.assert_called_once_with(query="shafi")
         mock_web.assert_not_called()
 
-    def test_agent_uses_implicit_contact_name_when_whatsapp_is_running(self):
+    def test_agent_uses_implicit_contact_name_when_whatsapp_is_foreground(self):
         mock_chat = MagicMock(return_value={"success": True, "message": "Opened chat."})
         self.agent.tool_registry["open_whatsapp_chat"] = mock_chat
 
-        with patch("tools.get_running_windows", return_value=["WhatsApp"]):
-            with patch("tools.resolve_system_target", return_value=None):
-                result = self.agent.run_agent_loop("go to Shafi")
+        with patch("core.app_routing.current_workspace", return_value={"kind": "whatsapp"}):
+            result = self.agent.run_agent_loop("go to Shafi")
 
         self.assertTrue(result["success"])
         mock_chat.assert_called_once_with(contact_name="shafi")
@@ -362,7 +364,7 @@ class TestAgentInteractionIntegration(unittest.TestCase):
         mock_chat = MagicMock(return_value={"success": True, "message": "Opened chat."})
         self.agent.tool_registry["open_whatsapp_chat"] = mock_chat
 
-        with patch("tools.get_running_windows", return_value=["WhatsApp"]):
+        with patch("core.app_routing.current_workspace", return_value={"kind": "whatsapp"}):
             result = self.agent.run_agent_loop("click Shafi")
 
         self.assertTrue(result["success"])
