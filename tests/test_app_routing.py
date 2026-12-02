@@ -38,6 +38,17 @@ class WorkspaceRoutingTests(unittest.TestCase):
         agent.execute_tool.assert_called_once_with("browser_navigate", {"url": "https://aws.amazon.com/"})
         self.assertEqual(result["response"], "Opening AWS.")
 
+    def test_unmapped_open_command_in_browser_uses_web_navigation_intent(self):
+        agent = MagicMock()
+        agent.orchestrator.context = {}
+        agent._reply.side_effect = TARSAgent._reply
+        agent.execute_tool.return_value = {"success": True}
+        with patch.object(interaction_tools, "get_active_workspace", return_value=BROWSER), \
+                patch("tools.resolve_system_target") as folders:
+            fast_paths.execute_fast_path(agent, "Open Kubernetes documentation")
+        folders.assert_not_called()
+        agent.execute_tool.assert_called_once_with("browser_search", {"query": "kubernetes documentation", "engine": "google"})
+
     def test_active_whatsapp_follow_up_cannot_use_model_filesystem_tools(self):
         orch = TaskOrchestrator.__new__(TaskOrchestrator)
         orch.agent = MagicMock()

@@ -57,8 +57,8 @@ def route(text):
     nav = _NAVIGATE.fullmatch(text)
     if not nav:
         return None
-    verb, target = nav.groups()
-    if (target in COMMON_APPS or target.endswith((" tab", " window", " chat", " conversation"))
+    _, target = nav.groups()
+    if (target in COMMON_APPS or target.endswith((" tab", " window", " chat", " conversation", " settings", " app"))
             or re.search(r"\b(?:and|then)\s+(?:click|open|go|search|tell|list|play)\b", target)):
         return None
     if target.startswith(("http://", "https://")) or re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}(?:[/?#]\S*)?", target):
@@ -78,7 +78,7 @@ def route(text):
     destination = _SITE_ALIASES.get(named) or interaction_tools.SITE_HOMEPAGES.get(named)
     if destination and named != "whatsapp":
         return "browser_navigate", {"url": destination}, f"Opening {named}."
-    if verb == "open" or target in {"back", "forward", "home", "top", "bottom", "start menu"}:
+    if target in {"back", "forward", "home", "top", "bottom", "start menu"}:
         return None
     scope = current_workspace()
     if scope["kind"] == "browser":
