@@ -269,12 +269,64 @@ remain later steps. The current main voice loop uses its existing Porcupine or
 direct-transcription path; setting TARS_WAKE_WORD_MODEL alone does not add the
 personalized session policy to that loop.
 
+## Fixed local phrase-head probe and data integrity follow-up
+
+`probe_personal_phrase_training.py` runs an explicit, bounded CPU experiment with
+the existing frozen feature pipeline. Its fixed recipe learns a 1536-32-1 head
+for 60 steps using training-only feature normalization and clip-maximum loss.
+All 30 original household train clips remain phrase positives, including
+s002/s003. The actual run used 48 verified negative train prefixes from MUSAN and
+LibriSpeech dev-clean, then assessed 20 s001 validation clips plus 48 separate
+negative validation prefixes. It never loads test clips, uses validation for
+early stopping, or adjusts the 0.5 comparison threshold.
+
+The first attempt stopped before learning because one negative WAV was truncated.
+After adding explicit completeness filtering and exclusion reporting, the fixed
+experiment completed. The candidate detected 20/20 target validation clips but
+triggered on 5/48 negative prefixes. The baseline detected 8/20 and triggered on
+0/48 of that small negative set. This is a sensitivity/false-trigger trade-off,
+not a justified promotion. The private NPZ head is not an exported openWakeWord
+model and must not be configured in the live assistant. No family rejection,
+independent-test, background-hour or microphone result is implied.
+
+A full actual-audio audit found three truncated WAVs in the current local MUSAN
+collection. Their hashes matched the local manifest, demonstrating why matching
+hashes alone do not establish complete audio. The improved generic validator now
+compares actual PCM byte count with the WAV header, including odd-byte truncation;
+the acquirer also rejects truncated inputs and preserves pre-existing invalid
+files rather than deleting them or rewriting metadata. LibriSpeech dev-clean's
+2703 referenced files passed the same full audio validation.
+
+`prepare_musan_repair_view.py` creates a separate corrected MUSAN view using
+`musan_repair_lock.json`, which pins the three upstream LFS hashes/sizes at
+FluidInference/musan revision 3edcfdf89b56dbe6a395ff29f9c29489e03d1321. An explicit
+download flag is required. The actual corrected view at
+`output/personalized/musan_repair_view_run001/manifest.json` passed full validation
+for all 763 entries, retaining the original 536/116/111 train/validation/test
+assignment. It references the existing 760 intact files and three independently
+downloaded replacement copies. Original WAVs, CSV, manifests and checksums were
+not replaced. The original collection still has the three damaged files; use the
+corrected view explicitly for later experiments. This is audio-integrity evidence,
+not a new license determination, model readiness or production approval.
+
+Reproduce the bounded probe with new output names and the corrected negative view:
+
+```powershell
+python training/hey_tars/probe_personal_phrase_training.py --positive-train training/hey_tars/datasets/metadata/positive_human_manifest.json --positive-validation training/hey_tars/datasets/raw/personalized_sessions/s001_session002/manifest.ready.json --negative-manifest training/hey_tars/output/personalized/musan_repair_view_run001/manifest.json --negative-manifest training/hey_tars/datasets/metadata/librispeech_dev_clean_manifest.json --phrase-model training/hey_tars/output/personalized/phrase_baseline_run46446431668/experiments/hey_tars_experimental/hey_tars_experimental.onnx --output-dir training/hey_tars/output/personalized/phrase_probe_new_run
+```
+
+That command deliberately uses the corrected view and may select a different
+negative subset from the earlier run that excluded damaged files. Preserve its
+distinct report; do not relabel either result as an independent test. Keep all
+private experiment outputs ignored by Git. New family validation and later
+independent tests remain required before selecting or enabling a candidate.
+
 ## Production boundary
 
 Production evidence requirements remain separate and unchanged. Three household
 speakers do not satisfy a general multi-speaker production evidence requirement.
 `assess_production_readiness.py` exists in the current publication checkout;
 older local branches may not contain it. This offline diagnostic does not run or
-change that gate and cannot substitute for its required evidence. No wake-word
-runtime integration or model training is performed by this step. Raw audio remains
+change that gate and cannot substitute for its required evidence. The local probe
+does not produce a deployed wake-word model or runtime integration. Raw audio remains
 ignored by Git, and manual activation/fallback remain unchanged.

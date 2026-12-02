@@ -51,6 +51,8 @@ not permission to enable automatic activation.
 The current old phrase baseline detected only 8/20 s001 clips at the reference
 0.5 threshold. Model improvement is still needed; do not change runtime settings
 or claim readiness based on the old synthetic results or a smaller threshold.
+One fixed local candidate reached 20/20 target detections but triggered on 5/48
+negative prefixes. It also remains unapproved; neither result establishes readiness.
 
 ## Separate final tests, later
 

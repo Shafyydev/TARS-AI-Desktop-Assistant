@@ -73,7 +73,10 @@ def is_valid_wav(path, min_duration_seconds=0.25, max_silence_rms=1.0):
     if duration < min_duration_seconds:
         return False, f"duration {duration:.3f}s is shorter than {min_duration_seconds:.3f}s"
     with wave.open(str(path), "rb") as handle:
-        samples = np.frombuffer(handle.readframes(frames), dtype=np.int16)
+        raw = handle.readframes(frames)
+    if len(raw) != frames * channels * sample_width:
+        return False, "truncated WAV data"
+    samples = np.frombuffer(raw, dtype=np.int16)
     if samples.size:
         rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2)))
         if rms < max_silence_rms:
@@ -105,9 +108,12 @@ def main():
     for entry in wav_files:
         relative_path = entry["path"]
         output_path = output_dir / relative_path
+        existed_before_download = output_path.exists()
         download_file(relative_path, output_path)
         valid, reason = is_valid_wav(output_path)
         if not valid:
+            if existed_before_download:
+                raise SystemExit(f"Existing invalid WAV preserved: {relative_path} ({reason}). Prepare a separate verified repair view; original metadata was not rewritten.")
             print(f"skipped {len(rows) + len(skipped) + 1}/{len(wav_files)}: {relative_path} ({reason})")
             skipped.append((relative_path, reason))
             try:
