@@ -141,6 +141,9 @@ def smart_click(target: str) -> Dict[str, Any]:
     clean_target = re.sub(r"^(?:on\s+|the\s+|at\s+)+", "", clean_target).strip()
     clean_target = re.sub(r"\s+(?:button|icon|bar|field|box|link)$", "", clean_target).strip()
 
+    if clean_target == "new tab":
+        return browser_tools.open_new_tab()
+
     ctx = get_active_window_context()
     cat = ctx["category"]
 
@@ -183,7 +186,6 @@ def smart_click(target: str) -> Dict[str, Any]:
 
     # 4. Tab Navigation & Browser Controls
     tab_controls = {
-        "new tab": ["ctrl", "t"],
         "close tab": ["ctrl", "w"],
         "next tab": ["ctrl", "tab"],
         "previous tab": ["ctrl", "shift", "tab"],
