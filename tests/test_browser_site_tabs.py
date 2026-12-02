@@ -146,6 +146,128 @@ class NativeSiteTabsTests(unittest.TestCase):
         self.assertEqual(self.urls, [DASHBOARD])
 
 
+class CloseSiteTabTests(unittest.TestCase):
+    class Tab:
+        def __init__(self, owner, number, url):
+            self.owner = owner
+            self.number = number
+            self.url = url
+            self.element_info = SimpleNamespace(runtime_id=[number])
+
+        def is_selected(self):
+            return self.owner.active == self.number
+
+        def select(self):
+            self.owner.active = self.number
+
+    def setUp(self):
+        self.tabs = []
+        self.active = None
+        self.next_number = 1
+        self.keys_sent = []
+        self.window = {"hwnd": 7, "title": "Brave"}
+        self.patches = [
+            patch.object(native, "focus_browser", return_value=self.window),
+            patch.object(native, "_assert_foreground"),
+            patch.object(native, "_address", side_effect=lambda _: next(t.url for t in self.tabs if t.is_selected())),
+            patch.object(native, "_browser_tabs", side_effect=lambda _: list(self.tabs)),
+            patch.object(native, "_site_tabs", {}),
+            patch.object(native.time, "sleep"),
+            patch("tools.gui_tools.press_keys", side_effect=self.press_keys),
+        ]
+        for item in self.patches:
+            item.start()
+        self.addCleanup(lambda: [item.stop() for item in reversed(self.patches)])
+
+    def add(self, url):
+        tab = self.Tab(self, self.next_number, url)
+        self.next_number += 1
+        self.tabs.append(tab)
+        self.active = tab.number
+        return tab
+
+    def press_keys(self, keys):
+        self.keys_sent.append(keys)
+        if keys == ["ctrl", "t"]:
+            self.add("about:blank")
+        elif keys == ["ctrl", "w"]:
+            self.tabs = [tab for tab in self.tabs if not tab.is_selected()]
+            if self.tabs:
+                self.active = self.tabs[0].number
+        return {"success": True}
+
+    def test_closes_selected_youtube_tab_and_preserves_other_sites(self):
+        dashboard = self.add(DASHBOARD)
+        github = self.add(REPO)
+        self.add("https://www.youtube.com/watch?v=123")
+        result = native.close_site_tab("https://www.youtube.com")
+        self.assertEqual(result["message"], "Closed YouTube tab.")
+        self.assertTrue(result["tab_closed_verified"])
+        self.assertEqual([tab.url for tab in self.tabs], [DASHBOARD, REPO])
+        self.assertEqual(self.keys_sent, [["ctrl", "w"]])
+        self.assertIn(dashboard, self.tabs)
+        self.assertIn(github, self.tabs)
+
+    def test_closes_background_youtube_tab_then_restores_original(self):
+        self.add(DASHBOARD)
+        self.add("https://www.youtube.com")
+        github = self.add(REPO)
+        native.close_site_tab("https://youtube.com")
+        self.assertEqual([tab.url for tab in self.tabs], [DASHBOARD, REPO])
+        self.assertEqual(self.active, github.number)
+
+    def test_last_youtube_tab_keeps_browser_open_with_blank_tab(self):
+        self.add("https://www.youtube.com")
+        result = native.close_site_tab("https://youtube.com")
+        self.assertTrue(result["success"])
+        self.assertEqual(self.keys_sent, [["ctrl", "t"], ["ctrl", "w"]])
+        self.assertEqual([tab.url for tab in self.tabs], ["about:blank"])
+
+    def test_missing_site_or_unverified_address_never_closes_window(self):
+        self.add(DASHBOARD)
+        self.add("https://example.com")
+        with self.assertRaisesRegex(RuntimeError, "No verified youtube.com tab"):
+            native.close_site_tab("https://youtube.com")
+        self.assertEqual(self.keys_sent, [])
+        with self.assertRaisesRegex(ValueError, "website address"):
+            native.close_site_tab(DASHBOARD)
+        self.assertEqual(self.keys_sent, [])
+
+    def test_ineffective_close_shortcut_cannot_claim_success(self):
+        self.add(DASHBOARD)
+        self.add("https://youtube.com")
+        with patch("tools.gui_tools.press_keys", return_value={"success": True}):
+            with self.assertRaisesRegex(RuntimeError, "Could not verify the website tab closed"):
+                native.close_site_tab("https://youtube.com")
+        self.assertEqual([tab.url for tab in self.tabs], [DASHBOARD, "https://youtube.com"])
+
+    def test_last_tab_cannot_close_when_blank_tab_did_not_open(self):
+        self.add("https://youtube.com")
+        with patch("tools.gui_tools.press_keys", return_value={"success": True}):
+            with self.assertRaisesRegex(RuntimeError, "separate website tab"):
+                native.close_site_tab("https://youtube.com")
+        self.assertEqual([tab.url for tab in self.tabs], ["https://youtube.com"])
+
+    def test_voice_and_direct_window_tool_use_site_tab_action(self):
+        from tools import gui_tools
+
+        agent = MagicMock()
+        agent.execute_tool.return_value = {"success": True, "message": "Closed YouTube tab."}
+        agent._reply.side_effect = lambda result, fallback: (result.get("message") or fallback, result["success"])
+        for phrase in ("Close YouTube.", "Close YouTube tab", "Close the YouTube website"):
+            with self.subTest(phrase=phrase):
+                agent.execute_tool.reset_mock()
+                result = fast_paths.execute_fast_path(agent, phrase)
+                self.assertEqual(result["response"], "Closed YouTube tab.")
+                agent.execute_tool.assert_called_once_with("close_site_tab", {"site": "https://www.youtube.com"})
+        with patch("tools.browser_tools.close_site_tab", return_value={"success": True, "message": "Closed YouTube tab."}) as close, \
+                patch.object(gui_tools, "focus_window") as focus, patch.object(gui_tools, "press_keys") as keys:
+            self.assertTrue(gui_tools.close_active_window("YouTube")["success"])
+        close.assert_called_once_with("https://www.youtube.com")
+        focus.assert_not_called()
+        keys.assert_not_called()
+
+
 class NewTabCommandTests(unittest.TestCase):
     def agent(self, result):
         from core.brain import TARSAgent

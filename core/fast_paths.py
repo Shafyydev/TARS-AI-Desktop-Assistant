@@ -477,6 +477,14 @@ def _match_windows_display_telemetry(agent: Any, p_clean: str) -> Optional[Dict[
         elif close_target in {"another", "another one", "another one too", "another window", "this one", "that one", "that too"}:
             close_target = None
     if close_match:
+        from tools.interaction_tools import SITE_HOMEPAGES
+
+        site_name = re.sub(r"^the\s+", "", close_target or "")
+        site_name = site_name.removesuffix(" tab").removesuffix(" website").removesuffix(" site")
+        site_url = SITE_HOMEPAGES.get(site_name) or app_routing._SITE_ALIASES.get(site_name)
+        if site_url:
+            return exec_tool_step(agent, "close_site_tab", {"site": site_url},
+                                  f"Closed {site_name} tab.", use_res_message_first=True)
         args = {"window_name": close_target} if close_target else {}
         return exec_tool_step(agent, "close_active_window", args, f"Closed {close_target}." if close_target else "Active window closed.")
 

@@ -211,6 +211,7 @@ class TaskOrchestrator:
         "inspect_screen", "click_coordinate", "type_text", "press_keys", "scroll_screen",
         "switch_window",
         "browser_navigate", "browser_click_first_result", "browser_extract_text", "smart_search",
+        "close_site_tab",
         "smart_click", "smart_type",
         "open_whatsapp", "search_contacts", "get_active_chat", "open_whatsapp_chat",
         "get_latest_message", "send_whatsapp_message",
@@ -255,6 +256,7 @@ class TaskOrchestrator:
         "browser_find_elements", "browser_click_element", "browser_extract_text",
         "browser_type", "browser_scroll", "browser_history_nav", "browser_get_tabs",
         "browser_switch_tab",
+        "close_site_tab",
         # Desktop UI automation & WhatsApp
         "get_active_window", "get_active_window_context", "list_running_applications",
         "get_ui_elements", "click_ui_element", "type_into_ui_element", "wait_for_condition",
@@ -347,7 +349,7 @@ class TaskOrchestrator:
     })
 
     BROWSER_TOOL_NAMES = frozenset({
-        "open_url", "smart_search", "fetch_webpage_summary",
+        "open_url", "close_site_tab", "smart_search", "fetch_webpage_summary",
         "browser_navigate", "browser_click_first_result",
         "browser_find_elements", "browser_click_element", "browser_extract_text",
         "browser_type", "browser_scroll", "browser_history_nav", "browser_get_tabs",

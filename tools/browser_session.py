@@ -6,7 +6,7 @@ All keystrokes require the chosen browser HWND to be foreground-verified.
 import time
 import urllib.parse
 import math
-from tools.browser_tab_policy import site_key, is_dashboard_url, is_new_tab_url, navigation_message
+from tools.browser_tab_policy import site_key, site_label, is_dashboard_url, is_new_tab_url, navigation_message
 from tools.youtube_controls import video_id, choose_video
 
 BROWSER_PROCESSES = {"brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "vivaldi.exe", "opera.exe"}
@@ -205,6 +205,83 @@ def open_new_tab():
     _confirm_new_tab(window, previous_ids)
     return {"success": True, "hwnd": window["hwnd"], "tab_opened_verified": True,
             "method": "existing_browser:new_tab", "message": "Opened a new tab."}
+
+
+def close_site_tab(site):
+    """Close one URL-verified website tab, never the browser's last tab."""
+    from tools import gui_tools
+
+    key = site_key(site)
+    if not key or is_dashboard_url(site):
+        raise ValueError("A website address is required to close its tab.")
+    window = focus_browser()
+    tabs = _browser_tabs(window)
+    if not tabs:
+        raise RuntimeError("Browser tabs could not be verified. No tab was closed.")
+    original = next((tab for tab in tabs if tab.is_selected()), None)
+    original_id = _tab_id(original) if original else None
+    target = None
+    closed = False
+    try:
+        ordered = ([original] if original else []) + [tab for tab in tabs if tab is not original]
+        for tab in ordered:
+            _select_tab(window, tab)
+            observed = _address(window)
+            if site_key(observed) == key and not is_dashboard_url(observed):
+                target = tab
+                break
+        if target is None:
+            raise RuntimeError(f"No verified {key} tab was found. No tab was closed.")
+        target_id = _tab_id(target)
+        if len(tabs) == 1:
+            # Ctrl+W on the last tab closes the browser window. Give it a blank
+            # tab first, then return to the URL-verified target.
+            previous_ids = {_tab_id(tab) for tab in tabs}
+            _assert_foreground(window)
+            opened = gui_tools.press_keys(["ctrl", "t"])
+            if not opened.get("success"):
+                raise RuntimeError(opened.get("error") or "Could not keep the browser open.")
+            _confirm_new_tab(window, previous_ids)
+            target = next((tab for tab in _browser_tabs(window) if _tab_id(tab) == target_id), None)
+            if target is None:
+                raise RuntimeError("The website tab changed before closing. No tab was closed.")
+            _select_tab(window, target)
+        current_tabs = _browser_tabs(window)
+        if (len(current_tabs) < 2 or not target.is_selected()
+                or not any(_tab_id(tab) == target_id for tab in current_tabs)):
+            raise RuntimeError("The browser tabs changed before closing. No tab was closed.")
+        current_url = _address(window)
+        if site_key(current_url) != key or is_dashboard_url(current_url):
+            raise RuntimeError("The selected tab changed before closing. No tab was closed.")
+        _assert_foreground(window)
+        result = gui_tools.press_keys(["ctrl", "w"])
+        if not result.get("success"):
+            raise RuntimeError(result.get("error") or "Could not close the website tab.")
+        for _ in range(8):
+            time.sleep(0.1)
+            _assert_foreground(window)
+            remaining = _browser_tabs(window)
+            if remaining and all(_tab_id(tab) != target_id for tab in remaining):
+                closed = True
+                break
+        if not closed:
+            raise RuntimeError("Could not verify the website tab closed.")
+        if _site_tabs.get((window["hwnd"], key)) == target_id:
+            _site_tabs.pop((window["hwnd"], key), None)
+        if original_id is not None and original_id != target_id:
+            previous = next((tab for tab in _browser_tabs(window) if _tab_id(tab) == original_id), None)
+            if previous is not None and not previous.is_selected():
+                _select_tab(window, previous)
+        return {"success": True, "hwnd": window["hwnd"], "site": key,
+                "tab_closed_verified": True, "message": f"Closed {site_label(site)} tab."}
+    finally:
+        if not closed and original_id is not None:
+            try:
+                current = next((tab for tab in _browser_tabs(window) if _tab_id(tab) == original_id), None)
+                if current is not None and not current.is_selected():
+                    _select_tab(window, current)
+            except Exception:
+                pass
 
 
 def navigate(url, new_tab=False):

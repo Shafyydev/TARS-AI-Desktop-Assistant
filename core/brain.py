@@ -248,6 +248,7 @@ class TARSAgent:
             "get_mouse_position": tools.get_mouse_position,
             # Web Automation & Free Knowledge
             "open_url": tools.open_url,
+            "close_site_tab": tools.close_site_tab,
             "search_files": tools.search_files,
             "navigate_to_path": tools.navigate_to_path,
             "read_file": tools.read_file,

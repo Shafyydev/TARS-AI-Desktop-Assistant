@@ -18,6 +18,16 @@ def open_new_tab() -> Dict[str, Any]:
         return {"success": False, "error": str(exc)}
 
 
+def close_site_tab(site: str) -> Dict[str, Any]:
+    """Close a verified website tab in the user's existing browser window."""
+    try:
+        from tools.browser_session import close_site_tab as native_close_site_tab
+
+        return native_close_site_tab(site)
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+
+
 def open_url(url: str, new_tab: bool = False) -> Dict[str, Any]:
     """
     Opens a URL in that website's reusable tab in the existing browser window.
