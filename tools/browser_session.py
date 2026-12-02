@@ -6,7 +6,7 @@ All keystrokes require the chosen browser HWND to be foreground-verified.
 import time
 import urllib.parse
 import math
-from tools.browser_tab_policy import site_key, is_dashboard_url
+from tools.browser_tab_policy import site_key, is_dashboard_url, navigation_message
 from tools.youtube_controls import video_id, choose_video
 
 BROWSER_PROCESSES = {"brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "vivaldi.exe", "opera.exe"}
@@ -221,8 +221,7 @@ def navigate(url, new_tab=False):
             "navigation_verified": verified,
             "method": "existing_browser:new_site_tab" if created else "existing_browser:site_tab",
             "hwnd": window["hwnd"],
-            "message": (f"Opened {clean} in its website tab." if verified else
-                        "Navigation requested in a separate website tab; the destination is not yet verified.")}
+            "message": navigation_message(clean)}
 
 
 def read_page(selector=None):

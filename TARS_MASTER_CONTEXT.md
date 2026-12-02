@@ -2064,3 +2064,24 @@ and live screen-reading acceptance remain pending after restarting TARS.
 All private recordings, dirty training/metadata edits, Hey TARS production gate,
 manual fallback and runtime wake/session configuration are preserved. This
 browser/screen work makes no new household accuracy or readiness claim.
+
+## 49. Brief website-opening replies (2026-12-02)
+
+The user asked to remove spoken navigation implementation details. Native and
+connected-browser opening replies now use short acknowledgments such as
+"Opening YouTube." and "Opening GitHub." Verification flags, observed/requested
+URLs and dashboard/site-tab protection remain unchanged. In-progress wording
+does not claim a destination has loaded. Real failures still report errors;
+the personality instructions keep routine tab/verification details internal.
+
+Verification: 59 existing browser continuity, site-tab and YouTube regressions
+passed in the original checkout. The existing unobserved-destination test now
+checks the short reply while still requiring navigation_verified false. Direct
+message checks returned the two examples above. No live browser input was used.
+
+Inspection of PR #10's first Windows run (46862266304) found one failure among
+255 tests: the older UIA wrapper fixture lacked the handle and visibility
+interfaces now consumed by screen tools. Updated that fixture to represent a
+visible HWND-backed wrapper; the exact failing test passed locally. Production
+screen code and visibility checks were retained. Full Windows CI needs a fresh
+run; no overall CI success or new live-device acceptance is claimed.

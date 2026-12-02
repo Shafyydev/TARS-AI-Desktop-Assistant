@@ -633,6 +633,10 @@ class TestDesktopAutomationFixes(unittest.TestCase):
 
         class FakeUIAWrapper:
             element_info = FakeElementInfo()
+            handle = 4242
+
+            def is_visible(self):
+                return True
 
             def window_text(self):
                 return "Close Tab"
