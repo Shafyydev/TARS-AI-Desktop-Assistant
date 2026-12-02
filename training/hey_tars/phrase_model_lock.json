@@ -1,0 +1,27 @@
+{
+  "role": "experimental_phrase_baseline_only",
+  "repository": "Shafyydev/TARS-AI-Desktop-Assistant",
+  "run_id": 46446431668,
+  "artifact_id": 15392909770,
+  "artifact_name": "hey-tars-experimental-results",
+  "source_commit": "354e7945f33bcb0d7b4b04baaa59b7e81f1b4767",
+  "github_declared_archive_digest": "sha256:9784373ff2cd2545d881fda51c58dfceb4f47ad26e49b82a7e84e8d10f4febe8",
+  "run_url": "https://github.com/Shafyydev/TARS-AI-Desktop-Assistant/actions/runs/46446431668",
+  "model": {
+    "size_bytes": 205430,
+    "sha256": "de0b83d1ec6122b5b3c9cb86628db9c16e1890b582ab3413621ad1d894412c6b"
+  },
+  "openwakeword_version": "0.6.0",
+  "feature_files_observed_locally": {
+    "embedding_model.onnx": {
+      "size_bytes": 1326578,
+      "sha256": "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f"
+    },
+    "melspectrogram.onnx": {
+      "size_bytes": 1087958,
+      "sha256": "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f"
+    }
+  },
+  "pipeline": "oww-onnx-1280pcm-zero-pad1s-zero-warm-reset-per-clip-v1",
+  "scope": "Personal offline experiment. Historical synthetic baseline has not established household, commercial, live-microphone or production eligibility. No Jarvis substitution."
+}

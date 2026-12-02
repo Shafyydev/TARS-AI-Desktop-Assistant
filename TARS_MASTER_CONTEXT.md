@@ -2193,3 +2193,89 @@ Windows CI without downloading weights or requiring personal recordings. A diff
 against the predecessor confirms assess_production_readiness.py, core/wake_word.py,
 core/voice_listener.py and main.py are unchanged by this feature. Real voice
 diagnostics ran only in the original checkout containing the ignored recordings.
+
+## 46. Combined offline evaluation and family-test preparation (2026-12-02)
+
+The user explicitly requested continuing all independent work while mother and
+brother are unavailable until 17:00; they will report availability themselves.
+No microphone was opened, no new family recordings were assumed, and no wait or
+automatic test launch was scheduled. The existing prior reminder was not changed.
+
+Recovered the historical experimental phrase classifier from GitHub Actions run
+46446431668, artifact 15392909770, source commit
+354e7945f33bcb0d7b4b04baaa59b7e81f1b4767. The downloaded artifact is ignored under
+output/personalized/phrase_baseline_run46446431668. The new phrase_model_lock.json
+records the observed classifier hash/size, locally observed feature-model hashes,
+openWakeWord 0.6.0 version and the GitHub-declared archive digest. The latter is
+recorded as a server declaration, not an independently verified archive checksum.
+The classifier and local feature-file hashes are verified before loading. This
+baseline's historical synthetic metrics do not establish household readiness.
+
+Added offline_phrase_scorer.py with an explicit ONNX Hey TARS classifier, no
+Jarvis substitution, full per-clip buffer reset, deterministic silent initial
+features, one-second boundary padding and final-partial-frame handling. A real
+repeatability check scored one validation clip, a different clip, then the first
+again and obtained identical scores. No runtime model path/threshold was changed.
+
+Two real combined score-collection runs enrolled the ten original s001 train
+clips and scored all twenty s001_session002 validation clips using both pinned
+models. At the unchanged reference phrase threshold 0.5, only 8/20 target clips
+passed the phrase stage. This is evidence of a weak phrase baseline on this
+collection, not a reason to declare readiness or lower runtime sensitivity to
+manufacture recall. No combined activation rate, family rejection accuracy or
+background false-activation/hour result is claimed. Repeated phrase scores were
+identical across the two runs. The newer private report is
+output/personalized/joint_scores_s001_session002_run002.json (SHA-256
+627682b9ad0bd17ab52994fe3caddf16e205a2126a7338ae7e45e6b34dd77173).
+It records input-manifest hashes, scoring-source hash, model identities and
+installed versions. Original recordings and CSV remain unchanged.
+
+Added personalized_evaluation.py for combined score collection, disclosed-grid
+validation calibration and independent-test assessment. Calibration requires
+twenty validation clips for each household speaker. Its experimental targets
+are phrase recall >= .95 for each speaker, target activation >= .95 and zero
+observed non-target activations on that cohort. A real run returned
+needs_validation_recordings for s002/s003 and produced no thresholds. A successful
+future calibration freezes a configuration for independent tests only; it never
+enables runtime. Tests cannot retune thresholds or reuse train/calibration audio,
+sources or sessions; model/enrollment changes invalidate comparison. Reports
+always leave runtime_enable_allowed and activation_readiness_established false.
+They do not substitute for the production gate or background/microphone evidence.
+
+Added prepare_household_session.py to check complete recorder sessions, exact
+WAV/CSV agreement, explicit role/split and training overlap, then create a new
+manifest/sidecar exclusively. Finalized the already saved s001_session002 as
+manifest.ready.json without replacing its earlier manifest or altering audio.
+Recorder default remains validation; explicit --split test now supports a fresh,
+visibly labeled final-test sitting with a new session ID. Neither recorder nor
+finalizer can silently mix validation/test. Optional reserved validation manifests
+also protect final test preparation from overlap. Original train sessions remain
+reserved; recorded speakers/phrase remain user declarations and review.
+
+Prepared core/personalized_activation.py as a separately tested session policy:
+two-stage acceptance starts the session, all later conversation is unrestricted,
+manual activation works without models, errors cannot activate, and ending the
+session restores the wake check. It is not wired to the live microphone yet.
+Inspection confirmed the current main voice loop still uses its existing
+Porcupine/direct-transcription paths; setting an openWakeWord file alone does
+not install this personalized policy. Production/main voice behavior is preserved.
+
+Verification: 19 new combined-evaluation/phrase/session-policy tests, nine new
+session-finalization tests, six recorder tests, fourteen speaker-adapter tests
+and six existing offline input/decision tests passed. Synthetic unit fixtures
+are not household accuracy measurements; the real model runs above are separate.
+HOUSEHOLD_TEST_CHECKLIST.md and PERSONALIZED_ACTIVATION_PLAN.md describe next
+recording, scoring, calibration and separate held-out test steps. Before enabling
+anything live, improve/review the weak phrase model and obtain family rejection,
+independent-test, continuous-background and real-microphone evidence. Keep raw
+audio, voice-derived reports and model binaries ignored/private. No model training
+or production promotion was performed by this step. Unrelated dirty edits remain.
+
+Publication integration preserves the prior handoff notes and adds both new
+evaluation/finalization suites to Windows CI. All 67 focused software checks
+passed in the clean review checkout: 19 evaluation/session-policy, nine finalizer,
+six recorder, fourteen speaker-adapter, six offline-decision, six metadata, four
+training-tool and three production-gate regression tests. The preceding PR #8 CI
+run 46844906778 completed successfully; that result is not evidence for this new
+head. A diff confirms core/wake_word.py, core/voice_listener.py, main.py,
+config/settings.yaml and assess_production_readiness.py remain unchanged.
