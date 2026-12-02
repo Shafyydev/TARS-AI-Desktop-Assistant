@@ -350,25 +350,27 @@ class TestAgentInteractionIntegration(unittest.TestCase):
         mock_search.assert_called_once_with(query="shafi")
         mock_web.assert_not_called()
 
-    def test_agent_uses_implicit_contact_name_when_whatsapp_is_foreground(self):
+    def test_ambiguous_navigation_is_not_a_whatsapp_contact_action(self):
         mock_chat = MagicMock(return_value={"success": True, "message": "Opened chat."})
         self.agent.tool_registry["open_whatsapp_chat"] = mock_chat
-
         with patch("core.app_routing.current_workspace", return_value={"kind": "whatsapp"}):
-            result = self.agent.run_agent_loop("go to Shafi")
+            from core import app_routing
+            self.assertIsNone(app_routing.route("go to shafi"))
+            self.assertFalse(app_routing.permits_whatsapp_contact_action("go to shafi", {"kind": "whatsapp"}))
+        mock_chat.assert_not_called()
 
-        self.assertTrue(result["success"])
-        mock_chat.assert_called_once_with(contact_name="shafi")
-
-    def test_agent_clicks_named_whatsapp_contact_before_generic_click(self):
+    def test_generic_click_does_not_search_whatsapp_contacts(self):
         mock_chat = MagicMock(return_value={"success": True, "message": "Opened chat."})
+        mock_click = MagicMock(return_value={"success": True, "message": "Clicked."})
         self.agent.tool_registry["open_whatsapp_chat"] = mock_chat
+        self.agent.tool_registry["smart_click"] = mock_click
 
         with patch("core.app_routing.current_workspace", return_value={"kind": "whatsapp"}):
             result = self.agent.run_agent_loop("click Shafi")
 
         self.assertTrue(result["success"])
-        mock_chat.assert_called_once_with(contact_name="shafi")
+        mock_chat.assert_not_called()
+        mock_click.assert_called_once_with(target="shafi")
 
     def test_agent_sets_exact_volume_without_calling_llm(self):
         mock_volume = MagicMock(return_value={"success": True, "message": "Volume set."})
