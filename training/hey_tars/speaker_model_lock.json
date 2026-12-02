@@ -1,0 +1,23 @@
+{
+  "repository": "speechbrain/spkrec-ecapa-voxceleb",
+  "revision": "0f99f2d0ebe89ac095bcc5903c4dd8f72b367286",
+  "declared_model_license": "apache-2.0",
+  "model_card_url": "https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb/tree/0f99f2d0ebe89ac095bcc5903c4dd8f72b367286",
+  "configuration_url": "https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb/raw/0f99f2d0ebe89ac095bcc5903c4dd8f72b367286/hyperparams.yaml",
+  "configuration_sha256": "6f78854fa04ba59e761437b76a2575d3aba5e5016de3e9b69f0c9a5077fb1a41",
+  "reviewed_on": "2026-12-02",
+  "sample_rate": 16000,
+  "embedding_dimensions": 192,
+  "pipeline": "ecapa-fbank80-sentence-mean-global-embedding-norm-v1",
+  "artifacts": {
+    "embedding_model.ckpt": {
+      "size_bytes": 83316686,
+      "sha256": "0575cb64845e6b9a10db9bcb74d5ac32b326b8dc90352671d345e2ee3d0126a2"
+    },
+    "mean_var_norm_emb.ckpt": {
+      "size_bytes": 1921,
+      "sha256": "cd70225b05b37be64fc5a95e24395d804231d43f74b2e1e5a513db7b69b34c33"
+    }
+  },
+  "scope": "Offline personal experiment only. License metadata is not household accuracy or production evidence. Training-data rights are not established by the model license."
+}
