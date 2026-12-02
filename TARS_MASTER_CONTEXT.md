@@ -2353,3 +2353,124 @@ in the ignored original checkout. Live wake code, main voice loop, settings and
 the production-readiness implementation are unchanged; only dataset validation
 was strengthened. The existing PR #9 is updated to cover the full preparation,
 bounded experiment and non-destructive integrity repair scope.
+
+## 48. YouTube first-video selection and screen-reading feedback (2026-12-02)
+
+The user reported that asking to play the first YouTube video failed and that
+TARS could not reliably see the screen. Inspection found that video selection
+only handled YouTube search layouts and could fall through to an arbitrary link;
+smart_click then blindly pressed Enter and reported success after selection failed.
+Screen description also treated an image capture as successful understanding.
+
+Added a direct first-video voice route and shared visible-watch-link selection
+for DOM and native accessibility. It excludes channel/Shorts links, hidden and
+known sponsored candidates, deduplicates video IDs and follows visual order.
+Home, search, channel and watch recommendation layouts use this route. When DOM
+access is unavailable, it selects a verified existing YouTube tab in the same
+browser and uses actual accessibility link values. It does not launch another
+browser, create another profile or navigate over the protected dashboard. Generic
+search failures cannot select an unrelated YouTube tab. Changed links/pages or
+unverified focus stop the action. There is no blind Enter/Space fallback.
+
+Navigation and playback now have separate evidence fields. DOM playback requires
+the video clock to advance; an ad is reported separately. Native playback checks
+the player Pause control plus advancing seek position or selected-tab audio.
+Opening a watch URL alone reports playback unconfirmed. Native player evidence
+does not establish that the intended content has finished buffering or that no
+ad is present. Unavailable controls produce an actionable failure, not success.
+
+Screen captures now have collision-resistant names and active-window identity
+checks around capture. A changed foreground window prevents that image being
+analyzed or attached to the model. Accessibility labels exclude hidden controls
+and prioritize content labels; results explicitly distinguish vision,
+accessibility-only reading and capture without understanding. describe_screen
+fails honestly when neither image analysis nor readable controls are available.
+Added common screen-reading phrases and retained the existing multimodal image
+attachment path, provider selection and settings.
+
+Verification in the original checkout: 21 new fully mocked selection, playback,
+routing and capture-feedback regressions passed, plus 17 browser-continuity,
+21 site-tab, 20 desktop-browser, 58 interaction, 15 vision, seven recovery,
+eight fast-path and one vision-cascade tests (168 total). These checks use mock
+desktop/cloud interfaces and do not establish live voice acceptance. A separate
+real Bedrock image call used only a generated 640x360 red-square/blue-circle
+picture and correctly named both shapes; no desktop capture was uploaded for
+that probe. The configured model was global.anthropic.claude-opus-4-5-20251101-v1:0;
+observed provider latency was 3096.1ms, estimated call cost USD 0.002010.
+
+Before the browser-control tool stopped, a controlled public NASA YouTube search
+in the existing Brave window exposed actual full watch URLs, and selecting the
+first regular link reached its matching watch URL. A fresh accessibility view
+showed the player Pause control and selected-tab Audio playing. This was a
+manual automation observation, not execution of the new TARS voice path. The
+browser-control tool then refused further input because it could not determine
+the current browser URL confidently. No further browser input was attempted;
+the test video may still need manual pausing. Full end-to-end voice playback
+and live screen-reading acceptance remain pending after restarting TARS.
+
+All private recordings, dirty training/metadata edits, Hey TARS production gate,
+manual fallback and runtime wake/session configuration are preserved. This
+browser/screen work makes no new household accuracy or readiness claim.
+
+Publication-checkout validation passed 153 browser, interaction and vision
+tests together using explicit unittest discovery (the original 152 from these
+six suites plus one existing publication-only continuity regression). The first
+module-qualified invocation could not import the local namespace test modules
+in this Python environment; discovery resolved that test-launch issue. Runtime
+source has no Git content differences from the original checkout. Windows CI
+now explicitly discovers the 21 new mocked regressions. Production-gate source
+has no diff against PR #9; the pre-existing dirty MUSAN metadata hashes remain
+identical to the task-start snapshot. Live voice acceptance is still pending.
+
+## 49. Brief website-opening replies (2026-12-02)
+
+The user asked to remove spoken navigation implementation details. Native and
+connected-browser opening replies now use short acknowledgments such as
+"Opening YouTube." and "Opening GitHub." Verification flags, observed/requested
+URLs and dashboard/site-tab protection remain unchanged. In-progress wording
+does not claim a destination has loaded. Real failures still report errors;
+the personality instructions keep routine tab/verification details internal.
+
+Verification: 59 existing browser continuity, site-tab and YouTube regressions
+passed in the original checkout. The existing unobserved-destination test now
+checks the short reply while still requiring navigation_verified false. Direct
+message checks returned the two examples above. No live browser input was used.
+
+Inspection of PR #10's first Windows run (46862266304) found one failure among
+255 tests: the older UIA wrapper fixture lacked the handle and visibility
+interfaces now consumed by screen tools. Updated that fixture to represent a
+visible HWND-backed wrapper; the exact failing test passed locally. Production
+screen code and visibility checks were retained. Full Windows CI needs a fresh
+run; no overall CI success or new live-device acceptance is claimed.
+
+## 50. Open-new-tab voice routing (2026-12-02)
+
+The user's real log showed "Open New Tab" reaching launch_application with the
+app name "new tab", then failing the process/window check. The deterministic tab
+pattern accepted "new tab" and "open tab" but omitted "open new tab". The COM
+threading warning in that log did not explain this explicit routing mismatch.
+
+The tab route now accepts open/create with optional "a" and "new", plus the
+existing "new tab" and spoken "tap" variant. It calls smart_click's browser-tab
+path rather than generic app launch or an unscoped foreground shortcut. Native
+open_new_tab focuses the verified existing browser, records current tab IDs,
+checks foreground before Ctrl+T and confirms a newly selected tab. It never
+navigates an existing tab or launches another browser. No browser/focus/shortcut
+or tab-confirmation failure can produce a successful reply. The fallback app
+launcher also recognises the exact "new tab" target and delegates to that path,
+so a model/tool call cannot spawn a process with that name. Success replies are
+brief: "Opened a new tab."
+
+Verification: eight new fully mocked routing/browser regressions passed, covering
+the exact logged phrase and six variants, failure propagation, terminal-foreground
+delegation, launcher fallback, missing browser, wrong focus, dashboard/site-tab
+preservation and an ineffective shortcut. The existing interaction/tab tests were
+updated for the verified browser path. Combined local browser/interaction/YouTube
+checks passed 125 tests, and eight existing fast-path checks passed separately.
+Syntax and scoped whitespace checks passed. No live desktop input or microphone
+test was performed; restart TARS for interactive acceptance. An older broad GUI
+test's new-tab segment now mocks the browser action and expects smart_click,
+preventing that segment from opening a real tab during automated checks.
+
+Private recordings, dirty training/metadata edits, production evidence gate,
+Hey TARS settings and manual fallback are preserved. No wake readiness claim.

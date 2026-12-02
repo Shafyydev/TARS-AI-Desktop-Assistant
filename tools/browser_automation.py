@@ -5,7 +5,8 @@ import socket
 import urllib.parse
 from pathlib import Path
 from typing import Dict, Any, List, Optional
-from tools.browser_tab_policy import site_key, is_dashboard_url
+from tools.browser_tab_policy import site_key, is_dashboard_url, navigation_message
+from tools.youtube_controls import video_id, choose_video
 
 _browser = None
 _context = None
@@ -326,7 +327,7 @@ def browser_navigate(url: str) -> Dict[str, Any]:
                 "requested_url": clean_url,
                 "navigation_verified": True,
                 "title": page.title(),
-                "message": f"Successfully loaded {page.title()} ({page.url})."
+                "message": navigation_message(clean_url)
             }
 
         return _run_with_browser_recovery(_nav, allow_dashboard=True)
@@ -380,39 +381,87 @@ def browser_search(query: str, engine: str = "google") -> Dict[str, Any]:
         return {"success": False, "error": f"Browser search failed: {str(e)}"}
 
 
+def _existing_youtube_page(current):
+    if site_key(current.url) == "youtube.com":
+        return current
+    try:
+        window = _window_id(current)
+        for page in current.context.pages:
+            if not page.is_closed() and site_key(page.url) == "youtube.com" and _window_id(page) == window:
+                page.bring_to_front()
+                return page
+    except Exception as exc:
+        raise BrowserReuseRequired("Use the existing YouTube tab through native accessibility.") from exc
+    raise BrowserReuseRequired("No connected YouTube tab in this window; try native selection.")
+
+
+def _youtube_first_video(page):
+    # Read actual visible geometry and hrefs in one DOM snapshot, on any
+    # YouTube layout (home, search, channel or watch recommendations).
+    links = page.locator('a[href*="/watch?"]')
+    candidates = links.evaluate_all("""elements => elements.map((el, index) => {
+        const r = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const ad = el.closest('ytd-ad-slot-renderer,ytd-promoted-video-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer');
+        return {index, url: el.href, title: el.title || el.getAttribute('aria-label') || el.innerText || '',
+            x:r.x, y:r.y, sponsored:!!ad, visible:r.width>0 && r.height>0 && r.bottom>0 && r.right>0
+            && r.top<innerHeight && r.left<innerWidth && style.visibility!=='hidden' && style.display!=='none'};
+    })""")
+    selected = choose_video(candidates, current_url=page.url)
+    if selected is None:
+        return {"success": False, "error": "No visible regular YouTube video was found. Let the page load or scroll to the video list."}
+    link = links.nth(selected["index"])
+    if video_id(urllib.parse.urljoin(page.url, link.get_attribute("href") or "")) != video_id(selected["url"]):
+        return {"success": False, "error": "The video list changed before the click. Please retry."}
+    page = _same_tab_click(page, link)
+    page.wait_for_load_state("domcontentloaded", timeout=15000)
+    if video_id(page.url) != video_id(selected["url"]):
+        return {"success": False, "error": "The requested video destination could not be verified; playback is unconfirmed."}
+    first_time, attempted_play, verified, ad = None, False, False, False
+    for _ in range(10):
+        if video_id(page.url) != video_id(selected["url"]):
+            return {"success": False, "error": "The YouTube page changed while checking playback."}
+        state = page.evaluate("""() => { const v=document.querySelector('video.html5-main-video');
+            return v ? {time:v.currentTime, paused:v.paused, ready:v.readyState,
+                ad:!!document.querySelector('#movie_player.ad-showing')} : null; }""")
+        if state:
+            ad = state["ad"]
+            if ad:
+                break
+            if first_time is None:
+                first_time = state["time"]
+            if not state["paused"] and state["ready"] >= 2 and state["time"] > first_time:
+                verified = True
+                break
+            play = page.locator("#movie_player .ytp-play-button")
+            if state["paused"] and not attempted_play and play.count() and play.first.is_visible():
+                play.first.click()
+                attempted_play = True
+        page.wait_for_timeout(350)
+    message = ("Playing the first YouTube video." if verified else
+               "Opened the first video; YouTube is showing an ad before playback." if ad else
+               "Opened the first YouTube video; playback is not yet confirmed.")
+    return {"success": True, "url": page.url, "clicked_title": selected["title"],
+            "navigation_verified": True, "playback_verified": verified, "ad_playing": ad,
+            "method": "existing_browser:youtube_dom", "message": message}
+
+
 def browser_click_first_result(intent_filter: Optional[str] = None) -> Dict[str, Any]:
     """
-    Identifies and clicks the first relevant organic result on a Google or YouTube search page.
+    Clicks the first organic search result or visible regular YouTube video.
     Filters out sponsored/ad results and verifies the resulting page.
     """
     try:
         def _click_first(page):
+            if intent_filter == "youtube_video":
+                page = _existing_youtube_page(page)
+            if is_dashboard_url(page.url):
+                raise RuntimeError("The dashboard is protected. Select a website tab first.")
             current_url = page.url.lower()
 
             # 1. YouTube Search Results Page
-            if "youtube.com/results" in current_url:
-                try:
-                    page.wait_for_selector("ytd-video-renderer, ytd-rich-item-renderer", timeout=7000)
-                except Exception:
-                    pass
-
-                candidates = page.locator("ytd-video-renderer a#video-title, ytd-video-renderer a#thumbnail")
-                count = candidates.count()
-                if count > 0:
-                    for i in range(min(5, count)):
-                        candidate = candidates.nth(i)
-                        title = candidate.get_attribute("title") or candidate.inner_text()
-                        href = candidate.get_attribute("href")
-                        if href and "/watch" in href:
-                            page = _same_tab_click(page, candidate)
-                            page.wait_for_load_state("domcontentloaded", timeout=15000)
-                            return {
-                                "success": True,
-                                "clicked_title": title.strip() if title else "Video",
-                                "url": page.url,
-                                "destination_title": page.title(),
-                                "message": f"Clicked video '{title}' -> {page.title()}."
-                            }
+            if site_key(page.url) == "youtube.com":
+                return _youtube_first_video(page)
 
             # 2. Google Search Results Page
             if "google.com" in current_url:
@@ -466,7 +515,17 @@ def browser_click_first_result(intent_filter: Optional[str] = None) -> Dict[str,
 
             return {"success": False, "error": "No relevant search result links found on page."}
 
-        return _run_with_browser_recovery(_click_first)
+        return _run_with_browser_recovery(_click_first, allow_dashboard=True)
+
+    except BrowserReuseRequired:
+        if intent_filter != "youtube_video":
+            return {"success": False, "error": "Browser page access is unavailable. Ask to play the first YouTube video for native video selection.",
+                    "requires_native_ui": True}
+        try:
+            from tools.browser_session import click_first_video
+            return click_first_video()
+        except Exception as exc:
+            return {"success": False, "error": str(exc), "requires_native_ui": True}
 
     except Exception as e:
         return {"success": False, "error": f"Failed to click search result: {str(e)}"}

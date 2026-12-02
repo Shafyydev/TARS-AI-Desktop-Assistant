@@ -358,6 +358,9 @@ def launch_application(app_name: str) -> Dict[str, Any]:
     """
     Launches an application or web destination by common name or executable path.
     """
+    if re.fullmatch(r"(?:a\s+)?new\s+(?:tab|tap)", (app_name or "").strip().lower()):
+        from tools.browser_tools import open_new_tab
+        return open_new_tab()
     if (app_name or "").strip().lower().startswith(("https://", "http://")):
         from tools.browser_tools import open_url
         return open_url(app_name.strip())
