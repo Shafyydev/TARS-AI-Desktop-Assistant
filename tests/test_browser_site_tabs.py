@@ -160,7 +160,8 @@ class NewTabCommandTests(unittest.TestCase):
                        "Please open a new tab.", "Open new tap"):
             with self.subTest(phrase=phrase):
                 agent = self.agent({"success": True, "message": "Opened a new tab."})
-                result = fast_paths.execute_fast_path(agent, phrase)
+                with patch("core.app_routing.current_workspace", return_value={"kind": "browser"}):
+                    result = fast_paths.execute_fast_path(agent, phrase)
                 self.assertTrue(result["success"])
                 self.assertEqual(result["response"], "Opened a new tab.")
                 agent.execute_tool.assert_called_once_with("smart_click", {"target": "new tab"})

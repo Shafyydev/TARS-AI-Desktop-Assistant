@@ -6,7 +6,7 @@ All keystrokes require the chosen browser HWND to be foreground-verified.
 import time
 import urllib.parse
 import math
-from tools.browser_tab_policy import site_key, is_dashboard_url, navigation_message
+from tools.browser_tab_policy import site_key, is_dashboard_url, is_new_tab_url, navigation_message
 from tools.youtube_controls import video_id, choose_video
 
 BROWSER_PROCESSES = {"brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "vivaldi.exe", "opera.exe"}
@@ -126,6 +126,11 @@ def active_page_url(hwnd):
     try:
         _assert_foreground(window)
         url = _address(window)
+        if not url:
+            # Chromium can leave the address bar empty on its own new-tab page.
+            document_url = _value(_visible_document(window))
+            if is_new_tab_url(document_url):
+                url = document_url
         _assert_foreground(window)
         return url
     except Exception:
@@ -155,7 +160,7 @@ def _confirm_new_tab(window, previous_ids):
             return
         # Some browsers expose the address but not tab controls. Only a known
         # blank/new-tab page can stand in for a newly selected tab in that case.
-        if not tabs and _address(window) in {"about:blank", "chrome://newtab/", "brave://newtab/", "edge://newtab/", "about:newtab"}:
+        if not tabs and is_new_tab_url(_address(window)):
             return
     raise RuntimeError("Could not verify a separate website tab. The dashboard was not navigated; open a website tab manually and retry.")
 
@@ -344,6 +349,50 @@ def _video_links(window):
     return candidates
 
 
+def _youtube_search_button(field):
+    """Find the Search button next to the autocomplete input, within the page."""
+    parent = field.parent()
+    for _ in range(5):
+        if parent.element_info.control_type in {"Document", "Window"}:
+            break
+        buttons = [button for button in parent.descendants(control_type="Button")
+                   if str(button.element_info.name or "").strip().casefold() == "search"
+                   and button.is_visible() and button.is_enabled()]
+        if len(buttons) == 1:
+            return buttons[0]
+        if buttons:
+            break
+        parent = parent.parent()
+    raise RuntimeError("I couldn't identify YouTube's Search button.")
+
+
+def _submit_youtube_search(window, field, query, ensure_page):
+    # Send the text to the accessible control itself, independent of keyboard focus.
+    _youtube_search_button(field)
+    ensure_page()
+    field.iface_value.SetValue(query)
+    for _ in range(4):
+        if _value(field) == query:
+            break
+        time.sleep(0.05)
+    else:
+        raise RuntimeError("YouTube's search box didn't accept the query.")
+    button = _youtube_search_button(field)
+    ensure_page()
+    _activate(window, button)
+    for _ in range(10):
+        url = active_page_url(window["hwnd"])
+        if site_key(url) != "youtube.com":
+            break
+        parts = urllib.parse.urlsplit(url if "://" in url else "https://" + url)
+        if parts.path == "/results" and urllib.parse.parse_qs(parts.query).get("search_query") == [query]:
+            return {"success": True, "url": url, "query": query, "navigation_verified": True,
+                    "message": f"Searched YouTube for {query}."}
+        time.sleep(0.12)
+    return {"success": True, "query": query, "navigation_verified": False,
+            "message": f"Searching YouTube for {query}."}
+
+
 def search_page(hwnd, url, query=None):
     """Focus the web page's own search field and optionally submit a query."""
     from tools.gui_tools import press_keys
@@ -359,21 +408,36 @@ def search_page(hwnd, url, query=None):
     ensure_page()
     document = _visible_document(window)
     fields = []
-    for edit in document.descendants(control_type="Edit"):
-        try:
-            name = str(edit.element_info.name or "").strip().casefold()
-            if (name in {"search", "search box", "search query", "search youtube", "google search"}
-                    or name.startswith(("search this ", "search in "))):
-                if edit.is_visible() and edit.is_enabled():
-                    fields.append(edit)
-        except Exception:
-            continue
+    for control_type in (("Edit", "ComboBox") if site == "youtube.com" else ("Edit",)):
+        for field in document.descendants(control_type=control_type):
+            try:
+                name = str(field.element_info.name or "").strip().casefold()
+                is_search = (name in {"search", "search box", "search query", "search youtube", "google search"}
+                             or name.startswith(("search this ", "search in ")))
+                if not is_search or not field.is_visible() or not field.is_enabled():
+                    continue
+                # YouTube's autocomplete input is a ComboBox. Exclude selection-only dropdowns.
+                if control_type == "ComboBox" and (name not in {"search", "search youtube"}
+                                                    or field.iface_value.CurrentIsReadOnly):
+                    continue
+                fields.append((control_type, field))
+            except Exception:
+                continue
     if len(fields) != 1:
         raise RuntimeError(f"I couldn't identify one search box on {site}.")
-    field = fields[0]
+    control_type, field = fields[0]
     ensure_page()
     _assert_foreground(window)
-    field.click_input()
+    if control_type == "ComboBox" and query:
+        return _submit_youtube_search(window, field, query, ensure_page)
+    try:
+        field.set_focus()
+    except Exception:
+        pass
+    if not field.has_keyboard_focus():
+        ensure_page()
+        _assert_foreground(window)
+        field.click_input()
 
     def ensure_focus():
         ensure_page()

@@ -14,6 +14,26 @@ WHATSAPP = {"kind": "whatsapp", "hwnd": 8}
 
 
 class WorkspaceRoutingTests(unittest.TestCase):
+    def test_spoken_site_question_reads_actual_tab_without_model_or_screen(self):
+        for scope, answer in (
+            (BROWSER, "Yes, you're on YouTube."),
+            ({"kind": "browser", "url": "brave://newtab/"}, "You're on a new tab."),
+            ({"kind": "browser", "url": None}, "I couldn't verify the current website."),
+        ):
+            with self.subTest(scope=scope), patch.object(interaction_tools, "get_active_workspace", return_value=scope):
+                agent = MagicMock()
+                result = fast_paths.execute_fast_path(agent, "So it's YouTube?")
+                self.assertEqual(result["response"], answer)
+                agent.execute_tool.assert_not_called()
+
+    def test_blank_omnibox_can_use_browser_new_tab_document_metadata(self):
+        document = MagicMock()
+        document.iface_value.CurrentValue = "brave://newtab/"
+        with patch.object(browser_session, "_assert_foreground"), \
+                patch.object(browser_session, "_address", return_value=None), \
+                patch.object(browser_session, "_visible_document", return_value=document):
+            self.assertEqual(browser_session.active_page_url(7), "brave://newtab/")
+
     def test_same_search_follows_current_workspace_across_app_switch(self):
         agent = MagicMock()
         agent.orchestrator.context = {}
@@ -75,6 +95,46 @@ class WorkspaceRoutingTests(unittest.TestCase):
 
 
 class PageSearchTests(unittest.TestCase):
+    def test_youtube_combo_box_sets_query_and_submits_without_keyboard_input(self):
+        document, field, button = MagicMock(), MagicMock(), MagicMock()
+        field.element_info.name = button.element_info.name = "Search"
+        field.iface_value.CurrentIsReadOnly = False
+        field.iface_value.CurrentValue = "TTFSN"
+        field.parent.return_value.element_info.control_type = "Group"
+        field.parent.return_value.descendants.return_value = [button]
+        document.descendants.side_effect = lambda control_type: [field] if control_type == "ComboBox" else []
+        results_url = "youtube.com/results?search_query=TTFSN"
+        page = {"url": YOUTUBE}
+
+        def activate(window, control):
+            self.assertIs(control, button)
+            page["url"] = results_url
+
+        with patch.object(browser_session, "active_page_url", side_effect=lambda hwnd: page["url"]), \
+                patch.object(browser_session, "_assert_foreground"), \
+                patch.object(browser_session, "_visible_document", return_value=document), \
+                patch.object(browser_session, "_activate", side_effect=activate), \
+                patch("tools.gui_tools.press_keys") as keys:
+            self.assertTrue(browser_session.search_page(7, YOUTUBE, "TTFSN")["navigation_verified"])
+        field.iface_value.SetValue.assert_called_once_with("TTFSN")
+        keys.assert_not_called()
+
+    def test_youtube_does_not_submit_when_combobox_value_is_unchanged(self):
+        document, field, button = MagicMock(), MagicMock(), MagicMock()
+        field.element_info.name = button.element_info.name = "Search"
+        field.iface_value.CurrentIsReadOnly = False
+        field.iface_value.CurrentValue = "old query"
+        field.parent.return_value.element_info.control_type = "Group"
+        field.parent.return_value.descendants.return_value = [button]
+        document.descendants.side_effect = lambda control_type: [field] if control_type == "ComboBox" else []
+        with patch.object(browser_session, "active_page_url", return_value=YOUTUBE), \
+                patch.object(browser_session, "_assert_foreground"), \
+                patch.object(browser_session, "_visible_document", return_value=document), \
+                patch.object(browser_session, "_activate") as submit:
+            with self.assertRaisesRegex(RuntimeError, "didn't accept the query"):
+                browser_session.search_page(7, YOUTUBE, "TTFSN")
+        submit.assert_not_called()
+
     def test_youtube_search_uses_page_edit_without_address_bar_shortcut(self):
         document, field = MagicMock(), MagicMock()
         field.element_info.name = "Search"
@@ -85,7 +145,7 @@ class PageSearchTests(unittest.TestCase):
                 patch.object(interaction_tools, "copy_to_clipboard", return_value=True) as clipboard, \
                 patch("tools.gui_tools.press_keys", return_value={"success": True}) as keys:
             self.assertTrue(browser_session.search_page(7, YOUTUBE, "NASA")["success"])
-        field.click_input.assert_called_once_with()
+        field.set_focus.assert_called_once_with()
         clipboard.assert_called_once_with("NASA")
         self.assertEqual([call.args[0] for call in keys.call_args_list], [["ctrl", "a"], ["ctrl", "v"], ["enter"]])
 

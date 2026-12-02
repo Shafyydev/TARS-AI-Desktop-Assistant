@@ -2144,3 +2144,28 @@ switching, AWS routing, foreground/tool restrictions, a changed browser tab,
 and verified keyboard targeting. No live microphone or app acceptance was
 performed. The previous PR #10 Windows run passed at 102f945; this separate
 change requires its own GitHub run. No private data or wake configuration changed.
+
+## 52. YouTube search control and local tab replies (2026-12-02)
+
+The user confirmed opening a tab worked but reported two follow-up problems.
+“So it's YouTube?” spent about nine seconds on a Bedrock screen-description
+turn, and “Search for TTFSN” reached YouTube but failed to find a search box.
+The exact Brave UI was observed directly: the YouTube page exposed an editable
+Search ComboBox and an adjacent Search button. The old code enumerated only Edit
+controls. The browser's own address bar was a separate Edit in browser chrome.
+
+In the verified YouTube document, search now supports its editable ComboBox. It
+sets the value directly, verifies it, invokes the uniquely identified adjacent
+Search button, and checks the resulting YouTube URL. An unaccepted value never
+triggers submission. Other existing text search inputs still require verified
+focus before typing. Simple page-identity questions read the actual browser
+address locally and recognise known new-tab pages without vision or an LLM.
+Tab creation phrases run before general browser navigation. This preserves
+“open tab” and the speech variant “open new tap” when Brave is foreground.
+
+Live observation confirmed that setting a public NASA test query in the YouTube
+control and clicking the adjacent button produced /results?search_query=NASA in
+the existing Brave tab. The new voice path itself was not run on the microphone.
+After correcting the tab-priority regression, 79 browser and routing checks and
+eight additional fast-path tests passed locally. The pywinauto warning appeared
+on an already successful action and was not the cause of this search failure.
