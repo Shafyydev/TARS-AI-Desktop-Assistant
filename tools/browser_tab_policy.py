@@ -29,6 +29,13 @@ def register_dashboard_url(url):
         _dashboard_origins.add(key)
 
 
+def navigation_message(url):
+    site = site_key(url)
+    label = {"youtube.com": "YouTube", "github.com": "GitHub", "google.com": "Google",
+             "duckduckgo.com": "DuckDuckGo", "gmail.com": "Gmail", "mail.google.com": "Gmail"}.get(site, site)
+    return f"Opening {label or 'the website'}."
+
+
 def is_dashboard_url(url):
     key = site_key(url)
     return bool(key and (key in _dashboard_origins

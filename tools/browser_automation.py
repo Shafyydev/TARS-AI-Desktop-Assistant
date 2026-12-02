@@ -5,7 +5,7 @@ import socket
 import urllib.parse
 from pathlib import Path
 from typing import Dict, Any, List, Optional
-from tools.browser_tab_policy import site_key, is_dashboard_url
+from tools.browser_tab_policy import site_key, is_dashboard_url, navigation_message
 from tools.youtube_controls import video_id, choose_video
 
 _browser = None
@@ -327,7 +327,7 @@ def browser_navigate(url: str) -> Dict[str, Any]:
                 "requested_url": clean_url,
                 "navigation_verified": True,
                 "title": page.title(),
-                "message": f"Successfully loaded {page.title()} ({page.url})."
+                "message": navigation_message(clean_url)
             }
 
         return _run_with_browser_recovery(_nav, allow_dashboard=True)

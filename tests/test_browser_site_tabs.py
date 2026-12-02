@@ -120,7 +120,7 @@ class NativeSiteTabsTests(unittest.TestCase):
         with patch.object(native, "_address", return_value=None):
             result = native.navigate(REPO)
         self.assertFalse(result["navigation_verified"])
-        self.assertIn("not yet verified", result["message"])
+        self.assertEqual(result["message"], "Opening GitHub.")
 
     def test_failed_new_tab_shortcut_cannot_overwrite_dashboard(self):
         with patch("tools.gui_tools.press_keys", return_value={"success": True}) as keys:
