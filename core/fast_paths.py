@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import tools
+from core import app_routing
 
 
 def normalize_fast_path_prompt(prompt: str) -> str:
@@ -115,10 +116,12 @@ _SMALL_TALK_STATIC: Tuple[Tuple[re.Pattern[str], str], ...] = (
     ),
 )
 
+_NEW_TAB_COMMAND = re.compile(r"^(?:(?:open|create)\s+(?:a\s+)?(?:new\s+)?|new\s+)(?:tab|tap)$")
+
+
 _TAB_AND_MOUSE_TABLE: Tuple[Tuple[re.Pattern[str], str, Dict[str, Any], str], ...] = (
     # Browser tabs
     (re.compile(r"^(?:close|shut|exit)\s+(?:this\s+|the\s+)?(?:tab|tap)$"), "press_keys", {"keys": ["ctrl", "w"]}, "Closed tab."),
-    (re.compile(r"^(?:(?:open|create)\s+(?:a\s+)?(?:new\s+)?|new\s+)(?:tab|tap)$"), "smart_click", {"target": "new tab"}, "Opened a new tab."),
     (re.compile(r"^(?:next|switch|cycle)\s+(?:tab|tap)$"), "press_keys", {"keys": ["ctrl", "tab"]}, "Switched to next tab."),
     (re.compile(r"^(?:prev|previous|last|back)\s+(?:tab|tap)$"), "press_keys", {"keys": ["ctrl", "shift", "tab"]}, "Switched to previous tab."),
     (re.compile(r"^(?:reopen|restore|undo)\s+(?:tab|tap)$"), "press_keys", {"keys": ["ctrl", "shift", "t"]}, "Restored tab."),
@@ -208,7 +211,8 @@ def _match_whatsapp_launch_and_click(agent: Any, p_clean: str) -> Optional[Dict[
         return {"response": "There is no pending action to confirm. What would you like me to do?",
                 "steps": [], "success": False}
     state = getattr(agent, "whatsapp_state", None)
-    if p_clean in {"open the first one", "first one", "open first one"} and state is not None and state.search_results:
+    if (p_clean in {"open the first one", "first one", "open first one"} and state is not None and state.search_results
+            and app_routing.current_workspace()["kind"] == "whatsapp"):
         return exec_tool_step(agent, "open_whatsapp_chat", {"contact_name": "first one"},
                               "Could not verify the selected WhatsApp conversation.")
     if p_clean in {
@@ -222,7 +226,7 @@ def _match_whatsapp_launch_and_click(agent: Any, p_clean: str) -> Optional[Dict[
         return exec_tool_step(agent, "launch_application", {"app_name": "whatsapp"}, "WhatsApp opened. Who should I message, and what should I say?")
 
     whatsapp_click = re.match(r"^click(?:\s+on)?\s+(.+)$", p_clean)
-    if whatsapp_click and any("whatsapp" in title.lower() for title in tools.get_running_windows()):
+    if whatsapp_click and app_routing.current_workspace()["kind"] == "whatsapp":
         contact = whatsapp_click.group(1).strip()
         reserved = {
             "ok", "enter", "cancel", "search bar", "search box", "search", "result",
@@ -362,6 +366,10 @@ def _match_small_talk(agent: Any, p_clean: str) -> Optional[Dict[str, Any]]:
 
 def _match_gui_input(agent: Any, p_clean: str) -> Optional[Dict[str, Any]]:
     if re.fullmatch(r"(?:play|open|click|select)(?:\s+on)?\s+(?:the\s+)?(?:first|1st|top)\s+(?:youtube\s+)?video(?:\s+on\s+youtube)?", p_clean):
+        if "youtube" not in p_clean:
+            scope = app_routing.current_workspace()
+            if scope["kind"] == "whatsapp" or (scope["kind"] == "browser" and scope.get("site") != "youtube.com"):
+                return {"response": "Which video should I play here?", "steps": [], "success": False}
         return exec_tool_step(agent, "browser_click_first_result", {"intent_filter": "youtube_video"},
                               "Could not verify YouTube video playback.", use_res_message_first=True)
     hit = _run_dispatch_table(agent, p_clean, _TAB_AND_MOUSE_TABLE)
@@ -469,6 +477,15 @@ def _match_windows_display_telemetry(agent: Any, p_clean: str) -> Optional[Dict[
         elif close_target in {"another", "another one", "another one too", "another window", "this one", "that one", "that too"}:
             close_target = None
     if close_match:
+        from tools.interaction_tools import SITE_HOMEPAGES
+
+        site_name = re.sub(r"^the\s+", "", close_target or "")
+        site_name = site_name.removesuffix(" tab").removesuffix(" website").removesuffix(" site")
+        site_url = ((SITE_HOMEPAGES.get(site_name) or app_routing._SITE_ALIASES.get(site_name))
+                    if site_name in {"youtube", "github", "google", "gmail", "aws", "amazon web services"} else None)
+        if site_url:
+            return exec_tool_step(agent, "close_site_tab", {"site": site_url},
+                                  f"Closed {site_name} tab.", use_res_message_first=True)
         args = {"window_name": close_target} if close_target else {}
         return exec_tool_step(agent, "close_active_window", args, f"Closed {close_target}." if close_target else "Active window closed.")
 
@@ -829,9 +846,8 @@ def _match_whatsapp_and_launch(agent: Any, p_clean: str) -> Tuple[Optional[Dict[
         msg, ok = agent._reply(res, f"Sent WhatsApp message to {contact}.")
         return {"response": msg, "steps": [{"tool": "send_whatsapp_message", "args": send_args, "result": res}], "success": ok}, True
 
-    wa_running = any("whatsapp" in title.lower() for title in tools.get_running_windows())
     wa_implicit = re.match(r"^(?:go\s+to|select)\s+(.+)$", p_clean)
-    if wa_running and wa_implicit:
+    if wa_implicit and app_routing.current_workspace()["kind"] == "whatsapp":
         contact = wa_implicit.group(1).strip()
         tp = tools.resolve_system_target(contact)
         if (
@@ -921,7 +937,7 @@ def _match_whatsapp_and_launch(agent: Any, p_clean: str) -> Tuple[Optional[Dict[
                 return None, True
             if len(target.split()) > 5 and not (target.startswith("http") or any(target.endswith(ext) for ext in (".com", ".org", ".net", ".io"))):
                 return None, True
-            resolved_p = tools.resolve_system_target(target)
+            resolved_p = None if target in app_routing.COMMON_APPS else tools.resolve_system_target(target)
             if resolved_p and resolved_p.exists():
                 folder_name = resolved_p.name or str(resolved_p)
                 return exec_tool_step(agent, "open_folder", {"folder_path": str(resolved_p)}, f"Opened {folder_name} in File Explorer."), True
@@ -1080,8 +1096,28 @@ def _match_github_navigation(agent: Any, p_clean: str) -> Optional[Dict[str, Any
 def execute_fast_path(agent: Any, prompt: str) -> Optional[Dict[str, Any]]:
     """Evaluates zero-cost local fast paths in deterministic priority order."""
     p_clean = normalize_fast_path_prompt(prompt)
+    if _NEW_TAB_COMMAND.fullmatch(p_clean):
+        return exec_tool_step(agent, "smart_click", {"target": "new tab"}, "Opened a new tab.")
+    site_answer = app_routing.answer_site_question(p_clean)
+    if site_answer is not None:
+        return {"response": site_answer, "steps": [], "success": True}
+    # Explicit GitHub follow-ups keep their existing repository context.
+    hit = _match_github_navigation(agent, p_clean)
+    if hit is not None:
+        return hit
+    # Keep original URL casing for direct web opens (paths can be case-sensitive).
+    action = app_routing.route(p_clean)
+    if action is not None:
+        tool, args, response = action
+        if tool == "browser_navigate" and args["url"] in p_clean:
+            original_url = re.search(re.escape(args["url"]), prompt, flags=re.IGNORECASE)
+            if original_url:
+                args["url"] = original_url.group()
+        result = exec_tool_step(agent, tool, args, response)
+        if tool == "open_whatsapp_chat" and result["success"]:
+            agent.last_whatsapp_contact = result["steps"][0]["result"].get("contact") or args["contact_name"]
+        return result
     for fn in (
-        lambda: _match_github_navigation(agent, p_clean),
         lambda: _match_whatsapp_launch_and_click(agent, p_clean),
         lambda: _match_compound_chains(agent, p_clean),
         lambda: _match_small_talk(agent, p_clean),

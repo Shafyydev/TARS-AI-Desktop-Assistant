@@ -971,6 +971,18 @@ def _populate_search_box(
     if search_edit is None:
         return False, "Could not find WhatsApp Desktop's chat search box."
 
+    def foreground_ok():
+        return not is_real_win or _foreground_belongs_to_whatsapp(window_info["window"])[0]
+
+    def keyboard_target_ok():
+        try:
+            return foreground_ok() and (not is_real_win or search_edit.has_keyboard_focus())
+        except Exception:
+            return False
+
+    if not foreground_ok():
+        return False, "WhatsApp lost focus. Try the search again."
+
     try:
         search_edit.set_focus()
     except Exception:
@@ -998,7 +1010,7 @@ def _populate_search_box(
                         break
                     time.sleep(0.08)
             except Exception:
-                if clicked_search:
+                if clicked_search and keyboard_target_ok():
                     try:
                         search_edit.type_keys("^a{DEL}")
                     except Exception:
@@ -1022,14 +1034,15 @@ def _populate_search_box(
                 time.sleep(0.08)
         except Exception:
             pasted = False
-    if not pasted and _call_copy_to_clipboard(query):
+    if not pasted and keyboard_target_ok() and _call_copy_to_clipboard(query):
         try:
-            _call_gui_press_keys(["ctrl", "v"])
+            if keyboard_target_ok():
+                _call_gui_press_keys(["ctrl", "v"])
             time.sleep(0.25)
             pasted = _search_edit_matches(search_edit, query) if is_real_win else _composer_contains_full(search_edit, query)
         except Exception:
             pasted = False
-    if not pasted:
+    if not pasted and keyboard_target_ok():
         try:
             search_edit.type_keys(query, with_spaces=True)
             time.sleep(0.25)
@@ -1303,6 +1316,24 @@ def get_active_chat() -> Dict[str, Any]:
         "active_chat": None,
         "error": "No active conversation is currently open in WhatsApp Desktop.",
     }
+
+
+def focus_chat_search() -> Dict[str, Any]:
+    """Focus the verified WhatsApp Desktop search field without entering text."""
+    ctx = _ensure_whatsapp_desktop_active()
+    if not ctx.get("success"):
+        return ctx
+    if not ctx.get("foreground_active"):
+        return {"success": False, "error": "WhatsApp lost focus. Try the search again."}
+    field = ctx.get("search_edit")
+    if field is not None:
+        try:
+            field.set_focus()
+            if field.has_keyboard_focus():
+                return {"success": True, "message": "WhatsApp search is ready."}
+        except Exception:
+            pass
+    return {"success": False, "error": "I couldn't focus the WhatsApp search box."}
 
 
 def search_contacts(query: str) -> Dict[str, Any]:

@@ -74,6 +74,7 @@ jobs:
           python -m unittest discover -s tests -p "test_browser_site_tabs.py" -v
           python -m unittest discover -s tests -p "test_stage2_desktop_browser.py" -v
           python -m unittest discover -s tests -p "test_youtube_screen_recovery.py" -v
+          python -m unittest discover -s tests -p "test_app_routing.py" -v
 
       - name: MUSAN metadata-only validation (audio files NOT checked)
         run: |

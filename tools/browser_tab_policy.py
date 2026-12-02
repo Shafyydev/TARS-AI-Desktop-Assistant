@@ -29,11 +29,22 @@ def register_dashboard_url(url):
         _dashboard_origins.add(key)
 
 
-def navigation_message(url):
+def is_new_tab_url(url):
+    return isinstance(url, str) and url.strip().lower().rstrip("/") in {
+        "about:blank", "about:newtab", "chrome://newtab", "brave://newtab", "edge://newtab",
+        "chrome://new-tab-page", "brave://new-tab-page", "edge://new-tab-page",
+    }
+
+
+def site_label(url):
     site = site_key(url)
-    label = {"youtube.com": "YouTube", "github.com": "GitHub", "google.com": "Google",
-             "duckduckgo.com": "DuckDuckGo", "gmail.com": "Gmail", "mail.google.com": "Gmail"}.get(site, site)
-    return f"Opening {label or 'the website'}."
+    return {"youtube.com": "YouTube", "github.com": "GitHub", "google.com": "Google",
+            "aws.amazon.com": "AWS",
+            "duckduckgo.com": "DuckDuckGo", "gmail.com": "Gmail", "mail.google.com": "Gmail"}.get(site, site)
+
+
+def navigation_message(url):
+    return f"Opening {site_label(url) or 'the website'}."
 
 
 def is_dashboard_url(url):
