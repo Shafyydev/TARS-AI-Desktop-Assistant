@@ -1,9 +1,11 @@
 """Playwright-based browser automation for TARS with native Brave and Chrome support."""
 import os
 import atexit
+import socket
 import urllib.parse
 from pathlib import Path
 from typing import Dict, Any, List, Optional
+from tools.browser_tab_policy import site_key, is_dashboard_url
 
 _browser = None
 _context = None
@@ -11,6 +13,117 @@ _page = None
 _playwright = None
 _browser_mode = "disconnected"
 _active_profile_dir: Optional[str] = None
+
+
+class BrowserReuseRequired(RuntimeError):
+    """DOM connection unavailable: use native control of the visible browser."""
+
+
+def _separate_browser_allowed():
+    return os.getenv("TARS_ALLOW_SEPARATE_BROWSER", "0").strip().lower() in {"1", "true", "yes"}
+
+
+def _select_existing_page(contexts, preferred=None, require_focus=False):
+    candidates, visible = [], []
+    for context in contexts:
+        for page in context.pages:
+            if page.is_closed():
+                continue
+            candidates.append((context, page))
+            try:
+                if page.evaluate("document.hasFocus() && document.visibilityState === 'visible'") is True:
+                    return context, page
+                if page.evaluate("document.visibilityState === 'visible'") is True:
+                    visible.append((context, page))
+            except Exception:
+                continue
+    if require_focus:
+        raise BrowserReuseRequired("The connected browser is not the visible foreground browser. Use native control of the current browser instead.")
+    if preferred is not None:
+        for context, page in candidates:
+            if page is preferred:
+                return context, page
+    if len(visible) == 1:
+        return visible[0]
+    if len(candidates) == 1:
+        return candidates[0]
+    raise BrowserReuseRequired("Cannot identify the current browser tab safely. Use the existing visible browser via desktop tools; no new tab or browser was created.")
+
+
+def _focus_visible_browser():
+    from tools.browser_session import focus_browser
+    try:
+        return focus_browser()
+    except Exception as exc:
+        raise BrowserReuseRequired(str(exc)) from exc
+
+
+def _same_tab_click(page, locator):
+    href = locator.get_attribute("href")
+    destination = urllib.parse.urljoin(page.url, href or "")
+    if href and site_key(destination) and (site_key(destination) != site_key(page.url)
+                                         or locator.get_attribute("target") == "_blank"):
+        return _navigate_site(page, destination)
+    if locator.get_attribute("target") == "_blank":
+        if not href or not site_key(destination):
+            raise RuntimeError("This link requires a separate window; no new tab was opened.")
+    locator.click()
+    return page
+
+
+def _window_id(page):
+    session = page.context.new_cdp_session(page)
+    try:
+        return session.send("Browser.getWindowForTarget")["windowId"]
+    finally:
+        session.detach()
+
+
+def _navigate_site(current, url):
+    """Reuse a site's tab in this window, preserving dashboard and other sites."""
+    global _page, _context
+    if is_dashboard_url(url):
+        raise RuntimeError("The dashboard is protected. Use its dedicated tab directly.")
+    key = site_key(url)
+    if not key:
+        raise ValueError("Only HTTP/HTTPS website navigation is supported.")
+    target = current
+    if site_key(current.url) != key or is_dashboard_url(current.url):
+        try:
+            window_id = _window_id(current)
+        except Exception as exc:
+            if _is_recoverable_browser_error(exc):
+                raise
+            raise BrowserReuseRequired("Cannot identify this browser window; use native site tabs.") from exc
+        target = None
+        context = current.context
+        for candidate in context.pages:
+            if candidate.is_closed() or is_dashboard_url(candidate.url) or site_key(candidate.url) != key:
+                continue
+            try:
+                if _window_id(candidate) == window_id:
+                    target = candidate
+                    break
+            except Exception:
+                continue
+        if target is None:
+            current.bring_to_front()
+            target = context.new_page()
+            try:
+                same_window = _window_id(target) == window_id
+            except Exception:
+                same_window = False
+            if not same_window:
+                target.close()  # Only the newly created blank tab belongs to this action.
+                current.bring_to_front()
+                raise RuntimeError("The new site tab's browser window could not be verified. Navigation stopped.")
+    target.bring_to_front()
+    # Recheck after tab selection in case the user navigated during the operation.
+    if is_dashboard_url(target.url):
+        raise RuntimeError("Dashboard tab protected; navigation stopped.")
+    target.goto(url, timeout=30000, wait_until="domcontentloaded")
+    _page, _context = target, target.context
+    return target
 
 # Known Windows Brave browser installation paths
 BRAVE_CANDIDATE_PATHS = [
@@ -36,9 +149,9 @@ def _reset_browser_state() -> None:
     """Safely clears stale Playwright browser/context/page handles without raising."""
     global _browser, _context, _page, _playwright, _browser_mode, _active_profile_dir
     try:
-        if _browser:
+        if _browser_mode != "cdp" and _browser:
             _browser.close()
-        elif _context:
+        elif _browser_mode != "cdp" and _context:
             _context.close()
     except Exception:
         pass
@@ -68,9 +181,11 @@ def _is_recoverable_browser_error(exc: Exception) -> bool:
     )
 
 
-def _run_with_browser_recovery(action_fn):
+def _run_with_browser_recovery(action_fn, *, allow_dashboard=False):
     """Runs ``action_fn(page)`` and recovers once if the browser target crashed or closed."""
     page = _ensure_browser()
+    if not allow_dashboard and is_dashboard_url(page.url):
+        raise RuntimeError("The dashboard is protected. Open a website before using browser work tools.")
     try:
         return action_fn(page)
     except Exception as exc:
@@ -78,6 +193,8 @@ def _run_with_browser_recovery(action_fn):
             raise
         _reset_browser_state()
         fresh_page = _ensure_browser()
+        if not allow_dashboard and is_dashboard_url(fresh_page.url):
+            raise RuntimeError("The dashboard is protected. Open a website before using browser work tools.")
         return action_fn(fresh_page)
 
 
@@ -88,35 +205,42 @@ def _ensure_browser(prefer_brave: bool = True) -> Any:
     """
     global _browser, _context, _page, _playwright, _browser_mode, _active_profile_dir
 
+    if _page is not None and _browser_mode in {"ephemeral", "persistent_profile"} and not _separate_browser_allowed():
+        _reset_browser_state()
     if _page is not None:
         try:
             if not _page.is_closed():
                 _page.evaluate("1")
+                if _browser_mode == "cdp":
+                    _focus_visible_browser()
+                    _context, _page = _select_existing_page(_browser.contexts, _page, require_focus=True)
                 return _page
         except Exception:
             pass
         _reset_browser_state()
 
-    from playwright.sync_api import sync_playwright
-
-    if _playwright is None:
-        _playwright = sync_playwright().start()
-
     # 1. Attach to an already-open Chrome/Brave debug session if port 9222 is listening
     cdp_port = int(os.getenv("TARS_BROWSER_CDP_PORT", "9222"))
     try:
-        import socket
         with socket.create_connection(("127.0.0.1", cdp_port), timeout=0.15):
+            from playwright.sync_api import sync_playwright
+            if _playwright is None:
+                _playwright = sync_playwright().start()
             _browser = _playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{cdp_port}")
             contexts = _browser.contexts
-            _context = contexts[0] if contexts else _browser.new_context()
-            pages = _context.pages
-            _page = pages[0] if pages else _context.new_page()
             _browser_mode = "cdp"
+            _focus_visible_browser()
+            _context, _page = _select_existing_page(contexts, require_focus=True)
             _active_profile_dir = None
             return _page
     except Exception:
-        pass
+        _reset_browser_state()
+
+    if not _separate_browser_allowed():
+        raise BrowserReuseRequired("The open browser has no usable DOM connection. Reuse its current tab with native desktop tools; do not open a separate browser or profile.")
+    from playwright.sync_api import sync_playwright
+    if _playwright is None:
+        _playwright = sync_playwright().start()
 
     brave_exe = find_brave_executable() if prefer_brave else None
     env_headless = os.getenv("TARS_BROWSER_HEADLESS")
@@ -195,15 +319,23 @@ def browser_navigate(url: str) -> Dict[str, Any]:
             clean_url = "https://" + clean_url
 
         def _nav(page):
-            page.goto(clean_url, timeout=30000, wait_until="domcontentloaded")
+            page = _navigate_site(page, clean_url)
             return {
                 "success": True,
                 "url": page.url,
+                "requested_url": clean_url,
+                "navigation_verified": True,
                 "title": page.title(),
                 "message": f"Successfully loaded {page.title()} ({page.url})."
             }
 
-        return _run_with_browser_recovery(_nav)
+        return _run_with_browser_recovery(_nav, allow_dashboard=True)
+    except BrowserReuseRequired:
+        try:
+            from tools.browser_session import navigate
+            return navigate(clean_url)
+        except Exception as exc:
+            return {"success": False, "error": str(exc), "requires_native_ui": True}
     except Exception as e:
         return {"success": False, "error": f"Failed to navigate to {url}: {str(e)}"}
 
@@ -225,17 +357,25 @@ def browser_search(query: str, engine: str = "google") -> Dict[str, Any]:
             target_url = f"https://www.google.com/search?q={encoded}"
 
         def _search(page):
-            page.goto(target_url, timeout=30000, wait_until="domcontentloaded")
+            page = _navigate_site(page, target_url)
             page.wait_for_timeout(1000)
             return {
                 "success": True,
                 "query": clean_q,
                 "engine": eng,
                 "url": page.url,
+                "requested_url": target_url,
+                "navigation_verified": True,
                 "title": page.title()
             }
 
-        return _run_with_browser_recovery(_search)
+        return _run_with_browser_recovery(_search, allow_dashboard=True)
+    except BrowserReuseRequired:
+        try:
+            from tools.browser_session import navigate
+            return {**navigate(target_url), "query": clean_q, "engine": eng}
+        except Exception as exc:
+            return {"success": False, "error": str(exc), "requires_native_ui": True}
     except Exception as e:
         return {"success": False, "error": f"Browser search failed: {str(e)}"}
 
@@ -264,7 +404,7 @@ def browser_click_first_result(intent_filter: Optional[str] = None) -> Dict[str,
                         title = candidate.get_attribute("title") or candidate.inner_text()
                         href = candidate.get_attribute("href")
                         if href and "/watch" in href:
-                            candidate.click()
+                            page = _same_tab_click(page, candidate)
                             page.wait_for_load_state("domcontentloaded", timeout=15000)
                             return {
                                 "success": True,
@@ -286,7 +426,7 @@ def browser_click_first_result(intent_filter: Optional[str] = None) -> Dict[str,
                     if yt_links.count() > 0:
                         first_yt = yt_links.first
                         title = first_yt.inner_text() or "YouTube Link"
-                        first_yt.click()
+                        page = _same_tab_click(page, first_yt)
                         page.wait_for_load_state("domcontentloaded", timeout=15000)
                         return {
                             "success": True,
@@ -301,7 +441,7 @@ def browser_click_first_result(intent_filter: Optional[str] = None) -> Dict[str,
                 if count > 0:
                     first_result = organic_headings.first
                     title = first_result.inner_text()
-                    first_result.click()
+                    page = _same_tab_click(page, first_result)
                     page.wait_for_load_state("domcontentloaded", timeout=15000)
                     return {
                         "success": True,
@@ -315,7 +455,7 @@ def browser_click_first_result(intent_filter: Optional[str] = None) -> Dict[str,
             if links.count() > 0:
                 link = links.first
                 title = link.inner_text()
-                link.click()
+                page = _same_tab_click(page, link)
                 page.wait_for_load_state("domcontentloaded", timeout=10000)
                 return {
                     "success": True,
@@ -365,7 +505,7 @@ def browser_click_element(selector: str, index: int = 0) -> Dict[str, Any]:
     try:
         def _click_el(page):
             loc = page.locator(selector).nth(index)
-            loc.click(timeout=10000)
+            page = _same_tab_click(page, loc)
             page.wait_for_load_state("domcontentloaded", timeout=15000)
             return {"success": True, "url": page.url, "title": page.title()}
 
@@ -392,6 +532,12 @@ def browser_extract_text(selector: Optional[str] = None) -> Dict[str, Any]:
             }
 
         return _run_with_browser_recovery(_extract)
+    except BrowserReuseRequired:
+        try:
+            from tools.browser_session import read_page
+            return read_page(selector)
+        except Exception as exc:
+            return {"success": False, "error": str(exc), "requires_native_ui": True}
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -400,18 +546,20 @@ def connect_brave(port: int = 9222) -> Dict[str, Any]:
     """
     Attaches to an existing running Brave instance launched with --remote-debugging-port=9222.
     """
-    global _browser, _context, _page, _playwright
+    global _browser, _context, _page, _playwright, _browser_mode, _active_profile_dir
     try:
         from playwright.sync_api import sync_playwright
         if _playwright is None:
             _playwright = sync_playwright().start()
         _browser = _playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
         contexts = _browser.contexts
-        _context = contexts[0] if contexts else _browser.new_context()
-        pages = _context.pages
-        _page = pages[0] if pages else _context.new_page()
+        _browser_mode = "cdp"
+        _focus_visible_browser()
+        _context, _page = _select_existing_page(contexts, _page, require_focus=True)
+        _active_profile_dir = None
         return {"success": True, "url": _page.url, "title": _page.title()}
     except Exception as e:
+        _reset_browser_state()
         return {"success": False, "error": f"Failed to connect to Brave on port {port}: {str(e)}"}
 
 
@@ -421,15 +569,7 @@ def browser_close() -> Dict[str, Any]:
     """
     global _browser, _context, _page, _playwright, _browser_mode, _active_profile_dir
     try:
-        if _browser:
-            _browser.close()
-        elif _context:
-            _context.close()
-        if _playwright:
-            _playwright.stop()
-        _browser = _context = _page = _playwright = None
-        _browser_mode = "disconnected"
-        _active_profile_dir = None
+        _reset_browser_state()
         return {"success": True, "message": "Browser session closed."}
     except Exception as e:
         return {"success": False, "error": str(e)}
@@ -449,6 +589,8 @@ def get_browser_session_status() -> Dict[str, Any]:
         "profile_dir": _active_profile_dir,
         "brave_executable": find_brave_executable(),
         "open_tabs": tabs_open,
+        "session_policy": "reuse_visible",
+        "separate_browser_allowed": _separate_browser_allowed(),
     }
 
 
@@ -532,7 +674,7 @@ def browser_get_tabs() -> Dict[str, Any]:
                     tabs.append({"index": idx, "title": p.title(), "url": p.url, "active": p == _page})
             return {"success": True, "count": len(tabs), "tabs": tabs}
 
-        return _run_with_browser_recovery(_get_tabs)
+        return _run_with_browser_recovery(_get_tabs, allow_dashboard=True)
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -550,7 +692,7 @@ def browser_switch_tab(index: int = 0) -> Dict[str, Any]:
             _page.bring_to_front()
             return {"success": True, "index": index, "title": _page.title(), "url": _page.url}
 
-        return _run_with_browser_recovery(_switch)
+        return _run_with_browser_recovery(_switch, allow_dashboard=True)
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -561,9 +703,8 @@ atexit.register(browser_close)
 
 def web_search(query: str, max_results: int = 5) -> Dict[str, Any]:
     """
-    Backend (headless) web search. Uses a headless browser to load Google
-    results and extracts readable text for the LLM to synthesize an answer.
-    No visible browser window is opened.
+    Searches and reads results in the search website's dedicated tab.
+    Does not silently launch a separate automation browser.
     """
     try:
         clean_q = (query or "").strip()
@@ -574,7 +715,7 @@ def web_search(query: str, max_results: int = 5) -> Dict[str, Any]:
         url = f"https://www.google.com/search?q={encoded}&num=8&hl=en"
 
         def _web_search(page):
-            page.goto(url, timeout=30000, wait_until="domcontentloaded")
+            page = _navigate_site(page, url)
             page.wait_for_timeout(1500)
             try:
                 text = page.inner_text("body")
@@ -591,12 +732,24 @@ def web_search(query: str, max_results: int = 5) -> Dict[str, Any]:
                 "success": True,
                 "query": clean_q,
                 "url": page.url,
+                "requested_url": url,
+                "navigation_verified": True,
                 "title": title,
                 "text": text,
                 "message": f"Searched for '{clean_q}'; extracted page text for synthesis.",
             }
 
-        return _run_with_browser_recovery(_web_search)
+        return _run_with_browser_recovery(_web_search, allow_dashboard=True)
+    except BrowserReuseRequired:
+        try:
+            from tools.browser_session import navigate, read_page
+            navigation = navigate(url)
+            if not navigation.get("navigation_verified"):
+                return {"success": False, "navigation_submitted": True,
+                        "error": "Search navigation was requested in its website tab; use browser_extract_text once the page has loaded."}
+            return {**read_page(), "query": clean_q}
+        except Exception as exc:
+            return {"success": False, "error": str(exc), "requires_native_ui": True}
     except Exception as exc:
         return {"success": False, "error": f"Web search failed: {exc}"}
 

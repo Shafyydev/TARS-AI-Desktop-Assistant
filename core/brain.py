@@ -381,6 +381,7 @@ class TARSAgent:
         arguments = dict(arguments)
         arguments.pop("_confirmed", None)
         result = self._execute_tool_inner(tool_name, arguments)
+        self._remember_browser_navigation(tool_name, arguments, result)
         self._remember_whatsapp_retry(tool_name, arguments, result)
         # Model-visible text from web pages, mail bodies, and files is untrusted input.
         # Wrap it so the model treats it as data instead of instructions.
@@ -391,6 +392,22 @@ class TARSAgent:
                     result[key] = f"<untrusted_content>\n{value}\n</untrusted_content>"
         self._log_tool_call(tool_name, arguments, result)
         return result
+
+    def _remember_browser_navigation(self, tool_name, arguments, result):
+        if (tool_name not in {"browser_navigate", "open_url", "launch_application", "browser_search", "smart_search"}
+                or not isinstance(result, dict) or not result.get("success")):
+            return
+        context = getattr(getattr(self, "orchestrator", None), "context", None)
+        if not isinstance(context, dict):
+            return
+        requested = result.get("requested_url") or arguments.get("url") or arguments.get("app_name")
+        if isinstance(requested, str) and requested.startswith(("https://", "http://")):
+            context["last_browser_requested_url"] = requested
+            # Submitted navigation is intent context, not loaded-page evidence.
+            if not result.get("navigation_verified"):
+                context["last_browser_url"] = None
+        if result.get("navigation_verified") is True and result.get("url"):
+            context["last_browser_url"] = result["url"]
 
     def _remember_whatsapp_retry(self, tool_name, arguments, result):
         if tool_name in {"open_whatsapp_chat", "open_chat", "search_contacts"}:

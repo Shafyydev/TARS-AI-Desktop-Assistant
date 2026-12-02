@@ -65,6 +65,9 @@ jobs:
           python -m unittest discover -s tests -p "test_household_recorder.py" -v
           python -m unittest discover -s tests -p "test_offline_personalized_verification.py" -v
           python -m unittest discover -s tests -p "test_whatsapp_send_recovery.py" -v
+          python -m unittest discover -s tests -p "test_browser_continuity.py" -v
+          python -m unittest discover -s tests -p "test_browser_site_tabs.py" -v
+          python -m unittest discover -s tests -p "test_stage2_desktop_browser.py" -v
 
       - name: MUSAN metadata-only validation (audio files NOT checked)
         run: |

@@ -642,8 +642,7 @@ def _homepage_for(site: str) -> Optional[str]:
 
 def smart_search(query: str, engine: str = "google") -> Dict[str, Any]:
     """
-    Searches for a query. If a browser is already active, focuses the search/URL bar
-    and runs the search in-place; otherwise launches a browser search.
+    Searches in a protected website tab in the existing browser window.
 
     A query that is only a site name ("search YouTube") opens that site's home
     page instead of searching for the site's own name.
@@ -670,12 +669,13 @@ def smart_search(query: str, engine: str = "google") -> Dict[str, Any]:
     if not clean_q or clean_q.lower() in SITE_HOMEPAGES:
         site = clean_q.lower() or engine.lower()
         url = _homepage_for(site) or f"https://www.{site}.com"
-        opened = browser_tools.open_url(url)
+        opened = browser_tools.open_url(url, new_tab=wants_new_tab)
         return {
+            **(opened if isinstance(opened, dict) else {}),
             "success": opened.get("success", False) if isinstance(opened, dict) else False,
             "query": clean_q,
             "engine": engine,
-            "url": url,
+            "requested_url": url,
             "message": (
                 opened.get("message")
                 or opened.get("error")
@@ -692,37 +692,16 @@ def smart_search(query: str, engine: str = "google") -> Dict[str, Any]:
             search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(clean_q)}"
         else:
             search_url = f"https://www.google.com/search?q={urllib.parse.quote_plus(clean_q)}"
-        if ctx["category"] == "browser":
-            gui.press_keys(["ctrl", "t"])
-            time.sleep(0.25)
-            opened = smart_type(search_url, target="address bar", press_enter=True)
-            if opened.get("success"):
-                return {
-                    "success": True,
-                    "query": clean_q,
-                    "engine": engine,
-                    "url": search_url,
-                    "message": f"Opened a new tab searching {engine.title()} for '{clean_q}'.",
-                    "method": "browser:new_tab",
-                }
-        return os_tools.launch_application(search_url)
+        return browser_tools.open_url(search_url, new_tab=True)
 
     if ctx["category"] == "browser":
-        # In an active browser: focus URL bar, type search URL, and press Enter
+        # Never type over the dashboard or an unrelated site's address bar.
         if engine == "youtube":
             search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(clean_q)}"
         else:
             search_url = f"https://www.google.com/search?q={urllib.parse.quote_plus(clean_q)}"
 
-        smart_type(search_url, target="address bar", press_enter=True)
-        return {
-            "success": True,
-            "query": clean_q,
-            "engine": engine,
-            "url": search_url,
-            "message": f"Searching for '{clean_q}' on {engine.title()} in active browser window.",
-            "method": "browser:in_place_search"
-        }
+        return {**browser_tools.open_url(search_url), "query": clean_q, "engine": engine}
     elif ctx["category"] == "explorer":
         # In File Explorer: focus search bar (Ctrl+E) and search
         gui.press_keys(["ctrl", "e"])
@@ -743,4 +722,4 @@ def smart_search(query: str, engine: str = "google") -> Dict[str, Any]:
         else:
             search_url = f"https://www.google.com/search?q={urllib.parse.quote_plus(clean_q)}"
 
-        return os_tools.launch_application(search_url)
+        return browser_tools.open_url(search_url)

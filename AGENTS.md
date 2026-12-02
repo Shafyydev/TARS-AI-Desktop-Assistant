@@ -13,3 +13,8 @@
   evidence. Keep the production evidence gate and manual fallback intact.
 - Update TARS_MASTER_CONTEXT.md with verified outcomes. A passing software test
   is not real-device, dataset, or production-readiness evidence.
+- Keep the dashboard in its own protected tab. Website navigation must reuse
+  the user's visible browser window, create one separate work tab per website,
+  and reuse that site's tab for follow-ups (GitHub profile -> repo -> pulls).
+  Do not silently create another browser, profile, or window. Never navigate
+  over the dashboard or another website's tab.

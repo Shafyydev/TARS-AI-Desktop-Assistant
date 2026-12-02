@@ -286,6 +286,7 @@ class TestPriority2And3Recovery(unittest.TestCase):
 
         calls = {"nav": 0, "extract": 0, "search": 0}
         stale_page = MagicMock()
+        stale_page.url = "https://example.com"
         fresh_page = MagicMock()
         fresh_page.url = "https://example.com"
         fresh_page.title.return_value = "Example Domain"
@@ -330,6 +331,7 @@ class TestPriority2And3Recovery(unittest.TestCase):
 
         stale_page.goto.side_effect = search_goto
         fresh_page.goto.side_effect = search_goto
+        stale_page.url = fresh_page.url = "https://www.google.com"
         with patch.object(ba, "_ensure_browser", side_effect=[stale_page, fresh_page]), \
              patch.object(ba, "_reset_browser_state") as rst3:
             srch_res = ba.browser_search("python unittest")
@@ -337,6 +339,7 @@ class TestPriority2And3Recovery(unittest.TestCase):
         self.assertEqual(rst3.call_count, 1)
 
         # Non-recoverable error must NOT trigger browser reset/retry
+        stale_page.url = "https://example.com"
         stale_page.goto.side_effect = ValueError("Malformed URL argument")
         with patch.object(ba, "_ensure_browser", return_value=stale_page), \
              patch.object(ba, "_reset_browser_state") as rst4:
