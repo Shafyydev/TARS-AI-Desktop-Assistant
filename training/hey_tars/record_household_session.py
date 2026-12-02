@@ -40,10 +40,12 @@ def check_audio(pcm):
         raise ValueError("The recording clipped. Speak more softly or move back and retry.")
 
 
-def save_clip(session_dir, speaker, session, number, pcm, conditions, device_name):
+def save_clip(session_dir, speaker, session, number, pcm, conditions, device_name, split="validation"):
     """Save reviewed audio exclusively, then append an explicit metadata row."""
     if speaker not in SPEAKERS or not re.fullmatch(r"session\d{3,}", session):
         raise ValueError("Invalid speaker or session ID.")
+    if split not in {"validation", "test"}:
+        raise ValueError("New recordings must be explicitly validation or test.")
     if session == "session001":
         raise ValueError("session001 is reserved for the existing training recordings.")
     if not 1 <= number <= SPEAKERS[speaker]:
@@ -64,7 +66,7 @@ def save_clip(session_dir, speaker, session, number, pcm, conditions, device_nam
                 raise ValueError("Unexpected metadata format; existing files were preserved.")
             rows = list(reader)
     session_id = f"{speaker}_{session}"
-    if any(r["session_id"] != session_id or r["split"] != "validation" for r in rows):
+    if any(r["session_id"] != session_id or r["split"] != split for r in rows):
         raise ValueError("Existing metadata belongs to another session or split.")
     if any(r["path"] == filename for r in rows):
         raise FileExistsError(f"Clip already registered: {filename}")
@@ -80,7 +82,7 @@ def save_clip(session_dir, speaker, session, number, pcm, conditions, device_nam
     for old in session_dir.glob("*.wav"):
         if hashlib.sha256(old.read_bytes()).hexdigest() == digest:
             raise ValueError("This exact recording is already saved. Record a fresh take.")
-    row = dict(zip(FIELDS, [filename, "positive", "validation", session_id, speaker,
+    row = dict(zip(FIELDS, [filename, "positive", split, session_id, speaker,
         "participant-permission-confirmed-in-recorder", "local:" + session_id,
         "human_recording", "human_recording", "true" if speaker == "s001" else "false",
         "target" if speaker == "s001" else "non_target_same_phrase", "Hey TARS",
@@ -100,7 +102,9 @@ def save_clip(session_dir, speaker, session, number, pcm, conditions, device_nam
     return destination
 
 
-def launch(collection_root, initial_speaker="s001"):
+def launch(collection_root, initial_speaker="s001", split="validation"):
+    if split not in {"validation", "test"}:
+        raise ValueError("Select validation or test before opening the recorder.")
     import tkinter as tk
     from tkinter import messagebox, ttk
     import pyaudio
@@ -111,11 +115,11 @@ def launch(collection_root, initial_speaker="s001"):
     window.geometry("650x500")
     frame = ttk.Frame(window, padding=20)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="Fresh validation recordings", font=("Segoe UI", 17)).pack(anchor="w")
+    ttk.Label(frame, text="Fresh validation recordings" if split == "validation" else "Separate final-test recordings", font=("Segoe UI", 17)).pack(anchor="w")
     ttk.Label(frame, text="Say ‘Hey TARS’ once per clip. Record → Listen → Save.\n"
               "Start a new session in a fresh recording sitting.").pack(anchor="w", pady=10)
     speaker = tk.StringVar(value=initial_speaker)
-    session = tk.StringVar(value="session002")
+    session = tk.StringVar(value="session002" if split == "validation" else "session003")
     conditions = tk.StringVar(value="")
     agreed = tk.BooleanVar(value=False)
     status = tk.StringVar(value="Ready. Nothing is recording.")
@@ -216,7 +220,7 @@ def launch(collection_root, initial_speaker="s001"):
             return
         try:
             destination = save_clip(state["session_dir"], speaker.get(), session.get(), state["number"],
-                                    state["pcm"], state["conditions"], state["device"])
+                                    state["pcm"], state["conditions"], state["device"], split=split)
         except Exception as exc:
             messagebox.showerror("Unable to save", str(exc))
             return
@@ -269,5 +273,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collection-root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--speaker", choices=list(SPEAKERS), default="s001", help="Speaker initially selected in the window.")
+    parser.add_argument("--split", choices=["validation", "test"], default="validation", help="Choose final test only for a separate fresh sitting; never reuse validation recordings.")
     args = parser.parse_args()
-    launch(args.collection_root, args.speaker)
+    launch(args.collection_root, args.speaker, args.split)

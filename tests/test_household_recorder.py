@@ -18,6 +18,17 @@ def tone(frequency=300):
 
 
 class HouseholdRecorderTests(unittest.TestCase):
+    def test_explicit_final_test_split_is_preserved_and_cannot_mix_with_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / "s002_session003"
+            save_clip(folder, "s002", "session003", 1, tone(), "quiet", "test device", split="test")
+            with (folder / "metadata.csv").open(newline="", encoding="utf-8") as handle:
+                row = next(csv.DictReader(handle))
+            self.assertEqual(row["split"], "test")
+            with self.assertRaises(ValueError):
+                save_clip(folder, "s002", "session003", 2, tone(400), "quiet", "test", split="validation")
+            self.assertEqual(len(list(folder.glob("*.wav"))), 1)
+
     def test_saves_wav_and_explicit_non_target_metadata(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp) / "s002_session002"
