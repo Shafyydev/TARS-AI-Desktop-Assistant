@@ -144,6 +144,12 @@ def smart_click(target: str) -> Dict[str, Any]:
     ctx = get_active_window_context()
     cat = ctx["category"]
 
+    if any(kw in clean_target for kw in ["first result", "first search result", "top result", "first video", "first link", "1st result", "first item", "top link"]):
+        if "video" in clean_target:
+            return browser.browser_click_first_result(intent_filter="youtube_video")
+        if cat == "browser":
+            return browser.browser_click_first_result()
+
     # Spotify-specific controls (desktop app)
     if "spotify" in (ctx.get("title") or "").lower():
         if any(kw in clean_target for kw in ["search", "find"]):
@@ -174,17 +180,6 @@ def smart_click(target: str) -> Dict[str, Any]:
             # Universal fallback: Alt+D focuses address/search in Chrome, Brave, Edge, Firefox, and Explorer
             gui.press_keys(["alt", "d"])
             return {"success": True, "message": "Focused active address/search bar.", "method": "hotkey:alt+d"}
-
-    # 3. First Search Result / First Video / First Link
-    if any(kw in clean_target for kw in ["first result", "top result", "first video", "first link", "1st result", "first item", "top link"]):
-        if cat == "browser":
-            # Try Playwright DOM click first if active
-            res = browser.browser_click_first_result()
-            if res.get("success"):
-                return res
-            # Fallback for desktop browser: hit Enter on the focused result
-            gui.press_keys(["enter"])
-            return {"success": True, "message": "Activated first search result link.", "method": "keyboard:enter"}
 
     # 4. Tab Navigation & Browser Controls
     tab_controls = {

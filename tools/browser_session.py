@@ -5,7 +5,9 @@ All keystrokes require the chosen browser HWND to be foreground-verified.
 """
 import time
 import urllib.parse
+import math
 from tools.browser_tab_policy import site_key, is_dashboard_url
+from tools.youtube_controls import video_id, choose_video
 
 BROWSER_PROCESSES = {"brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "vivaldi.exe", "opera.exe"}
 _last_hwnd = None
@@ -254,3 +256,147 @@ def read_page(selector=None):
         raise RuntimeError("No readable text was exposed by the current browser page.")
     return {"success": True, "text": text, "url": _address(window), "title": window["title"],
             "hwnd": window["hwnd"], "method": "existing_browser:accessibility"}
+
+
+def _value(element):
+    try:
+        value = element.iface_value.CurrentValue
+        if isinstance(value, str) and value:
+            return value
+    except Exception:
+        pass
+    try:
+        value = element.legacy_properties().get("Value")
+        return value if isinstance(value, str) else None
+    except Exception:
+        return None
+
+
+def _visible_document(window):
+    documents = []
+    for doc in _uia_window(window).descendants(control_type="Document"):
+        try:
+            rect = doc.rectangle()
+            if doc.is_visible() and rect.width() > 0 and rect.height() > 0:
+                documents.append((rect.width() * rect.height(), doc))
+        except Exception:
+            continue
+    if not documents:
+        raise RuntimeError("YouTube has not exposed its page yet. Let it finish loading and retry.")
+    return max(documents, key=lambda e: e[0])[1]
+
+
+def _video_links(window):
+    document = _visible_document(window)
+    viewport = document.rectangle()
+    candidates = []
+    for link in document.descendants(control_type="Hyperlink")[:250]:
+        try:
+            url = _value(link)
+            if not video_id(url) or not link.is_visible() or not link.is_enabled():
+                continue
+            rect = link.rectangle()
+            visible = (rect.width() > 0 and rect.height() > 0 and rect.right > viewport.left
+                       and rect.left < viewport.right and rect.bottom > viewport.top and rect.top < viewport.bottom)
+            sponsored = False
+            parent = link.parent()
+            for _ in range(4):
+                if parent.element_info.control_type in {"Document", "Window"}:
+                    break
+                name = str(parent.element_info.name or "").strip().lower()
+                aid = str(parent.element_info.automation_id or "").lower()
+                if name in {"ad", "advertisement", "sponsored"} or "ad-slot" in aid or "promoted" in aid:
+                    sponsored = True
+                    break
+                parent = parent.parent()
+            candidates.append({"url": url, "title": str(link.element_info.name or "").strip(),
+                               "x": rect.left, "y": rect.top, "visible": visible,
+                               "sponsored": sponsored, "element": link})
+        except Exception:
+            continue
+    return candidates
+
+
+def _activate(window, element):
+    _assert_foreground(window)
+    try:
+        invoke = element.iface_invoke
+    except Exception:
+        invoke = None
+    if invoke is not None:
+        invoke.Invoke()
+    else:
+        element.click_input()
+
+
+def _player_state(window):
+    result = {"position": None, "pause": False, "play": None, "audio": False}
+    try:
+        player = _uia_window(window).child_window(auto_id="movie_player", control_type="Group").wrapper_object()
+        for slider in player.descendants(control_type="Slider"):
+            if str(slider.element_info.name).casefold() == "seek slider":
+                try:
+                    position = float(slider.iface_range_value.CurrentValue)
+                    if math.isfinite(position):
+                        result["position"] = position
+                except Exception:
+                    continue
+        for button in player.descendants(control_type="Button"):
+            name = str(button.element_info.name or "").casefold()
+            if name == "pause (k)":
+                result["pause"] = True
+            elif name == "play (k)":
+                result["play"] = button
+        result["audio"] = any(tab.is_selected() and "audio playing" in str(tab.element_info.name).lower()
+                              for tab in _browser_tabs(window))
+    except Exception:
+        pass
+    return result
+
+
+def click_first_video():
+    """Use verified native YouTube links when the visible browser has no DOM connection."""
+    window = focus_browser()
+    if not _reuse_site_tab(window, "https://www.youtube.com"):
+        raise RuntimeError("No existing YouTube tab could be verified. Open YouTube and retry.")
+    before = _address(window)
+    if site_key(before) != "youtube.com" or is_dashboard_url(before):
+        raise RuntimeError("The YouTube tab changed before selection. No video was clicked.")
+    selected = choose_video(_video_links(window), current_url=before)
+    if not selected:
+        raise RuntimeError("No visible regular YouTube video was found. Let the page load or scroll to the video list.")
+    if video_id(_value(selected["element"])) != video_id(selected["url"]):
+        raise RuntimeError("The video link changed before clicking. Please retry.")
+    if _address(window) != before:
+        raise RuntimeError("The browser page changed before selection. No video was clicked.")
+    _activate(window, selected["element"])
+    for _ in range(12):
+        time.sleep(.2)
+        _assert_foreground(window)
+        observed = _address(window)
+        if video_id(observed) == video_id(selected["url"]):
+            break
+    else:
+        raise RuntimeError("A video was clicked, but its destination could not be verified. Playback is unconfirmed.")
+    first_position, attempted_play, verified = None, False, False
+    for _ in range(12):
+        _assert_foreground(window)
+        if video_id(_address(window)) != video_id(selected["url"]):
+            raise RuntimeError("The YouTube page changed while checking playback.")
+        player = _player_state(window)
+        position = player["position"]
+        if first_position is None and position is not None:
+            first_position = position
+        advancing = position is not None and first_position is not None and position > first_position
+        if player["pause"] and (player["audio"] or advancing):
+            verified = True
+            break
+        if player["play"] is not None and not attempted_play:
+            _activate(window, player["play"])
+            attempted_play = True
+        time.sleep(.3)
+    return {"success": True, "url": observed, "clicked_title": selected["title"],
+            "navigation_verified": True, "playback_verified": verified, "hwnd": window["hwnd"],
+            "method": "existing_browser:youtube_accessibility",
+            "message": "Playing the first YouTube video." if verified else
+                       "Opened the first YouTube video; playback is not yet confirmed."}

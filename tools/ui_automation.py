@@ -72,6 +72,7 @@ def get_active_window() -> Dict[str, Any]:
                 "title": wrap.window_text(),
                 "class_name": wrap.class_name(),
                 "control_type": _control_attr(wrap, "control_type", "Window"),
+                "hwnd": wrap.handle,
             }
     except Exception:
         pass
@@ -86,7 +87,8 @@ def get_active_window() -> Dict[str, Any]:
                 "success": True,
                 "title": title or "Desktop",
                 "class_name": cls_name or "Unknown",
-                "control_type": "Window"
+                "control_type": "Window",
+                "hwnd": hwnd,
             }
     except Exception:
         pass
@@ -162,6 +164,10 @@ def get_ui_elements(window_title: Optional[str] = None, control_type: Optional[s
                 name = c.window_text()
                 ctype = _control_attr(c, "control_type", "")
                 auto_id = _control_attr(c, "automation_id", "")
+                if control_type and control_type.lower() not in ctype.lower():
+                    continue
+                if not c.is_visible():
+                    continue
                 if name and name.strip():
                     elems.append({
                         "name": name.strip(),

@@ -2,6 +2,7 @@
 import os
 import re
 import time
+import uuid
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 import pyautogui
@@ -33,8 +34,7 @@ def take_screenshot(filename: Optional[str] = None) -> Dict[str, Any]:
         screenshots_dir.mkdir(exist_ok=True)
 
         if not filename:
-            timestamp = int(time.time())
-            filename = f"tars_screen_{timestamp}.png"
+            filename = f"tars_screen_{time.time_ns()}_{uuid.uuid4().hex[:8]}.png"
 
         filepath = screenshots_dir / filename
         try:
@@ -294,10 +294,17 @@ def inspect_screen(
     )
     from tools.ui_automation import get_active_window, get_ui_elements
 
+    before_capture = get_active_window()
     shot = take_screenshot()
-    dims = get_screen_dimensions()
-    mpos = get_mouse_position()
     act = get_active_window()
+    try:
+        dims = get_screen_dimensions()
+    except Exception:
+        dims = {"width": shot.get("width", 0), "height": shot.get("height", 0)}
+    try:
+        mpos = get_mouse_position()
+    except Exception:
+        mpos = {"x": None, "y": None}
     active_win = (act.get("title") if isinstance(act, dict) and act.get("success") else None) or "Desktop"
 
     description = f"Active window: '{active_win}'. Screen resolution: {dims['width']}x{dims['height']}."
@@ -305,6 +312,11 @@ def inspect_screen(
 
     prepared = None
     image_error: Optional[str] = None
+    capture_changed = (isinstance(before_capture.get("hwnd"), int) and isinstance(act.get("hwnd"), int)
+                       and before_capture["hwnd"] != act["hwnd"])
+    if capture_changed:
+        shot_path = None
+        image_error = "The active window changed during screen capture. Request a fresh screen before acting."
     if shot.get("success") and shot_path:
         prepared, image_error = prepare_image_payload(shot_path)
 
@@ -330,14 +342,21 @@ def inspect_screen(
     vision_errors: List[str] = []
     capabilities_checked: List[Dict[str, Any]] = []
     visual_scene: Optional[Dict[str, Any]] = None
+    accessibility_used = False
+    accessibility_summary = ""
 
     def _enrich_with_uia(base_desc: str) -> str:
+        nonlocal accessibility_used, accessibility_summary
         try:
             ui_res = get_ui_elements()
             if isinstance(ui_res, dict) and ui_res.get("success") and ui_res.get("elements"):
-                labels = [e["name"] for e in ui_res["elements"][:10] if e.get("name")]
+                elements = ui_res["elements"]
+                preferred = [e for e in elements if e.get("type") in {"Text", "Hyperlink", "Document"}]
+                labels = list(dict.fromkeys(e["name"] for e in preferred + elements if e.get("name")))[:18]
                 if labels:
-                    return f"{base_desc} Visible controls: {', '.join(labels)}."
+                    accessibility_used = True
+                    accessibility_summary = ', '.join(labels)[:1800]
+                    return f"{base_desc} Visible controls: {accessibility_summary}."
         except Exception:
             pass
         return base_desc
@@ -356,6 +375,8 @@ def inspect_screen(
             "description": enriched,
             "vision_used": False,
             "vision_mode": "attached_to_active_llm",
+            "reading_mode": "attached_to_active_llm",
+            "accessibility_used": accessibility_used,
             "vision_provider": None,
             "image": prepared.metadata_dict(),
         }
@@ -549,7 +570,9 @@ def inspect_screen(
 
     if not vision_done:
         description = _enrich_with_uia(description)
-        if vision_errors and "Visible controls" not in description:
+        if accessibility_used:
+            description = f"Visual analysis is unavailable. Active window: '{active_win}'. Visible controls: {accessibility_summary}."
+        elif vision_errors:
             description = f"{description} (Vision analysis unavailable: {vision_errors[0]})"
 
     res_payload: Dict[str, Any] = {
@@ -562,6 +585,10 @@ def inspect_screen(
         "vision_used": vision_done,
         "vision_provider": vision_used_provider,
         "capabilities_checked": capabilities_checked,
+        "reading_mode": "vision" if vision_done else "accessibility_only" if accessibility_used else "capture_only",
+        "accessibility_used": accessibility_used,
+        "accessibility_summary": accessibility_summary,
+        "capture_context_changed": capture_changed,
     }
     if vision_usage:
         res_payload["usage"] = vision_usage
@@ -591,16 +618,21 @@ def describe_screen(
     """
     res = inspect_screen(question=question, structured=structured, vision_provider=vision_provider)
     out: Dict[str, Any] = {
-        "success": res.get("success", True),
+        "success": bool(res.get("vision_used") or res.get("accessibility_used")
+                        or res.get("vision_mode") == "attached_to_active_llm"),
         "description": res.get("description", "Screen captured."),
         "screenshot_path": res.get("screenshot_path"),
         "active_window": res.get("active_window"),
         "vision_used": res.get("vision_used", False),
         "vision_provider": res.get("vision_provider"),
     }
-    for extra_key in ("visual_scene", "usage", "estimated_cost_usd", "latency_ms", "image", "vision_mode", "error"):
+    for extra_key in ("visual_scene", "usage", "estimated_cost_usd", "latency_ms", "image", "vision_mode", "error",
+                      "vision_errors", "reading_mode", "accessibility_used", "capture_context_changed"):
         if extra_key in res:
             out[extra_key] = res[extra_key]
+    if not out["success"]:
+        out["error"] = (res.get("error") or next(iter(res.get("vision_errors") or []), None)
+                        or "I captured the screen but could not read its contents reliably.")
     return out
 
 
