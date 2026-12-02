@@ -157,9 +157,12 @@ class TestTARS(unittest.TestCase):
         self.assertEqual(res_enter["steps"][0]["tool"], "press_keys")
 
         # New tab
-        res_tab = self.agent.run_agent_loop("new tab")
+        new_tab = MagicMock(return_value={"success": True, "message": "Opened a new tab."})
+        with patch.dict(self.agent.tool_registry, {"smart_click": new_tab}):
+            res_tab = self.agent.run_agent_loop("new tab")
         self.assertTrue(res_tab["success"])
-        self.assertEqual(res_tab["steps"][0]["tool"], "press_keys")
+        self.assertEqual(res_tab["steps"][0]["tool"], "smart_click")
+        new_tab.assert_called_once_with(target="new tab")
 
         # Maximize
         res_max = self.agent.run_agent_loop("maximize window")

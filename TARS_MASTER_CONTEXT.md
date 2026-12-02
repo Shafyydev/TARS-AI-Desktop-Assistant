@@ -2442,3 +2442,35 @@ interfaces now consumed by screen tools. Updated that fixture to represent a
 visible HWND-backed wrapper; the exact failing test passed locally. Production
 screen code and visibility checks were retained. Full Windows CI needs a fresh
 run; no overall CI success or new live-device acceptance is claimed.
+
+## 50. Open-new-tab voice routing (2026-12-02)
+
+The user's real log showed "Open New Tab" reaching launch_application with the
+app name "new tab", then failing the process/window check. The deterministic tab
+pattern accepted "new tab" and "open tab" but omitted "open new tab". The COM
+threading warning in that log did not explain this explicit routing mismatch.
+
+The tab route now accepts open/create with optional "a" and "new", plus the
+existing "new tab" and spoken "tap" variant. It calls smart_click's browser-tab
+path rather than generic app launch or an unscoped foreground shortcut. Native
+open_new_tab focuses the verified existing browser, records current tab IDs,
+checks foreground before Ctrl+T and confirms a newly selected tab. It never
+navigates an existing tab or launches another browser. No browser/focus/shortcut
+or tab-confirmation failure can produce a successful reply. The fallback app
+launcher also recognises the exact "new tab" target and delegates to that path,
+so a model/tool call cannot spawn a process with that name. Success replies are
+brief: "Opened a new tab."
+
+Verification: eight new fully mocked routing/browser regressions passed, covering
+the exact logged phrase and six variants, failure propagation, terminal-foreground
+delegation, launcher fallback, missing browser, wrong focus, dashboard/site-tab
+preservation and an ineffective shortcut. The existing interaction/tab tests were
+updated for the verified browser path. Combined local browser/interaction/YouTube
+checks passed 125 tests, and eight existing fast-path checks passed separately.
+Syntax and scoped whitespace checks passed. No live desktop input or microphone
+test was performed; restart TARS for interactive acceptance. An older broad GUI
+test's new-tab segment now mocks the browser action and expects smart_click,
+preventing that segment from opening a real tab during automated checks.
+
+Private recordings, dirty training/metadata edits, production evidence gate,
+Hey TARS settings and manual fallback are preserved. No wake readiness claim.

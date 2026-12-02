@@ -53,9 +53,11 @@ class TestInteractionTools(unittest.TestCase):
     @patch("tools.interaction_tools.gui.press_keys")
     def test_smart_click_tab_shortcuts(self, mock_keys):
         mock_keys.return_value = {"success": True}
-        res = it.smart_click("new tab")
-        self.assertTrue(res["success"])
-        mock_keys.assert_called_with(["ctrl", "t"])
+        with patch("tools.interaction_tools.browser_tools.open_new_tab", return_value={"success": True}) as new_tab:
+            res = it.smart_click("new tab")
+            self.assertTrue(res["success"])
+        new_tab.assert_called_once_with()
+        mock_keys.assert_not_called()
 
         res2 = it.smart_click("close tab")
         self.assertTrue(res2["success"])

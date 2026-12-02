@@ -98,6 +98,22 @@ class NativeSiteTabsTests(unittest.TestCase):
         self.assertEqual(len(self.urls), 2)
         self.assertEqual(self.urls[0], DASHBOARD)
 
+    def test_blank_new_tab_preserves_dashboard_and_website_tabs(self):
+        native.navigate(REPO)
+        self.active = 0
+        result = native.open_new_tab()
+        self.assertTrue(result["tab_opened_verified"])
+        self.assertEqual(result["hwnd"], 7)
+        self.assertEqual(self.urls, [DASHBOARD, REPO, "about:blank"])
+        self.assertEqual(self.active, 2)
+        self.assertEqual(result["message"], "Opened a new tab.")
+
+    def test_blank_tab_shortcut_without_new_tab_is_not_success(self):
+        with patch("tools.gui_tools.press_keys", return_value={"success": True}):
+            with self.assertRaisesRegex(RuntimeError, "separate website tab"):
+                native.open_new_tab()
+        self.assertEqual(self.urls, [DASHBOARD])
+
     def test_moved_or_repurposed_tab_not_trusted_from_registry(self):
         native.navigate(REPO)
         self.urls[1] = "https://example.com"
@@ -128,6 +144,67 @@ class NativeSiteTabsTests(unittest.TestCase):
                 native.navigate(REPO)
         self.assertNotIn(call(["ctrl", "l"]), keys.call_args_list)
         self.assertEqual(self.urls, [DASHBOARD])
+
+
+class NewTabCommandTests(unittest.TestCase):
+    def agent(self, result):
+        from core.brain import TARSAgent
+        agent = MagicMock()
+        agent.orchestrator.context = {}
+        agent.execute_tool.return_value = result
+        agent._reply.side_effect = TARSAgent._reply
+        return agent
+
+    def test_spoken_new_tab_variants_never_launch_an_application(self):
+        for phrase in ("Open New Tab", "open a new tab", "new tab", "open tab", "create a new tab",
+                       "Please open a new tab.", "Open new tap"):
+            with self.subTest(phrase=phrase):
+                agent = self.agent({"success": True, "message": "Opened a new tab."})
+                result = fast_paths.execute_fast_path(agent, phrase)
+                self.assertTrue(result["success"])
+                self.assertEqual(result["response"], "Opened a new tab.")
+                agent.execute_tool.assert_called_once_with("smart_click", {"target": "new tab"})
+
+    def test_unverified_new_tab_failure_reaches_voice_reply(self):
+        agent = self.agent({"success": False, "error": "Could not verify the new tab."})
+        result = fast_paths.execute_fast_path(agent, "open new tab")
+        self.assertFalse(result["success"])
+        self.assertEqual(result["response"], "Could not verify the new tab.")
+
+    def test_smart_click_uses_browser_path_even_when_terminal_is_foreground(self):
+        from tools import interaction_tools, browser_tools
+        with patch.object(browser_tools, "open_new_tab", return_value={"success": True}) as new_tab, \
+                patch.object(interaction_tools, "get_active_window_context") as context, \
+                patch("tools.gui_tools.press_keys") as keys:
+            self.assertTrue(interaction_tools.smart_click("new tab")["success"])
+        new_tab.assert_called_once_with()
+        context.assert_not_called()
+        keys.assert_not_called()
+
+    def test_launcher_new_tab_fallback_never_starts_a_process(self):
+        from tools import os_tools, browser_tools
+        with patch.object(browser_tools, "open_new_tab", return_value={"success": True}) as new_tab, \
+                patch.object(os_tools, "_spawn_launch_process") as spawn:
+            self.assertTrue(os_tools.launch_application("new tab")["success"])
+        new_tab.assert_called_once_with()
+        spawn.assert_not_called()
+
+    def test_no_existing_browser_returns_failure_without_keys(self):
+        from tools import browser_tools
+        with patch.object(native, "focus_browser", side_effect=RuntimeError("No visible browser")), \
+                patch("tools.gui_tools.press_keys") as keys:
+            result = browser_tools.open_new_tab()
+        self.assertFalse(result["success"])
+        keys.assert_not_called()
+
+    def test_wrong_foreground_prevents_new_tab_shortcut(self):
+        from tools import browser_tools
+        with patch.object(native, "focus_browser", return_value={"hwnd": 7}), \
+                patch.object(native, "_browser_tabs", return_value=[]), \
+                patch.object(native, "_assert_foreground", side_effect=RuntimeError("not foreground")), \
+                patch("tools.gui_tools.press_keys") as keys:
+            self.assertFalse(browser_tools.open_new_tab()["success"])
+        keys.assert_not_called()
 
 
 class ConnectedSiteTabsTests(unittest.TestCase):

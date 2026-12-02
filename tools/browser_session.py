@@ -174,6 +174,20 @@ def _reuse_site_tab(window, url):
     return False
 
 
+def open_new_tab():
+    """Open and verify a tab in the existing browser without navigating any tab."""
+    from tools import gui_tools
+    window = focus_browser()
+    previous_ids = {_tab_id(tab) for tab in _browser_tabs(window)}
+    _assert_foreground(window)
+    result = gui_tools.press_keys(["ctrl", "t"])
+    if not result.get("success"):
+        raise RuntimeError(result.get("error") or "Could not open a new browser tab.")
+    _confirm_new_tab(window, previous_ids)
+    return {"success": True, "hwnd": window["hwnd"], "tab_opened_verified": True,
+            "method": "existing_browser:new_tab", "message": "Opened a new tab."}
+
+
 def navigate(url, new_tab=False):
     from tools import gui_tools
     from tools.interaction_tools import copy_to_clipboard
