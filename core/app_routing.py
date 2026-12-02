@@ -3,6 +3,7 @@ import re
 from urllib.parse import urlsplit
 
 from tools import interaction_tools
+from tools.browser_tab_policy import is_new_tab_url, site_key, site_label
 from tools.os_tools import COMMON_APPS
 
 
@@ -20,6 +21,28 @@ _SITE_ALIASES = {"aws": "https://aws.amazon.com/", "amazon web services": "https
 
 def current_workspace():
     return interaction_tools.get_active_workspace()
+
+
+def answer_site_question(text):
+    """Answer a simple current-site question using browser state alone."""
+    match = re.fullmatch(r"(?:so\s+)?(?:is\s+(?:this|it)|it's|it is|(?:am i|are we)\s+(?:on|in))\s+(.+)", text)
+    if not match:
+        return None
+    target = match.group(1).removesuffix(" website").removesuffix(" site")
+    expected = _SITE_ALIASES.get(target) or interaction_tools.SITE_HOMEPAGES.get(target)
+    if not expected and re.fullmatch(r"(?:www\.)?[a-z0-9.-]+\.[a-z]{2,}", target):
+        expected = target
+    if not expected:
+        return None
+    workspace = current_workspace()
+    current = workspace.get("url") if workspace.get("kind") == "browser" else None
+    if is_new_tab_url(current):
+        return "You're on a new tab."
+    if site_key(current) == site_key(expected) and current:
+        return f"Yes, you're on {site_label(expected)}."
+    if site_label(current):
+        return f"You're on {site_label(current)}."
+    return "I couldn't verify the current website."
 
 
 def scoped_whatsapp_follow_up(text, workspace):

@@ -116,10 +116,12 @@ _SMALL_TALK_STATIC: Tuple[Tuple[re.Pattern[str], str], ...] = (
     ),
 )
 
+_NEW_TAB_COMMAND = re.compile(r"^(?:(?:open|create)\s+(?:a\s+)?(?:new\s+)?|new\s+)(?:tab|tap)$")
+
+
 _TAB_AND_MOUSE_TABLE: Tuple[Tuple[re.Pattern[str], str, Dict[str, Any], str], ...] = (
     # Browser tabs
     (re.compile(r"^(?:close|shut|exit)\s+(?:this\s+|the\s+)?(?:tab|tap)$"), "press_keys", {"keys": ["ctrl", "w"]}, "Closed tab."),
-    (re.compile(r"^(?:(?:open|create)\s+(?:a\s+)?(?:new\s+)?|new\s+)(?:tab|tap)$"), "smart_click", {"target": "new tab"}, "Opened a new tab."),
     (re.compile(r"^(?:next|switch|cycle)\s+(?:tab|tap)$"), "press_keys", {"keys": ["ctrl", "tab"]}, "Switched to next tab."),
     (re.compile(r"^(?:prev|previous|last|back)\s+(?:tab|tap)$"), "press_keys", {"keys": ["ctrl", "shift", "tab"]}, "Switched to previous tab."),
     (re.compile(r"^(?:reopen|restore|undo)\s+(?:tab|tap)$"), "press_keys", {"keys": ["ctrl", "shift", "t"]}, "Restored tab."),
@@ -1085,6 +1087,11 @@ def _match_github_navigation(agent: Any, p_clean: str) -> Optional[Dict[str, Any
 def execute_fast_path(agent: Any, prompt: str) -> Optional[Dict[str, Any]]:
     """Evaluates zero-cost local fast paths in deterministic priority order."""
     p_clean = normalize_fast_path_prompt(prompt)
+    if _NEW_TAB_COMMAND.fullmatch(p_clean):
+        return exec_tool_step(agent, "smart_click", {"target": "new tab"}, "Opened a new tab.")
+    site_answer = app_routing.answer_site_question(p_clean)
+    if site_answer is not None:
+        return {"response": site_answer, "steps": [], "success": True}
     # Explicit GitHub follow-ups keep their existing repository context.
     hit = _match_github_navigation(agent, p_clean)
     if hit is not None:
