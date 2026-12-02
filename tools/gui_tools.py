@@ -916,7 +916,7 @@ def close_active_window(window_name: Optional[str] = None) -> Dict[str, Any]:
 
         named_site = window_name.strip().casefold().removeprefix("the ")
         named_site = named_site.removesuffix(" tab").removesuffix(" website").removesuffix(" site")
-        if named_site in SITE_HOMEPAGES:
+        if named_site in {"youtube", "github", "google", "gmail"}:
             from tools.browser_tools import close_site_tab
 
             return close_site_tab(SITE_HOMEPAGES[named_site])

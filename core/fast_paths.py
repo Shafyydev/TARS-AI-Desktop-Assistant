@@ -481,7 +481,8 @@ def _match_windows_display_telemetry(agent: Any, p_clean: str) -> Optional[Dict[
 
         site_name = re.sub(r"^the\s+", "", close_target or "")
         site_name = site_name.removesuffix(" tab").removesuffix(" website").removesuffix(" site")
-        site_url = SITE_HOMEPAGES.get(site_name) or app_routing._SITE_ALIASES.get(site_name)
+        site_url = ((SITE_HOMEPAGES.get(site_name) or app_routing._SITE_ALIASES.get(site_name))
+                    if site_name in {"youtube", "github", "google", "gmail", "aws", "amazon web services"} else None)
         if site_url:
             return exec_tool_step(agent, "close_site_tab", {"site": site_url},
                                   f"Closed {site_name} tab.", use_res_message_first=True)
