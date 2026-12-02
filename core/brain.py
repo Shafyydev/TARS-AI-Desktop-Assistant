@@ -249,6 +249,7 @@ class TARSAgent:
             # Web Automation & Free Knowledge
             "open_url": tools.open_url,
             "close_site_tab": tools.close_site_tab,
+            "switch_site_tab": tools.switch_site_tab,
             "search_files": tools.search_files,
             "navigate_to_path": tools.navigate_to_path,
             "read_file": tools.read_file,
@@ -395,6 +396,13 @@ class TARSAgent:
         return result
 
     def _remember_browser_navigation(self, tool_name, arguments, result):
+        if (tool_name == "switch_site_tab" and isinstance(result, dict)
+                and result.get("success") and result.get("tab_selection_verified") and result.get("url")):
+            context = getattr(getattr(self, "orchestrator", None), "context", None)
+            if isinstance(context, dict):
+                context["last_browser_url"] = result["url"]
+                context["last_browser_requested_url"] = result["url"]
+            return
         if (tool_name not in {"browser_navigate", "open_url", "launch_application", "browser_search", "smart_search"}
                 or not isinstance(result, dict) or not result.get("success")):
             return

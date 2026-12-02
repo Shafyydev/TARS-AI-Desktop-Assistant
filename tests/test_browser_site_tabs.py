@@ -98,6 +98,51 @@ class NativeSiteTabsTests(unittest.TestCase):
         self.assertEqual(len(self.urls), 2)
         self.assertEqual(self.urls[0], DASHBOARD)
 
+    def test_open_creates_a_new_youtube_tab_and_go_to_switches_without_reload(self):
+        native.navigate("https://youtube.com/watch?v=abc", new_tab=True)
+        native.navigate(REPO)
+        with patch("tools.gui_tools.press_keys") as keys:
+            result = native.switch_site_tab("https://youtube.com")
+        self.assertTrue(result["tab_selection_verified"])
+        self.assertEqual(self.active, 1)
+        self.assertEqual(self.urls, [DASHBOARD, "https://youtube.com/watch?v=abc", REPO])
+        keys.assert_not_called()
+        native.navigate("https://youtube.com", new_tab=True)
+        self.assertEqual(self.urls, [DASHBOARD, "https://youtube.com/watch?v=abc", REPO, "https://youtube.com"])
+
+    def test_go_to_missing_site_restores_original_without_navigation(self):
+        native.navigate(REPO)
+        before = list(self.urls)
+        with patch("tools.gui_tools.press_keys") as keys:
+            with self.assertRaisesRegex(RuntimeError, "No open YouTube tab"):
+                native.switch_site_tab("https://youtube.com")
+        self.assertEqual(self.active, 1)
+        self.assertEqual(self.urls, before)
+        keys.assert_not_called()
+
+    def test_voice_open_and_go_to_have_distinct_tab_actions(self):
+        agent = MagicMock()
+        agent.execute_tool.return_value = {"success": True, "message": "Done."}
+        agent._reply.side_effect = lambda result, fallback: (result.get("message") or fallback, result["success"])
+        for command, expected_tool, expected_args in (
+            ("Open YouTube", "open_url", {"url": "https://www.youtube.com", "new_tab": True}),
+            ("Go to YouTube", "switch_site_tab", {"site": "https://www.youtube.com"}),
+            ("Open GitHub", "open_url", {"url": "https://github.com", "new_tab": True}),
+            ("Go to GitHub", "switch_site_tab", {"site": "https://github.com"}),
+        ):
+            agent.execute_tool.reset_mock()
+            fast_paths.execute_fast_path(agent, command)
+            agent.execute_tool.assert_called_once_with(expected_tool, expected_args)
+
+    def test_verified_switch_updates_follow_up_context(self):
+        from core.brain import TARSAgent
+        agent = TARSAgent.__new__(TARSAgent)
+        agent.orchestrator = SimpleNamespace(context={"last_browser_url": "https://youtube.com"})
+        agent._remember_browser_navigation("switch_site_tab", {"site": "https://github.com"},
+                                           {"success": True, "tab_selection_verified": True, "url": REPO})
+        self.assertEqual(agent.orchestrator.context["last_browser_url"], REPO)
+        self.assertEqual(agent.orchestrator.context["last_browser_requested_url"], REPO)
+
     def test_blank_new_tab_preserves_dashboard_and_website_tabs(self):
         native.navigate(REPO)
         self.active = 0
