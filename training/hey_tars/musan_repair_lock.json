@@ -1,0 +1,19 @@
+{
+  "repository": "FluidInference/musan",
+  "revision": "3edcfdf89b56dbe6a395ff29f9c29489e03d1321",
+  "scope": "Three source-verified repair copies; do not overwrite original audio or metadata.",
+  "files": {
+    "noise/free-sound/noise-free-sound-0171.wav": {
+      "size_bytes": 148182,
+      "sha256": "fdc53e38e94b6eb0ae05db4c62402446b3bc76f145533e7f04f3a0586302ad5c"
+    },
+    "noise/free-sound/noise-free-sound-0278.wav": {
+      "size_bytes": 1203188,
+      "sha256": "3f99402f77c49f539c5f98adbfa3ae0390a2fa85a2c282e9b4829c26241d77bb"
+    },
+    "noise/free-sound/noise-free-sound-0633.wav": {
+      "size_bytes": 584768,
+      "sha256": "5c7608079ac35d1839a4b67bff4297e39eee1ee98511c5c5057ea5ab0fde949a"
+    }
+  }
+}

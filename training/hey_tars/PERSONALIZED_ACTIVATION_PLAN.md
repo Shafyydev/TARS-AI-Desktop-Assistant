@@ -154,8 +154,10 @@ still needed for combined evaluation. This module does not load a checkpoint, tu
 authenticate users, or connect to runtime. Tests use explicitly mocked vectors
 and are not evidence about actual household voice accuracy.
 
-SpeechBrain 0.5.14 imports on this machine. The reminder to collect twenty fresh validation
-clips each from s002 and s003 is set for 3 December 2026 at 17:00 Asia/Calcutta.
+SpeechBrain 0.5.14 imports on this machine. An earlier reminder was created for
+3 December at 17:00 Asia/Calcutta. The user's latest plan is to notify Codex when
+the family is available after 17:00 on 2 December; no microphone is started
+automatically and the existing reminder was not changed by this work.
 
 ## Pinned offline speaker diagnostic
 
@@ -202,6 +204,123 @@ The new adapter/diagnostic tests use synthetic buffers and mocked embeddings.
 They verify software contracts only. Actual local diagnostic results are recorded
 separately in TARS_MASTER_CONTEXT.md after a successful real-model run.
 
+## Prepared combined workflow (before household testing)
+
+The frozen experimental phrase baseline was recovered from GitHub Actions run
+46446431668, artifact 15392909770, source commit
+354e7945f33bcb0d7b4b04baaa59b7e81f1b4767. `phrase_model_lock.json` records that
+provenance, the classifier's observed SHA-256, the GitHub-declared archive digest,
+and the local openWakeWord 0.6.0 feature-model hashes. The archive digest is a
+server declaration; the local classifier/feature checksums are verified before
+loading. This is an experimental baseline, not an approved production model.
+
+`offline_phrase_scorer.py` explicitly loads this ONNX model, never Jarvis, and
+resets its buffers per clip. It replaces the library's random initial feature
+buffer with a deterministic silent warm-up, pads one second before and after,
+and includes the final partial 80 ms frame. This pipeline identity is recorded
+in the lock. Padded-clip peaks must not be treated as background events/hour.
+
+An actual combined score run completed on the 20 s001_session002 validation
+clips. At the unchanged reference phrase threshold of 0.5, only 8/20 clips
+passed the phrase stage. This is target-only validation evidence of a weak
+baseline. It is not general recall or a combined activation result. Repeated
+scoring of one clip after a different clip returned exactly the same phrase
+score. The report is private under `output/personalized/`; no thresholds have
+been selected or enabled, and no family validation results are invented.
+
+New tools:
+
+- `prepare_household_session.py`: checks a complete 20-clip recorder session,
+  WAV/CSV agreement, roles, explicit split and training overlap; writes a new
+  manifest and checksums without modifying recordings or CSV. Existing evidence
+  cannot be overwritten. Use `--split test` only for separately recorded test
+  sessions and repeat `--reserved-manifest` for calibration manifests.
+- `personalized_evaluation.py score`: validates manifests, enrolls s001 train
+  only, and collects actual phrase/speaker score pairs for validation or test.
+  It records model identity, audio hashes, manifest/source hashes and versions.
+  This collects both diagnostic scores; it does not simulate lazy runtime cost.
+- `personalized_evaluation.py calibrate`: requires twenty validation clips per
+  household speaker, searches a disclosed fixed threshold grid, and demands
+  phrase recall >= .95 for each speaker, target activation >= .95 and zero
+  observed non-target activations on that collection. These are experimental
+  selection targets, not production gates or guarantees. Missing coverage or no
+  passing candidate produces no thresholds. Any selected configuration is
+  frozen for an independent test only and never enables runtime.
+- `personalized_evaluation.py test`: applies frozen thresholds without retuning,
+  requires separate test coverage, and rejects model/enrollment changes or
+  hash/source/session overlap with train or calibration. It reports clip-level
+  household rates only; background-hour and real-microphone evidence remain absent.
+- `core/personalized_activation.py`: a prepared, separately tested session policy.
+  Only an accepted two-stage decision activates a session; manual activation
+  works independently. Once active, later conversation does not repeat speaker
+  verification. Ending the session restores verification for the next wake-up.
+  This component is not connected to the live assistant yet.
+
+The recorder now accepts explicit `--split test` for a fresh final-test sitting;
+its default remains validation. The window visibly labels the collection purpose
+and suggests session003 for test. A saved session cannot mix validation and test.
+Nothing opens the microphone merely by preparing these tools or opening a window.
+
+See HOUSEHOLD_TEST_CHECKLIST.md for the next operator steps. Do not enable this
+weak phrase baseline in the running assistant or equate software checks with
+acoustic acceptance. Live personalized wake integration, improved model evidence,
+background false-activation evaluation, and microphone/manual-fallback acceptance
+remain later steps. The current main voice loop uses its existing Porcupine or
+direct-transcription path; setting TARS_WAKE_WORD_MODEL alone does not add the
+personalized session policy to that loop.
+
+## Fixed local phrase-head probe and data integrity follow-up
+
+`probe_personal_phrase_training.py` runs an explicit, bounded CPU experiment with
+the existing frozen feature pipeline. Its fixed recipe learns a 1536-32-1 head
+for 60 steps using training-only feature normalization and clip-maximum loss.
+All 30 original household train clips remain phrase positives, including
+s002/s003. The actual run used 48 verified negative train prefixes from MUSAN and
+LibriSpeech dev-clean, then assessed 20 s001 validation clips plus 48 separate
+negative validation prefixes. It never loads test clips, uses validation for
+early stopping, or adjusts the 0.5 comparison threshold.
+
+The first attempt stopped before learning because one negative WAV was truncated.
+After adding explicit completeness filtering and exclusion reporting, the fixed
+experiment completed. The candidate detected 20/20 target validation clips but
+triggered on 5/48 negative prefixes. The baseline detected 8/20 and triggered on
+0/48 of that small negative set. This is a sensitivity/false-trigger trade-off,
+not a justified promotion. The private NPZ head is not an exported openWakeWord
+model and must not be configured in the live assistant. No family rejection,
+independent-test, background-hour or microphone result is implied.
+
+A full actual-audio audit found three truncated WAVs in the current local MUSAN
+collection. Their hashes matched the local manifest, demonstrating why matching
+hashes alone do not establish complete audio. The improved generic validator now
+compares actual PCM byte count with the WAV header, including odd-byte truncation;
+the acquirer also rejects truncated inputs and preserves pre-existing invalid
+files rather than deleting them or rewriting metadata. LibriSpeech dev-clean's
+2703 referenced files passed the same full audio validation.
+
+`prepare_musan_repair_view.py` creates a separate corrected MUSAN view using
+`musan_repair_lock.json`, which pins the three upstream LFS hashes/sizes at
+FluidInference/musan revision 3edcfdf89b56dbe6a395ff29f9c29489e03d1321. An explicit
+download flag is required. The actual corrected view at
+`output/personalized/musan_repair_view_run001/manifest.json` passed full validation
+for all 763 entries, retaining the original 536/116/111 train/validation/test
+assignment. It references the existing 760 intact files and three independently
+downloaded replacement copies. Original WAVs, CSV, manifests and checksums were
+not replaced. The original collection still has the three damaged files; use the
+corrected view explicitly for later experiments. This is audio-integrity evidence,
+not a new license determination, model readiness or production approval.
+
+Reproduce the bounded probe with new output names and the corrected negative view:
+
+```powershell
+python training/hey_tars/probe_personal_phrase_training.py --positive-train training/hey_tars/datasets/metadata/positive_human_manifest.json --positive-validation training/hey_tars/datasets/raw/personalized_sessions/s001_session002/manifest.ready.json --negative-manifest training/hey_tars/output/personalized/musan_repair_view_run001/manifest.json --negative-manifest training/hey_tars/datasets/metadata/librispeech_dev_clean_manifest.json --phrase-model training/hey_tars/output/personalized/phrase_baseline_run46446431668/experiments/hey_tars_experimental/hey_tars_experimental.onnx --output-dir training/hey_tars/output/personalized/phrase_probe_new_run
+```
+
+That command deliberately uses the corrected view and may select a different
+negative subset from the earlier run that excluded damaged files. Preserve its
+distinct report; do not relabel either result as an independent test. Keep all
+private experiment outputs ignored by Git. New family validation and later
+independent tests remain required before selecting or enabling a candidate.
+
 ## Production boundary
 
 Production evidence requirements remain separate and unchanged. Three household
@@ -209,6 +328,6 @@ speakers do not satisfy a general multi-speaker production evidence requirement.
 `assess_production_readiness.py` exists in the current publication checkout;
 its authoritative implementation came from origin/master. Older local branches
 may not contain it. This offline diagnostic does not run or
-change that gate and cannot substitute for its required evidence. No wake-word
-runtime integration or model training is performed by this step. Raw audio remains
+change that gate and cannot substitute for its required evidence. The local probe
+does not produce a deployed wake-word model or runtime integration. Raw audio remains
 ignored by Git, and manual activation/fallback remain unchanged.

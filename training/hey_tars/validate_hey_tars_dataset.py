@@ -29,7 +29,7 @@ def coarse_audio_fingerprint(path):
     try:
         with wave.open(str(path), "rb") as handle:
             samples = np.frombuffer(handle.readframes(handle.getnframes()), dtype=np.int16)
-    except (OSError, wave.Error):
+    except (OSError, wave.Error, ValueError):
         return None
     if samples.size < 1600:
         return None
@@ -106,7 +106,12 @@ def validate_manifest(manifest_path, min_test_positives=1, min_test_negatives=1,
                 duration_seconds = handle.getnframes() / handle.getframerate()
                 if duration_seconds < min_duration_seconds:
                     errors.append(f"{prefix}: duration {duration_seconds:.3f}s is shorter than {min_duration_seconds:.3f}s")
-                samples = np.frombuffer(handle.readframes(handle.getnframes()), dtype=np.int16)
+                raw = handle.readframes(handle.getnframes())
+                expected_bytes = handle.getnframes() * handle.getnchannels() * handle.getsampwidth()
+                if len(raw) != expected_bytes:
+                    errors.append(f"{prefix}: truncated WAV data (expected {expected_bytes} bytes, read {len(raw)})")
+                    continue
+                samples = np.frombuffer(raw, dtype=np.int16)
                 if samples.size:
                     rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2)))
                     if rms < max_silence_rms:
