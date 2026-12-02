@@ -75,21 +75,20 @@ Suggested household pilot totals (collection goals, not acceptance evidence):
 
 | Speaker | Train | Validation | Test | Total | Additional clips |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| s001 | 60 | 20 | 20 | 100 | 90 |
+| s001 | 60 | 20 | 20 | 100 | 70 |
 | s002 | 10 | 20 | 20 | 50 | 40 |
 | s003 | 10 | 20 | 20 | 50 | 40 |
 
-The next session can collect s001_session002: 20 validation clips, in a fresh
-recording sitting, with quiet close and modest-distance speech. Record actual
-conditions and allocate the whole session to validation. Collect new s002 and
+The s001_session002 validation sitting is already complete. Collect new s002 and
 s003 validation sessions of twenty clips each, per the user's updated request. Later test sessions must be recorded
 separately and never used for enrollment, training or threshold selection. Do
 not move existing session001 clips to fill quotas. Reusing these same speakers
 is deliberate for a household experiment; it is not unknown-speaker testing.
 
-Select and pin an offline speaker-verifier checkpoint only after checking local
-dependencies and its model license. The previous ECAPA suggestion is a candidate,
-not a verified best model on this machine. Enroll using s001 train clips only;
+The offline ECAPA candidate is now pinned in speaker_model_lock.json after a
+local dependency check and review of its upstream model card/license declaration.
+This is an experimental choice, not a verified best model for this household.
+Enroll using s001 train clips only;
 calibrate the phrase and verification thresholds using validation clips only.
 Report stage-one recall, final target activation rate, per-speaker false accepts,
 sample counts, and background false activations per real audio hour. Test an
@@ -149,20 +148,66 @@ evaluation. Evaluation cannot select the train split.
 The reusable functions normalize per-clip embeddings, create a target centroid
 only from s001 train entries, and compare cosine similarity only when the supplied
 phrase score passes its threshold. Invalid scores, embeddings or dimensions
-raise errors. The encoder and phrase scorer are injected callables for a future
-reviewed model adapter. This module does not load a checkpoint, tune thresholds,
+raise errors. The encoder and phrase scorer are injected callables. The new
+offline encoder below implements the speaker side; a reviewed phrase adapter is
+still needed for combined evaluation. This module does not load a checkpoint, tune thresholds,
 authenticate users, or connect to runtime. Tests use explicitly mocked vectors
 and are not evidence about actual household voice accuracy.
 
-SpeechBrain 0.5.14 imported on this machine, but a pinned/verified local speaker
-checkpoint and its adapter remain to be selected and tested. No new package was
-installed or model downloaded. The reminder to collect twenty fresh validation
+SpeechBrain 0.5.14 imports on this machine. The reminder to collect twenty fresh validation
 clips each from s002 and s003 is set for 3 December 2026 at 17:00 Asia/Calcutta.
+
+## Pinned offline speaker diagnostic
+
+`offline_speaker_encoder.py` uses the official
+[SpeechBrain ECAPA model](https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb/tree/0f99f2d0ebe89ac095bcc5903c4dd8f72b367286),
+revision `0f99f2d0ebe89ac095bcc5903c4dd8f72b367286`. Its model card declares
+Apache-2.0. That declaration does not establish training-data rights, household
+accuracy, or production eligibility. The model lock records SHA-256 and size for
+the embedding weights and global embedding normalization statistics. The adapter
+verifies both before tensor-only loading with `weights_only=True`. It builds the
+reviewed architecture from installed SpeechBrain modules without executing remote
+Python or HyperPyYAML. No package upgrade is required for the checked local setup.
+
+The pipeline uses 80-bin Fbank, sentence mean normalization, the pinned ECAPA
+network, and its pretrained global embedding normalization. Encoder inputs must
+be 16 kHz mono PCM16; no hidden resampling, augmentation, or microphone capture
+occurs. All voice processing stays local. The first explicit download fetches
+approximately 83 MB of public weights; later runs use verified cached files.
+Existing checkpoints and reports are never overwritten.
+
+Run from the repository root (the output directory is ignored by Git):
+
+```powershell
+python training/hey_tars/diagnose_speaker_validation.py --training-manifest training/hey_tars/datasets/metadata/positive_human_manifest.json --evaluation-manifest training/hey_tars/datasets/raw/personalized_sessions/s001_session002/manifest.json --download-model --output training/hey_tars/output/personalized/speaker_validation_s001_session002_run001.json
+```
+
+Omit `--download-model` once weights are present. Use a new output filename for
+each run. The command validates input audio, source/session/hash separation and
+evaluation uniqueness before loading the model. It enrolls only the ten s001
+train clips, scores held-out validation clips, then rechecks scored audio hashes
+before saving a report. Repeat `--evaluation-manifest` to include newly prepared
+s002/s003 validation sessions when those recordings exist. Keep the resulting
+voice-derived reports and model files private in the ignored output directory.
+
+This diagnostic reports cosine distributions and processing times. It never
+chooses a threshold, scores test data, invents phrase scores, measures activation
+rates, or updates the running assistant. Missing s002/s003 validation is explicit;
+`phrase_model_inference_performed`, `two_stage_evaluation_performed`,
+`threshold_selection_performed` and `activation_readiness_established` remain
+false. Actual wake-phrase inference, rejection calibration, separate held-out
+test sessions and post-activation/manual-fallback acceptance are still needed.
+
+The new adapter/diagnostic tests use synthetic buffers and mocked embeddings.
+They verify software contracts only. Actual local diagnostic results are recorded
+separately in TARS_MASTER_CONTEXT.md after a successful real-model run.
 
 ## Production boundary
 
 Production evidence requirements remain separate and unchanged. Three household
 speakers do not satisfy a general multi-speaker production evidence requirement.
-`assess_production_readiness.py` is referenced in older documents but is absent
-from this checkout; do not claim a gate execution. No model was trained, downloaded
-or integrated during this metadata task. Raw audio remains ignored by Git.
+`assess_production_readiness.py` exists in the current publication checkout;
+older local branches may not contain it. This offline diagnostic does not run or
+change that gate and cannot substitute for its required evidence. No wake-word
+runtime integration or model training is performed by this step. Raw audio remains
+ignored by Git, and manual activation/fallback remain unchanged.
