@@ -267,6 +267,13 @@ class CloseSiteTabTests(unittest.TestCase):
         focus.assert_not_called()
         keys.assert_not_called()
 
+    def test_close_whatsapp_remains_an_app_command(self):
+        agent = MagicMock()
+        agent.execute_tool.return_value = {"success": True, "message": "Closed WhatsApp."}
+        agent._reply.side_effect = lambda result, fallback: (result.get("message") or fallback, result["success"])
+        fast_paths.execute_fast_path(agent, "Close WhatsApp")
+        agent.execute_tool.assert_called_once_with("close_active_window", {"window_name": "whatsapp"})
+
 
 class NewTabCommandTests(unittest.TestCase):
     def agent(self, result):

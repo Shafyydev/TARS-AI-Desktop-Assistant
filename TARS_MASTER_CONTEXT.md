@@ -2534,7 +2534,8 @@ the YouTube page title. That tool sent Alt+F4 and closed the whole Brave window.
 The command now resolves known website names to close_site_tab. This selects a
 tab only after reading its browser address and matching the requested website;
 it never relies on a tab or window title. A direct close_active_window call
-with a known website name is also redirected to the tab action.
+with a known website name is also redirected to the tab action. Native app names
+such as WhatsApp retain their existing close-window route.
 
 If the site is the browser's last tab, a blank tab is opened and verified before
 closing it. The close action checks that at least two tabs remain, that the
@@ -2544,7 +2545,7 @@ window remains foreground. If no matching or verifiable site tab exists, it
 leaves the browser open and reports the failure. Other website tabs and the
 dashboard tab are preserved; a background site close restores the original tab.
 
-Verification: 86 focused browser/routing/screen tests and eight existing
+Verification: 87 focused browser/routing/screen tests and eight existing
 fast-path checks passed locally. The new tests cover the exact spoken command,
 last-tab preservation, background-tab selection, missing site, ineffective
 shortcuts and the direct window-tool guard. This was not a live voice or browser
