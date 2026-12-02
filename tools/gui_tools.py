@@ -912,6 +912,14 @@ def focus_window(title_or_process: str) -> Dict[str, Any]:
 def close_active_window(window_name: Optional[str] = None) -> Dict[str, Any]:
     """Closes the named window if given, otherwise the active window (Alt+F4)."""
     if window_name:
+        from tools.interaction_tools import SITE_HOMEPAGES
+
+        named_site = window_name.strip().casefold().removeprefix("the ")
+        named_site = named_site.removesuffix(" tab").removesuffix(" website").removesuffix(" site")
+        if named_site in SITE_HOMEPAGES:
+            from tools.browser_tools import close_site_tab
+
+            return close_site_tab(SITE_HOMEPAGES[named_site])
         focused = focus_window(window_name)
         if not focused.get("success"):
             return focused

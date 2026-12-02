@@ -2526,3 +2526,27 @@ the existing Brave tab. The new voice path itself was not run on the microphone.
 After correcting the tab-priority regression, 79 browser and routing checks and
 eight additional fast-path tests passed locally. The pywinauto warning appeared
 on an already successful action and was not the cause of this search failure.
+
+## 53. Closing a website tab without closing Brave (2026-12-02)
+
+The user's voice log showed "Close YouTube" calling close_active_window with
+the YouTube page title. That tool sent Alt+F4 and closed the whole Brave window.
+The command now resolves known website names to close_site_tab. This selects a
+tab only after reading its browser address and matching the requested website;
+it never relies on a tab or window title. A direct close_active_window call
+with a known website name is also redirected to the tab action.
+
+If the site is the browser's last tab, a blank tab is opened and verified before
+closing it. The close action checks that at least two tabs remain, that the
+intended tab is selected and still has the expected URL, then sends Ctrl+W. It
+reports success only after the original tab ID disappears while the same browser
+window remains foreground. If no matching or verifiable site tab exists, it
+leaves the browser open and reports the failure. Other website tabs and the
+dashboard tab are preserved; a background site close restores the original tab.
+
+Verification: 86 focused browser/routing/screen tests and eight existing
+fast-path checks passed locally. The new tests cover the exact spoken command,
+last-tab preservation, background-tab selection, missing site, ineffective
+shortcuts and the direct window-tool guard. This was not a live voice or browser
+acceptance test; restart TARS before retesting. No Hey TARS data or production
+settings changed.
