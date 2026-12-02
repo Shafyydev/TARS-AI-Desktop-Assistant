@@ -2551,3 +2551,24 @@ last-tab preservation, background-tab selection, missing site, ineffective
 shortcuts and the direct window-tool guard. This was not a live voice or browser
 acceptance test; restart TARS before retesting. No Hey TARS data or production
 settings changed.
+
+## WhatsApp contact-intent guard (2026-12-02)
+
+The reported transcript "Move to the Fortran" was followed by an unwanted
+WhatsApp contact search. A running WhatsApp window previously let a short bare
+phrase become a contact name, and prior WhatsApp state or conversation history
+could expose contact tools to the model on unrelated turns. Removed the bare
+phrase, generic click and generic navigation shortcuts to contacts. A contact
+search or chat open now needs contact/messaging intent in the current request,
+an explicit search in foreground WhatsApp, or a pending result selection in
+foreground WhatsApp. The orchestrator also checks contact and WhatsApp launch
+tool calls, including when tool filtering is disabled. Bare "message", "chat"
+and "text" ask for clarification instead of launching WhatsApp.
+
+Focused mocked regressions cover the reported transcript, stale state/history,
+both foreground and background WhatsApp, blocked model tool calls, explicit
+contact requests and result selection. Existing app-routing, WhatsApp, browser
+tab and Bedrock provider suites also passed locally. These are software tests,
+not microphone acceptance; an STT error that itself sounds like a clear contact
+command can still be interpreted as one. No runtime voice or model settings,
+private audio, production evidence gate, or manual wake fallback were changed.

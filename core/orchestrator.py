@@ -441,17 +441,10 @@ class TaskOrchestrator:
         ctx_text = " ".join(parts).lower()
 
         chosen = set(self.CORE_TOOL_NAMES)
-        wa_active = bool(
-            wa_state is not None
-            and (
-                getattr(wa_state, "active_chat", None)
-                or getattr(wa_state, "pending_candidates", None)
-                or getattr(wa_state, "last_search_query", None)
-            )
-        )
         has_browser = bool(workspace.get("kind") == "browser" or self.context.get("last_browser_url") or self.context.get("last_browser_requested_url")
                            or any(kw in ctx_text for kw in self._BROWSER_TRIGGERS))
-        if wa_active or any(kw in ctx_text for kw in self._WHATSAPP_TRIGGERS):
+        from core.app_routing import permits_whatsapp_contact_action
+        if permits_whatsapp_contact_action(str(request), workspace, wa_state):
             chosen.update(self.WHATSAPP_MODEL_TOOLS)
         if has_browser:
             chosen.update(self.BROWSER_TOOL_NAMES)
@@ -528,7 +521,12 @@ class TaskOrchestrator:
         # refuse and ask for a real name instead of firing a message into the void.
         scope_request, workspace = getattr(self, "_workspace_request", (None, {}))
         if scope_request:
-            from core.app_routing import scoped_whatsapp_follow_up
+            from core.app_routing import scoped_whatsapp_follow_up, permits_whatsapp_contact_action
+            whatsapp_launch = (name in {"launch_application", "open_application"}
+                               and str((args or {}).get("app_name", "")).strip().lower() in {"whatsapp", "whatsapp desktop"})
+            if ((whatsapp_launch or name in {"open_whatsapp", "search_contacts", "resolve_contact", "open_whatsapp_chat", "open_chat"})
+                    and not permits_whatsapp_contact_action(scope_request, workspace, getattr(self.agent, "whatsapp_state", None))):
+                return {"success": False, "error": "The request did not clearly ask to search for or open a WhatsApp contact. Ask the user to clarify."}
             if (scoped_whatsapp_follow_up(scope_request.strip().lower(), workspace)
                     and name not in (self.WHATSAPP_ALL_TOOLS | {"cancel_current_task"})):
                 return {"success": False, "error": "This request is scoped to WhatsApp Desktop."}

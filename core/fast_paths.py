@@ -222,33 +222,11 @@ def _match_whatsapp_launch_and_click(agent: Any, p_clean: str) -> Optional[Dict[
     }:
         return exec_tool_step(agent, "open_whatsapp", {}, "WhatsApp Desktop is open and ready. Who should I search or message?")
 
-    if p_clean in {"message", "whatsapp", "chat", "msg", "text"}:
+    if p_clean in {"message", "chat", "msg", "text"}:
+        return {"response": "What would you like to do? Please name the app or contact.", "steps": [], "success": False}
+    if p_clean == "whatsapp":
         return exec_tool_step(agent, "launch_application", {"app_name": "whatsapp"}, "WhatsApp opened. Who should I message, and what should I say?")
 
-    whatsapp_click = re.match(r"^click(?:\s+on)?\s+(.+)$", p_clean)
-    if whatsapp_click and app_routing.current_workspace()["kind"] == "whatsapp":
-        contact = whatsapp_click.group(1).strip()
-        reserved = {
-            "ok", "enter", "cancel", "search bar", "search box", "search", "result",
-            "video", "link", "button", "tab", "menu", "first chat", "first result",
-            "first video", "first link", "first item", "that image", "the image",
-            "this image", "image", "photo", "picture", "media", "thumbnail",
-        }
-        if (
-            1 <= len(contact.split()) <= 2
-            and not agent._has_contextual_whatsapp_token(contact)
-            and contact not in reserved
-        ):
-            res = agent.execute_tool("open_whatsapp_chat", {"contact_name": contact})
-            if isinstance(res, dict) and res.get("success"):
-                agent.last_whatsapp_contact = res.get("contact") or contact
-            return {
-                "response": (res.get("message") if isinstance(res, dict) else None)
-                or (res.get("error") if isinstance(res, dict) else None)
-                or f"Could not find WhatsApp chat '{contact}'.",
-                "steps": [{"tool": "open_whatsapp_chat", "args": {"contact_name": contact}, "result": res}],
-                "success": (res.get("success", False) if isinstance(res, dict) else False),
-            }
     return None
 
 
@@ -846,27 +824,6 @@ def _match_whatsapp_and_launch(agent: Any, p_clean: str) -> Tuple[Optional[Dict[
         msg, ok = agent._reply(res, f"Sent WhatsApp message to {contact}.")
         return {"response": msg, "steps": [{"tool": "send_whatsapp_message", "args": send_args, "result": res}], "success": ok}, True
 
-    wa_implicit = re.match(r"^(?:go\s+to|select)\s+(.+)$", p_clean)
-    if wa_implicit and app_routing.current_workspace()["kind"] == "whatsapp":
-        contact = wa_implicit.group(1).strip()
-        tp = tools.resolve_system_target(contact)
-        if (
-            1 <= len(contact.split()) <= 4
-            and not contact.endswith((" chat", " chats", " conversation"))
-            and not agent._has_contextual_whatsapp_token(contact)
-            and not bool(tp and tp.exists())
-        ):
-            res = agent.execute_tool("open_whatsapp_chat", {"contact_name": contact})
-            if isinstance(res, dict) and res.get("success"):
-                agent.last_whatsapp_contact = res.get("contact") or contact
-            return {
-                "response": (res.get("message") if isinstance(res, dict) else None)
-                or (res.get("error") if isinstance(res, dict) else None)
-                or f"Could not find WhatsApp chat '{contact}'.",
-                "steps": [{"tool": "open_whatsapp_chat", "args": {"contact_name": contact}, "result": res}],
-                "success": (res.get("success", False) if isinstance(res, dict) else False),
-            }, True
-
     wa_search = re.match(r"^(?:search|find)\s+(?:for\s+)?(.+?)\s+(?:in|on)\s+whatsapp$", p_clean)
     if wa_search:
         query = wa_search.group(1).strip()
@@ -1026,39 +983,6 @@ def _match_math_wiki_spotify_tail(agent: Any, p_clean: str) -> Optional[Dict[str
             return {"response": f"I sent '{message}' to {contact}{extra}.", "steps": [], "success": True}
         return {"response": "I don't have a record of a recently sent WhatsApp message.", "steps": [], "success": True}
 
-    if (not agent._should_defer_for_pending_whatsapp_selection("first one", is_followup=True)
-        and any("whatsapp" in str(t).lower() for t in tools.get_running_windows())) and p_clean in {
-        "open the first one", "first one", "open first", "open first chat",
-        "first chat", "open first result", "first result", "open first one chat",
-    }:
-        return exec_tool_step(agent, "open_whatsapp_chat", {"contact_name": "first one"},
-                              "Could not verify the selected WhatsApp conversation.")
-
-    if any("whatsapp" in str(t).lower() for t in tools.get_running_windows()):
-        contact_cand = re.sub(r"\s+chat$", "", p_clean).strip()
-        if (
-            1 <= len(contact_cand.split()) <= 3
-            and re.fullmatch(r"[a-z][a-z0-9._' -]{1,40}", contact_cand)
-            and contact_cand not in agent.WHATSAPP_SEND_STOPWORDS
-            and not agent._has_contextual_whatsapp_token(contact_cand)
-            and not agent._should_defer_for_pending_whatsapp_selection(contact_cand)
-            and not any(word in {
-                "get", "list", "open", "close", "launch", "start", "stop", "send",
-                "search", "find", "click", "press", "type", "read", "show", "go",
-                "system", "telemetry", "application", "applications", "window",
-                "file", "folder", "drive", "brave", "chrome", "notepad",
-            } for word in contact_cand.split())
-        ):
-            res = agent.execute_tool("open_whatsapp_chat", {"contact_name": contact_cand})
-            if isinstance(res, dict) and res.get("success"):
-                agent.last_whatsapp_contact = res.get("contact") or contact_cand
-            return {
-                "response": (res.get("message") if isinstance(res, dict) else None)
-                or (res.get("error") if isinstance(res, dict) else None)
-                or f"Could not find WhatsApp chat '{contact_cand}'.",
-                "steps": [{"tool": "open_whatsapp_chat", "args": {"contact_name": contact_cand}, "result": res}],
-                "success": (res.get("success", False) if isinstance(res, dict) else False),
-            }
     return None
 
 
