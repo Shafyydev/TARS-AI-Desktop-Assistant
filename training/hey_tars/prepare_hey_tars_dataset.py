@@ -20,6 +20,15 @@ VALID_SPLITS = {"train", "validation", "test"}
 REQUIRED_SAMPLE_RATE = 16000
 REQUIRED_CHANNELS = 1
 REQUIRED_SAMPLE_WIDTH = 2
+# These fields are optional for the general wake-phrase manifest. When present,
+# they keep speaker-verification evidence separate from the binary phrase label.
+OPTIONAL_PROVENANCE_FIELDS = (
+    "recording_type",
+    "target_speaker",
+    "speaker_role",
+    "phrase_variant",
+    "session_id",
+)
 
 
 def sha256_file(path):
@@ -104,7 +113,7 @@ def build_entry(path, root, metadata):
     if split not in VALID_SPLITS:
         raise ValueError(f"{path}: invalid split {split!r}")
 
-    return {
+    entry = {
         "id": hashlib.sha256(str(path.relative_to(root)).encode("utf-8")).hexdigest()[:16],
         "path": str(path.relative_to(root)).replace("\\", "/"),
         "label": label,
@@ -122,12 +131,24 @@ def build_entry(path, root, metadata):
         "acquisition_method": metadata_value(metadata, path, root, "acquisition_method"),
         "notes": metadata_value(metadata, path, root, "notes"),
     }
+    for field in OPTIONAL_PROVENANCE_FIELDS:
+        value = metadata_value(metadata, path, root, field)
+        if value is not None:
+            entry[field] = value
+    return entry
 
 
 def main():
     parser = argparse.ArgumentParser(description="Prepare a Hey TARS dataset manifest.")
     parser.add_argument("--input-dir", required=True, help="Directory containing WAV files.")
-    parser.add_argument("--metadata-csv", help="Optional CSV with path,label,split,source_id,speaker_id,notes columns.")
+    parser.add_argument(
+        "--metadata-csv",
+        help=(
+            "Optional CSV with path,label,split,source_id,speaker_id,notes columns. "
+            "Optional provenance columns recording_type,target_speaker,speaker_role,"
+            "phrase_variant,session_id are preserved in the manifest."
+        ),
+    )
     parser.add_argument("--output", required=True, help="Output manifest JSON path.")
     parser.add_argument("--dataset-name", default="hey_tars", help="Dataset name.")
     parser.add_argument("--version", default="0.1.0", help="Dataset version.")

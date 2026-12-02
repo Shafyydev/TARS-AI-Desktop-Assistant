@@ -107,6 +107,8 @@ class TestInteractionTools(unittest.TestCase):
     @patch("pywinauto.Desktop")
     def test_open_whatsapp_chat_uses_search_and_matching_contact(self, mock_desktop, mock_copy, mock_keys):
         window = MagicMock()
+        window.element_info.name = "WhatsApp"
+        window.rectangle.return_value = MagicMock(top=0, left=0, right=1280, bottom=860)
         search_edit = MagicMock()
         contact = MagicMock()
         search_edit.element_info.name = "Search"
@@ -115,9 +117,13 @@ class TestInteractionTools(unittest.TestCase):
         header.element_info.name = "Contacts"
         contact.descendants.return_value = []
         search_edit.get_value.side_effect = ["", "Reshma", "Reshma"]
-        window.descendants.side_effect = [
-            [search_edit], [header, contact]
-        ]
+        active_header = MagicMock()
+        active_header.element_info.name = "Contact info Reshma"
+        window.descendants.side_effect = lambda control_type=None, **kw: (
+            [search_edit] if control_type == "Edit" else
+            [header, contact] if control_type == "DataItem" else
+            [active_header] if control_type == "Button" and contact.click_input.called else []
+        )
         mock_desktop.return_value.windows.return_value = [window]
 
         res = it.open_whatsapp_chat("Reshma")
@@ -193,8 +199,8 @@ class TestInteractionTools(unittest.TestCase):
         header_ctrl = MagicMock()
         header_ctrl.element_info.control_type = "Text"
         header_ctrl.element_info.name = "John Doe"
-        header_ctrl.rectangle.return_value = MagicMock(top=50, left=100, right=300, bottom=80)
-        window.descendants.side_effect = [[header_ctrl], [], []]
+        header_ctrl.rectangle.return_value = MagicMock(top=50, left=600, right=850, bottom=80)
+        window.descendants.side_effect = lambda control_type=None, **kw: [header_ctrl] if control_type == "Text" else []
         mock_desktop.return_value.windows.return_value = [window]
 
         res = it.send_whatsapp_message("Reshmaa", "hello there")

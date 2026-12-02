@@ -495,6 +495,9 @@ def main() -> None:
                     result = agent.run_agent_loop(user_input, on_status_update=on_status)
                 exec_duration = time.time() - t_exec_start
                 console.print("[dim]TIMING: LLM+tools took {:.2f}s[/dim]".format(exec_duration))
+                confirm_wait = float(getattr(agent, "_confirmation_wait_seconds", 0.0))
+                if confirm_wait > 0:
+                    console.print("[dim]  Includes {:.2f}s waiting for confirmation.[/dim]".format(confirm_wait))
 
                 # Remind once if all ElevenLabs keys are exhausted.
                 try:
@@ -547,7 +550,8 @@ def main() -> None:
                         listener=listener if voice_mode else None
                     )
                     _t_tts_end = time.time()
-                    console.print("[dim]TIMING: TTS took {:.2f}s[/dim]".format(_t_tts_end - _t_tts_start))
+                    console.print("[dim]TIMING: TTS took {:.2f}s{}[/dim]".format(
+                        _t_tts_end - _t_tts_start, " (includes speech playback)" if voice_mode else ""))
                     if interrupted:
                         console.print("[dim yellow]⚡ Speech interrupted by user. Standing by...[/dim yellow]")
                     elif voice_mode:

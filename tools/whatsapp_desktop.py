@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import unicodedata
 import sys
 import time
 from difflib import SequenceMatcher
@@ -905,6 +906,14 @@ def _read_active_chat_header(window: Any) -> Tuple[Optional[str], bool]:
     return None, False
 
 
+def _same_contact_header(expected: str, observed: str) -> bool:
+    # Search may be fuzzy; authorizing a send must preserve the full selected
+    # display name, including emoji and '(You)', so sibling contacts stay distinct.
+    def identity(value):
+        return " ".join(unicodedata.normalize("NFC", value or "").split()).casefold()
+    return bool(identity(expected)) and identity(expected) == identity(observed)
+
+
 def verify_whatsapp_chat_header(window: Any, contact_name: str) -> str:
     """Returns VERIFIED, MISMATCH, or UNKNOWN by comparing observed header to intended contact."""
     needle = (contact_name or "").strip().casefold()
@@ -916,15 +925,13 @@ def verify_whatsapp_chat_header(window: Any, contact_name: str) -> str:
     except Exception:
         return UNKNOWN
     if not isinstance(_ei, object) or not isinstance(_nm, str):
-        return VERIFIED
+        return UNKNOWN
 
-    observed, header_accessible = (
-        _read_active_chat_header(window)
-        if _is_live_os_window(window)
-        else (None, False)
-    )
+    # Embedded WebView roots may have no native HWND. Their Contact info button
+    # still exposes the conversation header and must be read just like a window.
+    observed, header_accessible = _read_active_chat_header(window)
     if observed:
-        if contact_match_tier(needle, observed) is not None:
+        if _same_contact_header(needle, observed):
             return VERIFIED
         return MISMATCH
 
@@ -940,10 +947,12 @@ def verify_whatsapp_chat_header(window: Any, contact_name: str) -> str:
                 rect = ctrl.rectangle()
                 if rect.top >= header_bottom:
                     continue
+                if rect.left < win_rect.left + max(1, win_rect.right - win_rect.left) * 0.25:
+                    continue
                 nm = (ctrl.element_info.name or "").strip().casefold()
                 if nm:
                     checked = True
-                    if contact_match_tier(needle, nm) is not None:
+                    if _same_contact_header(needle, nm):
                         return VERIFIED
             except Exception:
                 continue
@@ -1431,9 +1440,9 @@ def open_whatsapp_chat(contact_name: str) -> Dict[str, Any]:
     cw_hwnd = ctx["cw_hwnd"]
 
     # If the requested chat is already open and verified, return cleanly without redundant UI thrash
-    if res_ref.get("resolved") and is_real_win:
+    if is_real_win:
         already_hdr, hdr_ok = _read_active_chat_header(dom_root)
-        if hdr_ok and already_hdr and contact_match_tier(resolved_contact, already_hdr) == 0:
+        if hdr_ok and already_hdr and _same_contact_header(resolved_contact, already_hdr):
             state.record_verified_chat(already_hdr, header_raw=already_hdr, selected_entry=selected_entry)
             state.record_action_outcome("open_whatsapp_chat", success=True, verified=True, detail=f"Already active: {already_hdr}")
             return {
@@ -1563,6 +1572,7 @@ def open_whatsapp_chat(contact_name: str) -> Dict[str, Any]:
             "verified": False,
             "verification": _vresult,
             "observed_header": observed_hdr,
+            "contact": match_name,
             "error": err,
         }
 
@@ -2104,9 +2114,23 @@ def send_whatsapp_message(contact_name: str, message: str) -> Dict[str, Any]:
     opened = open_fn(resolved_name)
     if not opened.get("success"):
         state.record_action_outcome("send_whatsapp_message", success=False, verified=False, error=opened.get("error"))
+        if str(opened.get("verification", "")).upper() in {"MISMATCH", "UNKNOWN"} and opened.get("contact"):
+            return {**opened, "send_attempted": False, "retryable": True,
+                    "error": str(opened.get("error") or "Recipient verification failed.") + " No message was sent. Say retry to check again."}
         return opened
 
     canonical_contact = opened.get("contact") or resolved_name
+
+    def recipient_failure(root, verification):
+        observed, _ = _read_active_chat_header(root)
+        state.record_observation(active_chat_verified=False)
+        err = (f"Recipient verification {verification}. Expected '{canonical_contact}'; "
+               f"observed '{observed or 'unreadable header'}'. No message was sent. "
+               "Say retry to check the recipient again.")
+        state.record_action_outcome("send_whatsapp_message", success=False, verified=False, error=err)
+        return {"success": False, "verified": False, "verification": verification,
+                "contact": canonical_contact, "observed_contact": observed,
+                "send_attempted": False, "retryable": True, "error": err}
 
     try:
         from pywinauto import Desktop as _Desktop  # noqa: F401
@@ -2126,18 +2150,9 @@ def send_whatsapp_message(contact_name: str, message: str) -> Dict[str, Any]:
         is_real_win = _is_live_os_window(window)
         dom_root = _resolve_whatsapp_dom_root(window) if is_real_win else window
 
-        _vresult = _call_verify_header(dom_root, resolved_name)
-        if _vresult != VERIFIED and canonical_contact.casefold() != resolved_name.casefold():
-            _vresult = _call_verify_header(dom_root, canonical_contact)
+        _vresult = _call_verify_header(dom_root, canonical_contact)
         if _vresult != VERIFIED:
-            err = f"Recipient verification {_vresult} before sending. Aborting to avoid sending to the wrong person."
-            state.record_action_outcome("send_whatsapp_message", success=False, verified=False, error=err)
-            return {
-                "success": False,
-                "verified": False,
-                "verification": _vresult,
-                "error": err,
-            }
+            return recipient_failure(dom_root, _vresult)
 
         message_edit = _call_find_composer(dom_root)
         if message_edit is None:
@@ -2242,6 +2257,12 @@ def send_whatsapp_message(contact_name: str, message: str) -> Dict[str, Any]:
                 "error": err,
                 "verification": "FAILED",
             }
+
+        # The user can switch chats while text is being entered. Verify the
+        # selected full contact again immediately before the external write.
+        _vresult = _call_verify_header(dom_root, canonical_contact)
+        if _vresult != VERIFIED:
+            return recipient_failure(dom_root, _vresult)
 
         # Dispatch single Enter send (never double-send automatically on uncertain result)
         _call_gui_press_keys(["enter"])

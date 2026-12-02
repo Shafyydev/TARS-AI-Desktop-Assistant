@@ -229,6 +229,9 @@ class WhatsAppStateManager:
                 lines.append(
                     f"- Last executed action: {s.last_executed_action.get('action')} -> success={s.last_executed_action.get('success')} verified={s.last_executed_action.get('verified')}"
                 )
+                if not s.last_executed_action.get("success") and s.last_executed_action.get("error"):
+                    lines.append(f"- Last action error (report only this observed cause): {s.last_executed_action['error']}")
+                    lines.append("- Historical verified actions do not establish current recipient verification.")
             if s.last_verified_action:
                 lines.append(
                     f"- Last verified action: {s.last_verified_action.get('action')} ({s.last_verified_action.get('detail', '')})"
@@ -408,7 +411,8 @@ class WhatsAppStateManager:
                     self._state.workflow_status = "verified"
                     self._state.pending_action = None
             elif not success:
-                self._state.workflow_status = "failed"
+                if self._state.workflow_status != "awaiting_user_selection":
+                    self._state.workflow_status = "failed"
             self._state.previous_results.append({
                 "action": action,
                 "success": bool(success),

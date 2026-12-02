@@ -829,11 +829,11 @@ class TestRegressionFixes(unittest.TestCase):
         header_text.element_info.name = "Dr. Reshmaa 🫴🏻 🤍"
         header_text.rectangle.return_value = MagicMock(top=40, left=600, right=900, bottom=70)
 
-        window.descendants.side_effect = [
-            [search_edit],
-            [row_amma, row_reshma],
-            [header_text],
-        ]
+        window.descendants.side_effect = lambda control_type=None, **kw: (
+            [search_edit] if control_type == "Edit" else
+            [row_amma, row_reshma] if control_type == "DataItem" else
+            [header_text] if control_type == "Text" and row_reshma.click_input.called else []
+        )
 
         with patch("pywinauto.Desktop") as mock_desktop, \
              patch("tools.interaction_tools.copy_to_clipboard", return_value=True), \

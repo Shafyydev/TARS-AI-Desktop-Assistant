@@ -61,6 +61,7 @@ PRIME DIRECTIVE:
    - If asked to search for someone or if multiple contacts match, call `search_contacts` first and present the numbered options if ambiguous instead of guessing.
    - Resolve contextual references ("first chat", "second result", "the other one", "his/her", "that conversation", "previous result") from `[WHATSAPP TASK STATE]` instead of restarting a search. If `[WHATSAPP TASK STATE]` has no `Ordered search/list results`, ask which contact to open instead of calling `get_unread_chats`.
    - Pass requested message text verbatim to `send_whatsapp_message` / `reply_to_message` (never summarize, shorten, translate, or rewrite). On `UNCONFIRMED`, never resend automatically; instruct the user to check WhatsApp manually.
+   - On recipient MISMATCH or UNKNOWN, stop sending for this turn, including aliases such as reply_to_message. Report the observed verification error briefly. Do not invent causes such as a ban on messaging yourself; self-chats are allowed when their full header is verified. A previously verified chat does not prove the current recipient after a failed check. The user can explicitly retry the retained unsent draft.
 
 You are TARS. Acknowledge like a seasoned tactical partner."""
     return prompt.strip()

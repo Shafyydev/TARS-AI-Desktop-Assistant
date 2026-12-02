@@ -516,6 +516,10 @@ class TaskOrchestrator:
         args = dict(args or {})
         wa_state = getattr(self.agent, "whatsapp_state", None)
         if name in {"send_whatsapp_message", "send_message", "reply_to_message"}:
+            blocked = getattr(self, "_whatsapp_send_failure", None)
+            if blocked:
+                return {**blocked, "success": False,
+                        "error": "Recipient verification failed this turn. Stop trying send aliases and report the verification error: " + str(blocked.get("error", ""))}
             raw_contact = str(args.get("contact_name") or args.get("contact") or "").strip()
             ref_res: Dict[str, Any] = {}
             if wa_state is not None and raw_contact:
@@ -570,6 +574,10 @@ class TaskOrchestrator:
         if name not in allowed:
             return {"success": False, "error": f"Tool '{name}' is not available. Answer from your own knowledge."}
         result = self.agent.execute_tool(name, args)
+        if (name in {"send_whatsapp_message", "send_message", "reply_to_message"}
+                and isinstance(result, dict) and result.get("success") is False
+                and str(result.get("verification", "")).upper() in {"MISMATCH", "UNKNOWN"}):
+            self._whatsapp_send_failure = dict(result)
         # Sync agent & memory state with WhatsApp interaction outcome
         if isinstance(result, dict) and result.get("success") and name in {
             "send_whatsapp_message", "send_message", "reply_to_message",
@@ -1297,6 +1305,7 @@ class TaskOrchestrator:
         per-step verification -> bounded adaptive re-planning recovery.
         """
         reset_cancellation()
+        self._whatsapp_send_failure = None
         task_state = TaskState(request=request, objective=request, plan_source="llm_plan")
         self.current_task = task_state
         wa_state = getattr(self.agent, "whatsapp_state", None)
@@ -1402,6 +1411,7 @@ class TaskOrchestrator:
 
         reset_cancellation()
         self._active_user_request = request
+        self._whatsapp_send_failure = None
         task_state = TaskState(request=request, objective=request)
         self.current_task = task_state
         wa_state = getattr(self.agent, "whatsapp_state", None)
