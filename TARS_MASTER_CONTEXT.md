@@ -2279,3 +2279,77 @@ training-tool and three production-gate regression tests. The preceding PR #8 CI
 run 46844906778 completed successfully; that result is not evidence for this new
 head. A diff confirms core/wake_word.py, core/voice_listener.py, main.py,
 config/settings.yaml and assess_production_readiness.py remain unchanged.
+
+## 47. Bounded local phrase experiment, complete-audio guard and isolated repairs (2026-12-02)
+
+Continued independent work after publishing the evaluation preparation. A fixed
+CPU-only phrase-head probe used existing training data, without modifying the
+historical classifier, environment, runtime settings or dirty training scripts.
+The recipe was seeded 20261202, training-only normalization, a 1536-32-1 head with
+clip-maximum loss, 60 fixed AdamW steps, no validation early stopping and an
+unchanged 0.5 diagnostic threshold. All thirty original household train clips,
+including s002/s003 saying the same phrase, were stage-one positives. Forty-eight
+verified negative train prefixes came from MUSAN and LibriSpeech dev-clean. Test
+clips were never consumed. No package was installed or remote training dispatched.
+
+The first attempt stopped during feature extraction before learning because a
+selected WAV was incomplete. The guarded retry excluded that invalid source
+explicitly, recorded the exclusion and completed. On twenty s001 validation
+clips and forty-eight separate three-second negative validation prefixes, the
+baseline detected 8/20 positives and triggered on 0/48 negatives; the new local
+candidate detected 20/20 positives but triggered on 5/48 negatives. This trade-off
+does not justify promotion. These are small, target-only validation/prefix counts,
+not family rejection, independent-test accuracy or false activations per hour.
+No runtime model was exported, selected or enabled. The diagnostic head is NPZ
+data under output/personalized/phrase_probe_run002, not an openWakeWord release.
+Its report SHA-256 is a5dbd8b16f5b9aca895f41aa2e237b346d3a1fcc10aade48be0fe5dce261abca;
+the head SHA-256 is 9dab8ac5a532c04a73f3d82de8c21365187690c13e7867cf243cf1ec1a9de96c.
+The exact recipe source used and a provenance sidecar were preserved privately.
+
+Investigating the abort found that the generic validator and MUSAN acquirer
+trusted the header frame count without requiring that much PCM data. A matching
+file hash can still describe a truncated download. validate_hey_tars_dataset.py
+now rejects actual-byte/header mismatch, safely handles odd-byte truncation and
+does not credit the invalid entry. The acquirer also rejects truncation and stops
+on pre-existing invalid files instead of deleting them or rewriting metadata.
+These are source fixes; the existing original audio files were not altered.
+
+A full read-only audit of current local data found three truncated MUSAN files
+(entries 144, 240, 547): noise-free-sound-0171.wav, -0278.wav and -0633.wav.
+For example, 0171 declared 4.6293125 seconds but contained only 0.254625 seconds
+of PCM. The current original MUSAN collection therefore did not pass complete
+audio validation. The full LibriSpeech dev-clean manifest (2703 actual files)
+passed with zero validation errors. Reports remain private under output/personalized.
+These statements concern current local files; they do not retroactively establish
+the contents of earlier GitHub training runs.
+
+Prepared a non-destructive corrected MUSAN view. musan_repair_lock.json pins the
+three source files at upstream revision 3edcfdf89b56dbe6a395ff29f9c29489e03d1321,
+using Hugging Face LFS SHA-256 and exact sizes. prepare_musan_repair_view.py
+downloaded and verified three separate copies, retained the 760 intact original
+references and preserved every original source_id/split. The corrected view at
+output/personalized/musan_repair_view_run001/manifest.json passed full actual-audio
+validation for all 763 entries: 536 train, 116 validation, 111 test. Its SHA-256
+is d93ad3b34ed1584d44de6639a853089cd023e99b80928fbb500714e7039552c4.
+Original WAVs, CSV, manifests and checksum files were not replaced; the dirty
+manifest hashes still match the pre-task snapshot. Later experiments must choose
+the corrected view explicitly. No new license/commercial-readiness finding or
+production approval is implied by repairing audio integrity.
+
+Five new probe input-guard tests, one truncated-audio regression covering intact,
+even-byte and odd-byte cases, and five new repair/acquisition preservation tests
+passed using explicit synthetic fixtures. Actual training/audit/repair evidence
+above is separate from those software tests. New code runs only on explicit CLI
+invocation; microphone and live wake/session integration remain unchanged. Family
+validation, proper independent tests, background-hour evaluation and real-mic
+acceptance are still required before enabling a personalized wake-up candidate.
+
+Publication validation passed all 78 focused tests in one clean-checkout run
+(the previous 67 plus five probe-input guards, one truncated-audio regression
+and five repair/acquisition preservation tests). CI explicitly includes the new
+probe and repair suites; truncated-audio regression is included in the existing
+Hey TARS discovery pattern. Actual audio/model reports and replacement files stay
+in the ignored original checkout. Live wake code, main voice loop, settings and
+the production-readiness implementation are unchanged; only dataset validation
+was strengthened. The existing PR #9 is updated to cover the full preparation,
+bounded experiment and non-destructive integrity repair scope.
