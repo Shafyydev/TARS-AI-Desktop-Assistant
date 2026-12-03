@@ -78,6 +78,7 @@ jobs:
           python -m unittest discover -s tests -p "test_whatsapp_intent_guard.py" -v
           python -m unittest discover -s tests -p "test_visible_search_results.py" -v
           python -m unittest discover -s tests -p "test_speaker_robustness_probe.py" -v
+          python -m unittest discover -s tests -p "test_personalized_background_probe.py" -v
 
       - name: MUSAN metadata-only validation (audio files NOT checked)
         run: |

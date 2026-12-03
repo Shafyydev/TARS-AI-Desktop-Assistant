@@ -2660,3 +2660,28 @@ speaker rule rejected all of those triggers. This still measures only short
 prefixes, not continuous-background false activations per hour. The private
 speaker_ensemble_extra_speech_20261203_run001.json report and its prototype
 remain ignored; no test clips, runtime settings or readiness claims changed.
+
+## Offline streamed background validation (2026-12-03)
+
+Ran full WAVs from 100 MUSAN noise and 100 LibriSpeech dev-clean validation
+sources through the frozen baseline phrase model, diagnostic phrase head and
+validation-selected two-centroid speaker rule. The sources contained 3,446.76
+seconds of real audio; 2,871.96 seconds were eligible after excluding the first
+three seconds of each source. Model/event state was reset per source. At fixed
+thresholds (baseline phrase 0.10, candidate phrase 0.50, speaker 0.55), the
+baseline produced 18 phrase events and the candidate 55; neither produced a
+two-stage activation in eligible audio. Counting uses rising threshold crossings,
+one-second per-model cooldown and the previous three real seconds for speaker
+scoring. Partial terminal frames were zero-padded only for inference. This is a
+validation-selected experiment over separate recordings, not a real-room stream,
+an independent test, a continuous-background production FAR, or proof of safety.
+
+Added an explicit offline streaming diagnostic with source/model/manifest hash
+checks, validation-only source selection, honest eligible-duration accounting,
+and no runtime integration. A boundary correction excludes exactly-three-second
+sources from event counts; the completed full run had zero events in the 25
+sources at or below that length, so its results are unaffected. The original
+source used by the full run was preserved alongside its ignored private report.
+The corrected diagnostic passed a real four-source smoke run and synthetic tests;
+its results do not enable or approve a model. Existing production evidence and
+manual fallback remain unchanged, and no family recordings were required.
