@@ -2650,3 +2650,13 @@ under ignored output/personalized; the reusable validation diagnostic records
 the fixed weights and labels the after-observation ensemble as exploratory.
 No model, threshold, production gate, microphone behavior or manual fallback was
 changed. No further family recordings are required to continue development.
+
+A further check used 100 additional LibriSpeech dev-clean validation prefixes
+whose audio hashes were absent from the prior 200-prefix diagnostic. Eight
+source IDs overlapped the earlier samples, so this remains same-corpus validation,
+not independent speaker evidence. The baseline phrase stage triggered on 18/100
+and the experimental phrase stage on 13/100; the validation-selected two-centroid
+speaker rule rejected all of those triggers. This still measures only short
+prefixes, not continuous-background false activations per hour. The private
+speaker_ensemble_extra_speech_20261203_run001.json report and its prototype
+remain ignored; no test clips, runtime settings or readiness claims changed.
