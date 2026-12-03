@@ -2626,3 +2626,27 @@ comparison. It rejects test inputs, checks audio hashes and source integrity,
 does not overwrite reports, and explicitly marks its output as insufficient for
 runtime enablement. Its synthetic regression tests do not establish model accuracy.
 The separate production evidence gate and manual fallback are unchanged.
+
+## Validation-only enrollment comparison (2026-12-03)
+
+Compared seven fixed clean-versus-synthetic enrollment weights on the existing
+training and household validation clips at the previously used 0.55 speaker
+threshold. None of the individual weights met 19/20 target passes across all
+three conditions (clean, synthetic low-pass and synthetic white noise) while
+retaining the observed household rejection. After looking at those validation
+results, explored a maximum-of-two-centroids rule combining clean enrollment
+with a quarter-clean augmented enrollment. On the same validation clips it
+passed 20/20 clean, 20/20 low-pass and 19/20 noise-transformed target clips,
+and 0/40 household non-target clips in each condition. That rule was chosen
+after observing the same validation data and is exploratory, not an independent
+result or a calibrated security claim.
+
+Using 200 previously selected validation-only three-second MUSAN/LibriSpeech
+prefixes, that rule passed none of the 30 baseline-phrase triggers or 26
+experimental-phrase triggers through both stages. This is not a continuous
+background false-activation rate. The consumed household test clips were not
+used in this comparison. All voice-derived reports and prototype scripts remain
+under ignored output/personalized; the reusable validation diagnostic records
+the fixed weights and labels the after-observation ensemble as exploratory.
+No model, threshold, production gate, microphone behavior or manual fallback was
+changed. No further family recordings are required to continue development.

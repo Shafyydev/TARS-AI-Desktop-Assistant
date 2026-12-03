@@ -20,6 +20,10 @@ from validate_hey_tars_dataset import sha256_file
 
 VARIANTS = ("clean", "lowpass_2khz", "white_noise_6db_snr")
 SPEAKERS = ("s001", "s002", "s003")
+# Fixed in advance; the remaining weight is divided equally between the two
+# synthetic views. This is an exploratory comparison, not threshold selection.
+CLEAN_WEIGHTS = {"0": 0., "0.25": .25, "one_third": 1 / 3,
+                 "0.5": .5, "0.75": .75, "0.9": .9, "1": 1.}
 
 
 def variants(samples, seed):
@@ -58,22 +62,26 @@ def experiment(training, evaluation, encoder, threshold=.55):
                 output.writeframes(pcm.tobytes())
             return unit_vector(encoder(path))
 
-        clean_vectors, augmented_vectors = [], []
+        enrollment_vectors = {name: [] for name in VARIANTS}
         for index, entry in enumerate(enrollment):
             transformed = variants(read_pcm16(entry["audio_path"]), 20271203 + index)
             embeds = {name: embed(value) for name, value in transformed.items()}
-            clean_vectors.append(embeds["clean"])
-            augmented_vectors.extend(embeds.values())
-        clean_centroid = unit_vector(np.mean(clean_vectors, axis=0))
-        augmented_centroid = unit_vector(np.mean(augmented_vectors, axis=0))
+            for name in VARIANTS:
+                enrollment_vectors[name].append(embeds[name])
+        averages = {name: np.mean(enrollment_vectors[name], axis=0) for name in VARIANTS}
+        centroids = {name: unit_vector(weight * averages["clean"] + (1 - weight) * .5 *
+                     (averages["lowpass_2khz"] + averages["white_noise_6db_snr"]))
+                     for name, weight in CLEAN_WEIGHTS.items()}
         rows = []
         for index, entry in enumerate(heldout):
             transformed = variants(read_pcm16(entry["audio_path"]), 20261203 + index)
             for name, value in transformed.items():
                 embedding = embed(value)
+                weighted_scores = {key: float(np.clip(np.dot(centroid, embedding), -1, 1))
+                                   for key, centroid in centroids.items()}
                 rows.append({"speaker_id": entry["speaker_id"], "sha256": entry["sha256"], "variant": name,
-                             "clean_score": float(np.clip(np.dot(clean_centroid, embedding), -1, 1)),
-                             "augmented_score": float(np.clip(np.dot(augmented_centroid, embedding), -1, 1))})
+                             "clean_score": weighted_scores["1"],
+                             "augmented_score": weighted_scores["one_third"], "weighted_scores": weighted_scores})
             if (index + 1) % 20 == 0:
                 print(f"Checked {index + 1}/{len(heldout)} validation clips", flush=True)
     for entry in enrollment + heldout:
@@ -88,10 +96,16 @@ def experiment(training, evaluation, encoder, threshold=.55):
             selected = [r for r in rows if r["variant"] == variant and r["speaker_id"] == speaker]
             summary[variant][speaker] = {"clips": len(selected),
                 "clean_enrollment_passes": sum(r["clean_score"] >= threshold for r in selected),
-                "augmented_enrollment_passes": sum(r["augmented_score"] >= threshold for r in selected)}
+                "augmented_enrollment_passes": sum(r["augmented_score"] >= threshold for r in selected),
+                "weighted_enrollment_passes": {key: sum(r["weighted_scores"][key] >= threshold for r in selected)
+                                               for key in CLEAN_WEIGHTS},
+                "exploratory_clean_or_quarter_passes": sum(max(r["weighted_scores"]["1"],
+                    r["weighted_scores"]["0.25"]) >= threshold for r in selected)}
     return {"report_type": "speaker_robustness_validation_only", "speaker_threshold": threshold,
             "speaker_model": model_lock(), "training_seed": 20271203, "validation_seed": 20261203,
             "enrollment_recipe": "mean unit embeddings of clean, 2kHz low-pass and 6dB white-noise training clips",
+            "clean_weights_compared": CLEAN_WEIGHTS, "validation_recipe_comparison": True,
+            "ensemble_note": "clean OR quarter-clean was chosen after observing validation; exploratory only",
             "source_sha256": source_hash,
             "enrollment_evidence": [{key: e[key] for key in ("sha256", "source_id", "session_id", "speaker_id")}
                                     for e in enrollment],

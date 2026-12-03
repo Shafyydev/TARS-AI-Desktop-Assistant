@@ -59,7 +59,13 @@ class SpeakerRobustnessProbeTests(unittest.TestCase):
             result = experiment(records[:1], records[1:], Mock(return_value=[1., 0.]))
             self.assertFalse(result["runtime_enable_allowed"])
             self.assertFalse(result["test_clips_consumed"])
+            self.assertTrue(result["validation_recipe_comparison"])
             self.assertEqual(len(result["scores"]), 9)
+            for row in result["scores"]:
+                self.assertEqual(row["clean_score"], row["weighted_scores"]["1"])
+                self.assertEqual(row["augmented_score"], row["weighted_scores"]["one_third"])
+            self.assertEqual(result["summary"]["clean"]["s001"]["exploratory_clean_or_quarter_passes"], 1)
+            self.assertIn("chosen after observing validation", result["ensemble_note"])
             for record in records:
                 self.assertEqual(hashlib.sha256(record["audio_path"].read_bytes()).hexdigest(), record["sha256"])
 
