@@ -2595,3 +2595,34 @@ interfaces. The screen is not automatically analyzed on every voice command;
 separate screen-description and UI-accessibility tools have their own evidence
 and limitations. No live microphone, current-page or browser click was performed
 in this change. The prior WhatsApp intent guard and private work remain intact.
+
+## Offline speaker robustness work (2026-12-03)
+
+Continued using existing recordings; no further family collection was requested.
+At the previously frozen baseline thresholds, the phrase stage triggered on
+30/200 three-second validation-only MUSAN/LibriSpeech prefixes; the existing
+speaker stage accepted none of those 30. The fixed experimental phrase head
+triggered on 26/200 of the same prefixes; the existing speaker stage accepted
+none of those 26. These are short offline prefixes, not false triggers per hour.
+
+A fixed, training-only augmented enrollment was compared with clean enrollment
+at the same 0.55 speaker threshold on the existing 60 validation clips. For the
+20 target clips, clean enrollment passed 20/20 clean, 7/20 with a synthetic
+2 kHz low-pass and 1/20 with synthetic 6 dB white noise. Augmented enrollment
+passed 19/20, 20/20 and 17/20 respectively; both rejected all 40 household
+non-target clips under each condition. This demonstrates sensitivity under
+specific synthetic distortions, not real-world recognition or general security.
+
+An explicitly exploratory reuse of the already-consumed test recordings found
+the augmented enrollment passed 4/20 target speaker clips versus 8/20 for the
+original frozen experiment. Both results are poor; the revised recipe must not
+be promoted. The reused test is not independent evidence for a revised model.
+No threshold was tuned on test, no live microphone was tested, and no production
+or personalized activation setting was changed. Voice-derived scores, reports,
+and exploratory scripts remain private under ignored output/personalized.
+
+Added probe_speaker_robustness.py as a repeatable offline validation-only
+comparison. It rejects test inputs, checks audio hashes and source integrity,
+does not overwrite reports, and explicitly marks its output as insufficient for
+runtime enablement. Its synthetic regression tests do not establish model accuracy.
+The separate production evidence gate and manual fallback are unchanged.
