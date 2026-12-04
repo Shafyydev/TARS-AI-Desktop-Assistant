@@ -72,7 +72,7 @@ class EvidenceBindingTests(unittest.TestCase):
                 output.writeframes(np.ones(8000, dtype="<i2").tobytes())
             entry = {"path": path.name, "sha256": gate.file_sha256(path), "duration_seconds": .5,
                      "source_id": "fixture", "speaker_id": "fixture", "license": "fixture"}
-            self.assertEqual(evaluator.verify_evaluated_audio(entry, root, require_speaker=True), path)
+            self.assertTrue(evaluator.verify_evaluated_audio(entry, root, require_speaker=True).samefile(path))
             with self.assertRaisesRegex(ValueError, "escapes"):
                 evaluator.verify_evaluated_audio({**entry, "path": "../outside.wav"}, root)
             path.write_bytes(path.read_bytes()[:-1])
