@@ -192,6 +192,8 @@ def main() -> None:
     parser.add_argument("--mic-index", type=int, default=None, help="Select input microphone device index")
     parser.add_argument("--list-mics", action="store_true", help="List all available microphones and exit")
     parser.add_argument("--test-mic", action="store_true", help="Test microphone input and speech recognition")
+    parser.add_argument("--hey-tars-config", type=str, default=None,
+                        help="Review local evidence and request personalized Hey TARS wake mode")
     parser.add_argument("--diagnostics", action="store_true", help="Run hardware and tool diagnostics")
     parser.add_argument("--dashboard", action="store_true", default=True, help="Launch web dashboard on startup (default)")
     parser.add_argument("--no-dashboard", action="store_true", help="Disable web dashboard on startup")
@@ -211,6 +213,23 @@ def main() -> None:
     if args.test_mic:
         test_microphone(language=args.language, mic_index=args.mic_index)
         sys.exit(0)
+
+    personalized_conversation = None
+    if args.hey_tars_config and voice_mode:
+        try:
+            from core.personalized_wake_setup import request_reviewed_engine
+            from core.personalized_wake_conversation import PersonalizedWakeConversation
+            if not sys.stdin or not sys.stdin.isatty():
+                raise ValueError('Hey TARS requires interactive review before voice mode.')
+            def _review_wake(snapshot):
+                console.print('[yellow]Review Hey TARS readiness evidence before enabling voice wake:[/yellow]')
+                console.print(snapshot['evidence_summary'])
+                return Prompt.ask('Enable this reviewed Hey TARS configuration?', choices=['y', 'n'], default='n') == 'y'
+            engine = request_reviewed_engine(args.hey_tars_config, _review_wake)
+            personalized_conversation = PersonalizedWakeConversation(engine)
+        except Exception as exc:
+            console.print(f'[yellow]Hey TARS unavailable: {exc}. Switching to typed mode.[/yellow]')
+            voice_mode = False
 
     # Initialize TARS Brain & Voice before opening browser so the UI & greeting stay synchronized.
     STARTUP_GREETING = "TARS operational. All systems online."
@@ -296,7 +315,7 @@ def main() -> None:
 
     render_hud(agent)
 
-    if listener:
+    if listener and (voice_mode or not args.hey_tars_config):
         with console.status("[dim cyan]Calibrating microphone for room acoustics...[/dim cyan]"):
             listener.calibrate(duration=0.45)
 
@@ -344,7 +363,9 @@ def main() -> None:
 
     if voice_mode:
         console.print("[bold green]🎙️  HANDS-FREE VOICE CONTROL ENGAGED[/bold green]")
-        if listener and listener.wake_detector.is_porcupine_active():
+        if personalized_conversation:
+            console.print("[dim cyan]Wake-word engine: personalized Hey TARS. Say the wake phrase, then wait for the reply.[/dim cyan]")
+        elif listener and listener.wake_detector.is_porcupine_active():
             console.print("[dim cyan]Wake-word engine: Porcupine. Say the configured keyword, then your command.[/dim cyan]")
         else:
             console.print("[dim yellow]Wake-word engine is not configured; commands are transcribed directly. Set PICOVOICE_ACCESS_KEY and TARS_WAKE_KEYWORD_PATH to enable wake-word mode.[/dim yellow]")
@@ -367,6 +388,8 @@ def main() -> None:
 
                 if voice_mode:
                     if _dash_srv and _dash_srv.is_mic_muted():
+                        if personalized_conversation:
+                            personalized_conversation.end()
                         if listener:
                             listener.close_stream()
                         if listening_banner_shown:
@@ -375,7 +398,38 @@ def main() -> None:
                         time.sleep(0.25)
                         continue
 
-                    if listener and listener.wake_detector.is_porcupine_active():
+                    if personalized_conversation:
+                        if not listener:
+                            console.print('[yellow]Microphone unavailable; switching to typed mode.[/yellow]')
+                            voice_mode = False
+                            if _dash_srv:
+                                _dash_srv.register_voice_runtime(active=False)
+                            continue
+                        def _wake_acknowledgement():
+                            console.print('[bold yellow]Wake phrase recognized. Listening for your command...[/bold yellow]')
+                            if speaker:
+                                speaker.speak('Yes?', blocking=True)
+                        raw_speech, wake_status = personalized_conversation.next_turn(
+                            listener, is_muted=lambda: bool(_dash_srv and _dash_srv.is_mic_muted()),
+                            stt_timeout=stt_timeout, phrase_time_limit=stt_phrase_limit,
+                            mic_index=args.mic_index, on_wake=_wake_acknowledgement)
+                        if wake_status == 'unavailable':
+                            console.print('[yellow]Hey TARS microphone unavailable; switching to typed mode.[/yellow]')
+                            voice_mode = False
+                            listener.close_stream()
+                            if _dash_srv:
+                                _dash_srv.register_voice_runtime(active=False)
+                            continue
+                        if wake_status == 'ended':
+                            if speaker:
+                                speaker.speak('Going to sleep.', blocking=True)
+                            continue
+                        if wake_status != 'command':
+                            continue
+                        user_input = raw_speech
+                        console.print(f'[bold cyan]You said:[/bold cyan] [bold white]"{user_input}"[/bold white]')
+
+                    elif listener and listener.wake_detector.is_porcupine_active():
                         console.print("\n[bold green]🎙️  Waiting for wake word...[/bold green]")
                         if not listener.listen_for_wake_word():
                             continue

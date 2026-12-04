@@ -27,6 +27,28 @@ class PersonalizedActivationSession:
     def activate_manually(self):
         self.active = True
 
+    def request_stream_activation(self, source, detector, *, is_muted, timeout):
+        """Try an already-open wake stream, keeping failures and mute closed.
+
+        The caller must perform readiness review before using a real stream.
+        This method never opens a microphone or runs a command.
+        """
+        from core.personalized_wake_stream import wait_for_wake
+        if self.active:
+            try:
+                source.close()
+                if is_muted():
+                    return False
+            except Exception:
+                self.active = False
+                self.last_decision = {"activate": False, "reason": "verification_unavailable"}
+                return False
+            return True
+        result = wait_for_wake(source, detector, is_muted=is_muted, timeout=timeout)
+        self.active = result == "matched"
+        self.last_decision = {"activate": self.active, "reason": result}
+        return self.active
+
     def allows_conversation_turn(self):
         return self.active
 

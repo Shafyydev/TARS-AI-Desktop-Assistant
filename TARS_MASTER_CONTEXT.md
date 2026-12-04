@@ -2713,6 +2713,7 @@ validation clips exercised the stream logic but is not microphone evidence.
 Any live-trial observations must be recorded separately and interpreted with
 their actual conditions. The production gate and manual fallback are unchanged.
 
+
 ## Hey TARS evidence binding (2026-12-04)
 
 An audit found that the prior readiness gate could accept internally inconsistent
@@ -2731,6 +2732,31 @@ establish dataset quality, real-device performance, or production readiness.
 Personal recordings and their results remain local and are not included here.
 Verification: 75 Hey TARS software tests and 19 personalized-evaluation tests
 passed on Windows. These results are not real-device or production evidence.
+
+## Prepared personalized wake integration (2026-12-04)
+
+Added an explicitly requested runtime configuration path that first checks the
+existing general gate and separate, bound personalized validation and held-out
+test evidence. A passing gate permits interactive human review only. Missing,
+invalid or declined evidence switches to typed mode; it never falls through to
+ambient direct transcription. The prepared stream checks mute and device identity,
+closes the microphone before accepting commands, handles input interruptions,
+and supports a time-limited conversation and manual typed fallback.
+
+The integration is not enabled by default, has not passed production evidence,
+and has not been exercised end to end on a real device. The existing combined
+positive test manifest contains no qualifying real-human test entries, so it
+cannot meet the existing 100-clip/10-speaker general gate. Previous validation
+or consumed test recordings must not be relabeled as independent evidence.
+The user should not be asked for more family recordings merely to continue
+development. The optional review workflow and its limitations are documented in
+`training/hey_tars/PERSONALIZED_WAKE_REVIEW.md`.
+
+Synthetic tests cover readiness, frozen thresholds, source lifecycle, mute,
+session expiry, and typed fallback. A single previously used validation recording
+was replayed through the prepared engine to check code-path parity; this is not
+new accuracy or live-microphone evidence. The production gate and manual fallback
+remain intact. Private audio, scores, attestations, and model files remain local.
 
 ## Open versus go to a website (2026-12-02)
 
