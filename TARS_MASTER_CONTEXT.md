@@ -2596,6 +2596,123 @@ separate screen-description and UI-accessibility tools have their own evidence
 and limitations. No live microphone, current-page or browser click was performed
 in this change. The prior WhatsApp intent guard and private work remain intact.
 
+## Offline speaker robustness work (2026-12-03)
+
+Continued using existing recordings; no further family collection was requested.
+At the previously frozen baseline thresholds, the phrase stage triggered on
+30/200 three-second validation-only MUSAN/LibriSpeech prefixes; the existing
+speaker stage accepted none of those 30. The fixed experimental phrase head
+triggered on 26/200 of the same prefixes; the existing speaker stage accepted
+none of those 26. These are short offline prefixes, not false triggers per hour.
+
+A fixed, training-only augmented enrollment was compared with clean enrollment
+at the same 0.55 speaker threshold on the existing 60 validation clips. For the
+20 target clips, clean enrollment passed 20/20 clean, 7/20 with a synthetic
+2 kHz low-pass and 1/20 with synthetic 6 dB white noise. Augmented enrollment
+passed 19/20, 20/20 and 17/20 respectively; both rejected all 40 household
+non-target clips under each condition. This demonstrates sensitivity under
+specific synthetic distortions, not real-world recognition or general security.
+
+An explicitly exploratory reuse of the already-consumed test recordings found
+the augmented enrollment passed 4/20 target speaker clips versus 8/20 for the
+original frozen experiment. Both results are poor; the revised recipe must not
+be promoted. The reused test is not independent evidence for a revised model.
+No threshold was tuned on test, no live microphone was tested, and no production
+or personalized activation setting was changed. Voice-derived scores, reports,
+and exploratory scripts remain private under ignored output/personalized.
+
+Added probe_speaker_robustness.py as a repeatable offline validation-only
+comparison. It rejects test inputs, checks audio hashes and source integrity,
+does not overwrite reports, and explicitly marks its output as insufficient for
+runtime enablement. Its synthetic regression tests do not establish model accuracy.
+The separate production evidence gate and manual fallback are unchanged.
+
+## Validation-only enrollment comparison (2026-12-03)
+
+Compared seven fixed clean-versus-synthetic enrollment weights on the existing
+training and household validation clips at the previously used 0.55 speaker
+threshold. None of the individual weights met 19/20 target passes across all
+three conditions (clean, synthetic low-pass and synthetic white noise) while
+retaining the observed household rejection. After looking at those validation
+results, explored a maximum-of-two-centroids rule combining clean enrollment
+with a quarter-clean augmented enrollment. On the same validation clips it
+passed 20/20 clean, 20/20 low-pass and 19/20 noise-transformed target clips,
+and 0/40 household non-target clips in each condition. That rule was chosen
+after observing the same validation data and is exploratory, not an independent
+result or a calibrated security claim.
+
+Using 200 previously selected validation-only three-second MUSAN/LibriSpeech
+prefixes, that rule passed none of the 30 baseline-phrase triggers or 26
+experimental-phrase triggers through both stages. This is not a continuous
+background false-activation rate. The consumed household test clips were not
+used in this comparison. All voice-derived reports and prototype scripts remain
+under ignored output/personalized; the reusable validation diagnostic records
+the fixed weights and labels the after-observation ensemble as exploratory.
+No model, threshold, production gate, microphone behavior or manual fallback was
+changed. No further family recordings are required to continue development.
+
+A further check used 100 additional LibriSpeech dev-clean validation prefixes
+whose audio hashes were absent from the prior 200-prefix diagnostic. Eight
+source IDs overlapped the earlier samples, so this remains same-corpus validation,
+not independent speaker evidence. The baseline phrase stage triggered on 18/100
+and the experimental phrase stage on 13/100; the validation-selected two-centroid
+speaker rule rejected all of those triggers. This still measures only short
+prefixes, not continuous-background false activations per hour. The private
+speaker_ensemble_extra_speech_20261203_run001.json report and its prototype
+remain ignored; no test clips, runtime settings or readiness claims changed.
+
+## Offline streamed background validation (2026-12-03)
+
+Ran full WAVs from 100 MUSAN noise and 100 LibriSpeech dev-clean validation
+sources through the frozen baseline phrase model, diagnostic phrase head and
+validation-selected two-centroid speaker rule. The sources contained 3,446.76
+seconds of real audio; 2,871.96 seconds were eligible after excluding the first
+three seconds of each source. Model/event state was reset per source. At fixed
+thresholds (baseline phrase 0.10, candidate phrase 0.50, speaker 0.55), the
+baseline produced 18 phrase events and the candidate 55; neither produced a
+two-stage activation in eligible audio. Counting uses rising threshold crossings,
+one-second per-model cooldown and the previous three real seconds for speaker
+scoring. Partial terminal frames were zero-padded only for inference. This is a
+validation-selected experiment over separate recordings, not a real-room stream,
+an independent test, a continuous-background production FAR, or proof of safety.
+
+Added an explicit offline streaming diagnostic with source/model/manifest hash
+checks, validation-only source selection, honest eligible-duration accounting,
+and no runtime integration. A boundary correction excludes exactly-three-second
+sources from event counts; the completed full run had zero events in the 25
+sources at or below that length, so its results are unaffected. The original
+source used by the full run was preserved alongside its ignored private report.
+The corrected diagnostic passed a real four-source smoke run and synthetic tests;
+its results do not enable or approve a model. Existing production evidence and
+manual fallback remain unchanged, and no family recordings were required.
+
+## Repeatable offline speaker candidate (2026-12-04)
+
+The previously validation-selected clean-or-quarter-clean two-centroid speaker
+recipe now has a reusable offline implementation. On the same 60 household
+validation clips its scores exactly matched the prior diagnostic (maximum
+absolute difference 0.0); at the existing 0.55 threshold the target passed
+20/20 and each of the other two speakers passed 0/20. These are repeated
+validation observations, not new evidence of accuracy on a fresh session.
+No previously consumed test clips were used. Candidate unit tests use synthetic
+audio. This is speaker scoring only: it is not a microphone loop, a complete
+wake feature, a production-readiness result, or runtime enablement. The gate
+and manual fallback remain unchanged. The local voice-derived scores stay in
+the ignored personalized output directory.
+
+## Manual microphone trial (2026-12-04)
+
+Added a separate, user-started microphone diagnostic for the existing offline
+phrase model and validation-selected speaker candidate. It displays phrase and
+speaker outcomes but cannot run commands or enable TARS. Temporary speaker audio
+is deleted; an optional new local report contains aggregate counts only and never
+overwrites an existing report. Audio overflow stops the trial rather than being
+treated as reliable results. Synthetic tests cover streaming warm-up, scoring,
+invalid inputs and non-overwriting aggregate reports. Replaying previous target
+validation clips exercised the stream logic but is not microphone evidence.
+Any live-trial observations must be recorded separately and interpreted with
+their actual conditions. The production gate and manual fallback are unchanged.
+
 ## Hey TARS evidence binding (2026-12-04)
 
 An audit found that the prior readiness gate could accept internally inconsistent
