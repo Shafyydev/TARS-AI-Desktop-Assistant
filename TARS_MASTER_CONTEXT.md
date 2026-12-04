@@ -2712,6 +2712,8 @@ invalid inputs and non-overwriting aggregate reports. Replaying previous target
 validation clips exercised the stream logic but is not microphone evidence.
 Any live-trial observations must be recorded separately and interpreted with
 their actual conditions. The production gate and manual fallback are unchanged.
+
+
 ## Hey TARS evidence binding (2026-12-04)
 
 An audit found that the prior readiness gate could accept internally inconsistent
@@ -2755,3 +2757,21 @@ session expiry, and typed fallback. A single previously used validation recordin
 was replayed through the prepared engine to check code-path parity; this is not
 new accuracy or live-microphone evidence. The production gate and manual fallback
 remain intact. Private audio, scores, attestations, and model files remain local.
+
+## Open versus go to a website (2026-12-02)
+
+The user requested distinct voice actions: "open YouTube" creates a new
+YouTube tab, while "go to YouTube" selects an already-open YouTube tab. This
+also applies to the recognized unambiguous website names in the command route.
+Opening uses the known website address directly in a newly verified tab in the
+existing browser; it does not require a Google search. Switching verifies the
+selected tab's actual URL without reloading or navigating it. If the site is
+not already open, TARS reports that and suggests saying open. Explicitly opening
+the same site again can therefore create another site tab at the user's request;
+the dashboard and other sites are not navigated over. A selected site tab's
+verified URL updates browser context for later follow-ups.
+
+Focused mocked tests cover both spoken commands, an existing YouTube watch URL,
+new-tab creation, the missing-site failure, other site tabs and dashboard
+preservation. These tests do not establish live microphone or browser acceptance.
+All pre-existing workspace changes and the wake-word evidence gate remain intact.
