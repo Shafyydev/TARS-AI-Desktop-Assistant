@@ -5,8 +5,11 @@
 - Check branch and working-tree state first. Preserve all existing changes.
   When incoming updates overlap unfinished files, integrate and verify in an
   isolated worktree rather than stashing, discarding, or overwriting user work.
-- Publish completed, verified changes on `codex/` feature branches and open a PR.
-  Inspect relevant CI results and report failures honestly.
+- Until the Hey TARS feature is complete, publish completed, verified changes
+  on `codex/` feature branches and open a PR. After Hey TARS is complete, work
+  on `master` instead of feature branches, as the maintainer requested. Preserve
+  unfinished work when switching. Inspect relevant CI results and report failures
+  honestly. Working on `master` does not by itself authorize publishing to it.
 - Ask before merging into the default branch, force-pushing, rewriting shared
   history, discarding files, or taking other destructive actions.
 - Do not commit credentials, databases, raw voice recordings, or private consent
