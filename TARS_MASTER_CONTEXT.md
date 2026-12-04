@@ -2699,3 +2699,16 @@ audio. This is speaker scoring only: it is not a microphone loop, a complete
 wake feature, a production-readiness result, or runtime enablement. The gate
 and manual fallback remain unchanged. The local voice-derived scores stay in
 the ignored personalized output directory.
+
+## Manual microphone trial (2026-12-04)
+
+Added a separate, user-started microphone diagnostic for the existing offline
+phrase model and validation-selected speaker candidate. It displays phrase and
+speaker outcomes but cannot run commands or enable TARS. Temporary speaker audio
+is deleted; an optional new local report contains aggregate counts only and never
+overwrites an existing report. Audio overflow stops the trial rather than being
+treated as reliable results. Synthetic tests cover streaming warm-up, scoring,
+invalid inputs and non-overwriting aggregate reports. Replaying previous target
+validation clips exercised the stream logic but is not microphone evidence.
+Any live-trial observations must be recorded separately and interpreted with
+their actual conditions. The production gate and manual fallback are unchanged.
