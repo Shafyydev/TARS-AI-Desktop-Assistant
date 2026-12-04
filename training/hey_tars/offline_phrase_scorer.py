@@ -5,7 +5,10 @@ from pathlib import Path
 
 import numpy as np
 
-from offline_speaker_encoder import read_pcm16, verify_artifact
+if __package__:
+    from .offline_speaker_encoder import read_pcm16, verify_artifact
+else:
+    from offline_speaker_encoder import read_pcm16, verify_artifact
 
 
 def phrase_lock():

@@ -9,7 +9,10 @@ import argparse
 import json
 from pathlib import Path
 
-from validate_hey_tars_dataset import validate_manifest
+if __package__:
+    from .validate_hey_tars_dataset import validate_manifest
+else:
+    from validate_hey_tars_dataset import validate_manifest
 
 
 TRUE_VALUES = {"true", "1", "yes"}

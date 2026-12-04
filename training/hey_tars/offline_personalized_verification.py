@@ -12,7 +12,10 @@ from pathlib import Path
 
 import numpy as np
 
-from validate_personalized_activation_dataset import parse_bool, validate_personalized_manifest
+if __package__:
+    from .validate_personalized_activation_dataset import parse_bool, validate_personalized_manifest
+else:
+    from validate_personalized_activation_dataset import parse_bool, validate_personalized_manifest
 
 
 def load_collection(manifest_path):

@@ -5,12 +5,11 @@ when the window closes; temporary speaker-scoring WAVs are removed immediately.
 This is not a production-readiness test or an authentication mechanism.
 """
 import argparse
-import math
 import queue
+import sys
 import tempfile
 import threading
 import wave
-from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -21,7 +20,8 @@ from offline_phrase_scorer import OfflinePhraseScorer
 from offline_speaker_encoder import OfflineSpeakerEncoder
 from validate_personalized_activation_dataset import parse_bool
 
-RATE, CHUNK, WINDOW = 16000, 1280, 48000
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from core.personalized_wake_stream import RATE, CHUNK, TrialDetector
 
 
 def save_summary(path, counts):
@@ -32,40 +32,6 @@ def save_summary(path, counts):
                    'matches': counts['matches'], 'voice_rejections': counts['voice_rejections'],
                    'interrupted': counts['interrupted'], 'recorded_audio_saved': False,
                    'production_readiness': False}, output)
-
-
-class TrialDetector:
-    """Stream phrase frames, then compare a recent 3-second speaker window."""
-    def __init__(self, phrase, speaker, phrase_threshold=.1, speaker_threshold=.55):
-        self.phrase, self.speaker = phrase, speaker
-        self.phrase_threshold, self.speaker_threshold = phrase_threshold, speaker_threshold
-        self.blocks = deque()
-        self.samples = 0
-        self.above = False
-        self.ready = False
-
-    def process(self, frame):
-        audio = np.asarray(frame)
-        if audio.dtype != np.int16 or audio.shape != (CHUNK,):
-            raise ValueError("Invalid microphone frame.")
-        self.blocks.append(audio.copy())
-        self.samples += len(audio)
-        while sum(len(block) for block in self.blocks) - len(self.blocks[0]) >= WINDOW:
-            self.blocks.popleft()
-        score = float(self.phrase(audio))
-        if not math.isfinite(score) or not 0 <= score <= 1:
-            raise ValueError("Phrase model returned an invalid score.")
-        self.ready = self.samples >= WINDOW
-        above = score >= self.phrase_threshold
-        trigger = self.ready and above and not self.above
-        self.above = above
-        if not trigger:
-            return None
-        window = np.concatenate(tuple(self.blocks))[-WINDOW:]
-        similarity = float(self.speaker(window))
-        if not math.isfinite(similarity) or not -1 <= similarity <= 1:
-            raise ValueError("Speaker model returned an invalid score.")
-        return similarity >= self.speaker_threshold
 
 
 def launch(training_manifest, speaker_model_dir, phrase_model, summary_path=None):

@@ -16,10 +16,16 @@ import time
 
 import numpy as np
 
-from offline_personalized_verification import enroll_s001, load_collection, select_inputs, unit_vector
-from offline_speaker_encoder import OfflineSpeakerEncoder, model_lock
-from offline_phrase_scorer import OfflinePhraseScorer, phrase_lock
-from validate_hey_tars_dataset import sha256_file
+if __package__:
+    from .offline_personalized_verification import enroll_s001, load_collection, select_inputs, unit_vector
+    from .offline_speaker_encoder import OfflineSpeakerEncoder, model_lock
+    from .offline_phrase_scorer import OfflinePhraseScorer, phrase_lock
+    from .validate_hey_tars_dataset import sha256_file
+else:
+    from offline_personalized_verification import enroll_s001, load_collection, select_inputs, unit_vector
+    from offline_speaker_encoder import OfflineSpeakerEncoder, model_lock
+    from offline_phrase_scorer import OfflinePhraseScorer, phrase_lock
+    from validate_hey_tars_dataset import sha256_file
 
 SPEAKERS = {"s001", "s002", "s003"}
 EVIDENCE_FIELDS = ("sha256", "source_id", "session_id", "speaker_id", "split")
@@ -42,6 +48,7 @@ def write_new(path, value):
 
 
 def collect_scores(training, evaluation, phrase_scorer, encoder, models, split="validation"):
+    started_at = datetime.now(timezone.utc).isoformat()
     enrollment, heldout = select_inputs(training, evaluation, split)
     centroid = enroll_s001(enrollment, encoder)
     rows = []
@@ -57,8 +64,10 @@ def collect_scores(training, evaluation, phrase_scorer, encoder, models, split="
     for entry in enrollment + heldout:
         if sha256_file(entry["audio_path"]) != entry["sha256"]:
             raise ValueError("Audio changed during score collection.")
+    completed_at = datetime.now(timezone.utc).isoformat()
     return {"report_type": "personalized_clip_scores_v1", "split": split,
-            "created_at_utc": datetime.now(timezone.utc).isoformat(), "models": models,
+            "started_at_utc": started_at, "completed_at_utc": completed_at,
+            "created_at_utc": completed_at, "models": models,
             "enrollment": [identity(e) for e in enrollment],
             "training_evidence": [identity(e) for e in training], "scores": rows,
             "missing_household_speakers": sorted(SPEAKERS - {r["speaker_id"] for r in rows}),
