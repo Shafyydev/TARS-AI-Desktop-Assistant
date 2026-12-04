@@ -23,16 +23,23 @@ evaluation. It does not contain audio. Large audio files are intentionally not c
 
 The checked-in Piper clips are useful for experiment development, but they are
 synthetic and **cannot** establish production wake-word quality. Before a
-custom ONNX model may be considered for runtime integration, generate an
-independent held-out evaluation report and run the fail-closed gate:
+custom ONNX model may be considered for runtime integration, evaluate real-human
+validation audio, freeze one threshold, and only then score separate test audio.
+Use fresh, private output paths for each step:
 
 ```powershell
-python training/hey_tars/assess_production_readiness.py `
-  --positive-manifest <human-positive-manifest.json> `
-  --negative-manifest training/hey_tars/datasets/metadata/librispeech_manifest.json `
-  --evaluation <heldout-evaluation.json> `
-  --microphone-evidence <real-microphone-calibration.json> `
-  --output <readiness-report.json>
+python training/hey_tars/evaluate_experimental_model.py --model <model.onnx> `
+  --positive-kind human --split validation --positive-manifest <positive.json> `
+  --negative-manifest <negative.json> --output-json <validation.json> --output-markdown <validation.md>
+python training/hey_tars/freeze_wake_threshold.py --model <model.onnx> `
+  --validation-report <validation.json> --threshold <chosen-validation-threshold> --output <frozen.json>
+python training/hey_tars/evaluate_experimental_model.py --model <model.onnx> `
+  --positive-kind human --split test --positive-manifest <positive.json> --negative-manifest <negative.json> `
+  --thresholds <chosen-validation-threshold> --validation-report <validation.json> --frozen-config <frozen.json> `
+  --output-json <test.json> --output-markdown <test.md>
+python training/hey_tars/assess_production_readiness.py --model <model.onnx> `
+  --positive-manifest <positive.json> --negative-manifest <negative.json> --calibration <validation.json> `
+  --frozen-config <frozen.json> --evaluation <test.json> --microphone-evidence <microphone.json> --output <readiness.json>
 ```
 
 The gate requires: 100 separately held-out, licensed/consented real human
@@ -42,4 +49,12 @@ negative audio; a single threshold with recall >= 0.95, event-level precision
 real-microphone calibration evidence. It exits non-zero and forbids runtime
 integration whenever evidence is absent, synthetic, non-held-out, or below a
 gate. A passing result is still a review input, not an automatic model switch.
+Human evaluation verifies WAV integrity and hashes and binds the exact model,
+manifests, sources, and selected threshold to the reports. The microphone
+attestation must identify the same model and threshold, a physical microphone,
+its device, and a timezone-aware recording time after threshold freezing.
+Keep all recordings, consent evidence, and voice-derived reports private.
+Metadata and attestations are not cryptographic proof of consent or physical
+recording conditions; they still require independent human review. Legacy or
+synthetic-only reports lack the binding and cannot pass this gate.
 
