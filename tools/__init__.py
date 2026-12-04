@@ -52,7 +52,7 @@ from tools.gui_tools import (
     maximize_active_window,
     minimize_active_window
 )
-from tools.browser_tools import open_url, close_site_tab, search_web, fetch_webpage_summary, get_free_knowledge, get_weather
+from tools.browser_tools import open_url, close_site_tab, switch_site_tab, search_web, fetch_webpage_summary, get_free_knowledge, get_weather
 from tools.filesystem_tools import (
     list_drives,
     navigate_to_path,
@@ -201,6 +201,7 @@ __all__ = [
     "minimize_active_window",
     "open_url",
     "close_site_tab",
+    "switch_site_tab",
     "search_web",
     "fetch_webpage_summary",
     "get_free_knowledge",

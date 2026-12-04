@@ -1020,6 +1020,20 @@ def _match_github_navigation(agent: Any, p_clean: str) -> Optional[Dict[str, Any
 def execute_fast_path(agent: Any, prompt: str) -> Optional[Dict[str, Any]]:
     """Evaluates zero-cost local fast paths in deterministic priority order."""
     p_clean = normalize_fast_path_prompt(prompt)
+    site_request = re.fullmatch(r"(open|go to)\s+(?:the\s+)?(.+?)(?:\s+(?:website|site|tab))?", p_clean)
+    if site_request:
+        verb, site_name = site_request.groups()
+        supported = {"youtube", "google", "gmail", "github", "aws", "amazon web services",
+                     "google drive", "elevenlabs", "eleven labs", "11 labs"}
+        if site_name in supported:
+            from tools.interaction_tools import SITE_HOMEPAGES
+            destination = app_routing._SITE_ALIASES.get(site_name) or SITE_HOMEPAGES.get(site_name)
+            if destination:
+                if verb == "open":
+                    return exec_tool_step(agent, "open_url", {"url": destination, "new_tab": True},
+                                          f"Opening {site_name}.", use_res_message_first=True)
+                return exec_tool_step(agent, "switch_site_tab", {"site": destination},
+                                      f"Could not find an open {site_name} tab.", use_res_message_first=True)
     if _NEW_TAB_COMMAND.fullmatch(p_clean):
         return exec_tool_step(agent, "smart_click", {"target": "new tab"}, "Opened a new tab.")
     if re.fullmatch(r"(?:open|click|select|follow)(?:\s+on)?\s+(?:the\s+)?(?:first|1st|top)\s+(?:link|result|search result)", p_clean):

@@ -193,6 +193,26 @@ def _reuse_site_tab(window, url):
     return False
 
 
+def switch_site_tab(site):
+    """Select a URL-verified existing site tab without navigating or creating one."""
+    key = site_key(site)
+    if not key or is_dashboard_url(site):
+        raise ValueError("A website address is required to select its tab.")
+    window = focus_browser()
+    if site_key(_address(window)) != key:
+        tabs = _browser_tabs(window)
+        if sum(bool(tab.is_selected()) for tab in tabs) != 1:
+            raise RuntimeError("The current browser tab could not be verified. No site tab was selected.")
+    if not _reuse_site_tab(window, site):
+        raise RuntimeError(f"No open {site_label(site) or key} tab was found. Say open {site_label(site) or key} to create one.")
+    _assert_foreground(window)
+    observed = _address(window)
+    if site_key(observed) != key or is_dashboard_url(observed):
+        raise RuntimeError("The selected tab could not be verified. No navigation was sent.")
+    return {"success": True, "url": observed, "tab_selection_verified": True,
+            "message": f"Switched to {site_label(site) or key}."}
+
+
 def open_new_tab():
     """Open and verify a tab in the existing browser without navigating any tab."""
     from tools import gui_tools

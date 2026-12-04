@@ -28,6 +28,15 @@ def close_site_tab(site: str) -> Dict[str, Any]:
         return {"success": False, "error": str(exc)}
 
 
+def switch_site_tab(site: str) -> Dict[str, Any]:
+    """Switch to a verified existing website tab without navigating it."""
+    try:
+        from tools.browser_session import switch_site_tab as native_switch_site_tab
+        return native_switch_site_tab(site)
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+
+
 def open_url(url: str, new_tab: bool = False) -> Dict[str, Any]:
     """
     Opens a URL in that website's reusable tab in the existing browser window.

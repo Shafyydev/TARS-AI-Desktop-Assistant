@@ -55,7 +55,7 @@ class WorkspaceRoutingTests(unittest.TestCase):
                 patch("tools.resolve_system_target") as folders:
             result = fast_paths.execute_fast_path(agent, "Go to AWS")
         folders.assert_not_called()
-        agent.execute_tool.assert_called_once_with("browser_navigate", {"url": "https://aws.amazon.com/"})
+        agent.execute_tool.assert_called_once_with("switch_site_tab", {"site": "https://aws.amazon.com/"})
         self.assertEqual(result["response"], "Opening AWS.")
 
     def test_unmapped_open_command_in_browser_uses_web_navigation_intent(self):

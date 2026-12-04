@@ -37,7 +37,9 @@ class VisibleSearchResultTests(unittest.TestCase):
             agent.execute_tool.reset_mock()
             result = fast_paths.execute_fast_path(agent, prompt)
             self.assertTrue(result['success'])
-            agent.execute_tool.assert_called_once_with('browser_navigate', {'url': 'https://elevenlabs.io/'})
+            expected = (('open_url', {'url': 'https://elevenlabs.io/', 'new_tab': True})
+                        if prompt.startswith('Open') else ('switch_site_tab', {'site': 'https://elevenlabs.io/'}))
+            agent.execute_tool.assert_called_once_with(*expected)
 
     def test_open_first_link_does_not_search_for_those_words(self):
         agent = MagicMock()
