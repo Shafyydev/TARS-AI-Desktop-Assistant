@@ -2685,3 +2685,17 @@ source used by the full run was preserved alongside its ignored private report.
 The corrected diagnostic passed a real four-source smoke run and synthetic tests;
 its results do not enable or approve a model. Existing production evidence and
 manual fallback remain unchanged, and no family recordings were required.
+
+## Repeatable offline speaker candidate (2026-12-04)
+
+The previously validation-selected clean-or-quarter-clean two-centroid speaker
+recipe now has a reusable offline implementation. On the same 60 household
+validation clips its scores exactly matched the prior diagnostic (maximum
+absolute difference 0.0); at the existing 0.55 threshold the target passed
+20/20 and each of the other two speakers passed 0/20. These are repeated
+validation observations, not new evidence of accuracy on a fresh session.
+No previously consumed test clips were used. Candidate unit tests use synthetic
+audio. This is speaker scoring only: it is not a microphone loop, a complete
+wake feature, a production-readiness result, or runtime enablement. The gate
+and manual fallback remain unchanged. The local voice-derived scores stay in
+the ignored personalized output directory.
